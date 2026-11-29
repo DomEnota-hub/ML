@@ -12,6 +12,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -80,7 +81,7 @@ internal fun PrivateAdminJournalControls(codeOpen:Boolean,onCloseCode:()->Unit) 
                 TextButton({expanded=!expanded}){Text(if(expanded)"Свернуть" else "Настройки")}
             }
             if(expanded){
-                AdminSwitch("Расширенный журнал личного",state.detailed,privateDiagnosticSession::setDetailed)
+                AdminSwitch("Расширенный журнал личного",state.detailed,privateDiagnosticSession::setDetailed,"private-admin-detail")
                 AdminSwitch("Автоматически отключать в фоне",state.autoDisable,{value->
                     privateDiagnosticSession.setAutoDisable(value)
                     prefs.edit().putBoolean("private_admin_auto_disable",value).apply()
@@ -105,9 +106,9 @@ internal fun PrivateAdminJournalControls(codeOpen:Boolean,onCloseCode:()->Unit) 
     }
 }
 @Composable
-private fun AdminSwitch(label:String,value:Boolean,onChange:(Boolean)->Unit){
+private fun AdminSwitch(label:String,value:Boolean,onChange:(Boolean)->Unit,tag:String=""){
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
         Text(label,Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
-        Switch(value,onChange)
+        Switch(value,onChange,modifier=if(tag.isNotEmpty())Modifier.testTag(tag) else Modifier)
     }
 }
