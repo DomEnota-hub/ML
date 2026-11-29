@@ -2,6 +2,9 @@ package com.domenota.medialoader.ui.screens
 
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
 import androidx.compose.runtime.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -30,9 +33,17 @@ class PrivateAdminJournalControlsTest {
                 privateDiagnosticSession.setForeground(true)
                 JournalAccess.setAllowed(prefs,true)
             }
-            var codeOpen by mutableStateOf(true)
-            compose.setContent{MaterialTheme{PrivateAdminJournalControls(codeOpen){codeOpen=false}}}
-            compose.onNode(hasSetTextAction()).performTextInput("23813217")
+            var codeOpen by mutableStateOf(false)
+            compose.setContent{MaterialTheme{Column(Modifier.fillMaxSize()){
+                PrivateAdminJournalControls(codeOpen){codeOpen=false}
+            }}}
+            compose.runOnIdle{codeOpen=true}
+            compose.onNodeWithTag("private-admin-code").performTextInput("00000000")
+            compose.onNodeWithText("Включить").performClick()
+            compose.onNodeWithText("Неверный код").assertExists()
+            compose.runOnIdle{assertFalse(privateDiagnosticSession.state.value.active)}
+            compose.onNodeWithTag("private-admin-code").performTextClearance()
+            compose.onNodeWithTag("private-admin-code").performTextInput("23813217")
             compose.onNodeWithText("Включить").performClick()
             compose.onNodeWithText("Режим администратора").assertExists()
             compose.onNodeWithTag("private-admin-detail").performClick()

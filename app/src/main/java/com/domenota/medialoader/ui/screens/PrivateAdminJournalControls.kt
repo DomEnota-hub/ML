@@ -2,6 +2,7 @@ package com.domenota.medialoader.ui.screens
 
 import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -12,6 +13,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -26,6 +28,7 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun PrivateAdminJournalControls(codeOpen:Boolean,onCloseCode:()->Unit) {
     val context=LocalContext.current
+    val focus=LocalFocusManager.current
     val prefs=remember(context){context.getSharedPreferences("ui",Context.MODE_PRIVATE)}
     val state by privateDiagnosticSession.state.collectAsState()
     val count by privateDiagnosticSession.count.collectAsState()
@@ -53,27 +56,48 @@ internal fun PrivateAdminJournalControls(codeOpen:Boolean,onCloseCode:()->Unit) 
         }
     }
     LaunchedEffect(state.active){expanded=state.active}
+    // Keep diagnostic entry and read-only preview in the existing journal window.
+    // Neither operation needs another Android window or dialog focus owner.
+    BackHandler(enabled=codeOpen||preview!=null) {
+        focus.clearFocus()
+        if(codeOpen)onCloseCode()else preview=null
+    }
     if(codeOpen) {
         var code by remember{mutableStateOf("")}
         var error by remember{mutableStateOf(false)}
-        AlertDialog(onDismissRequest=onCloseCode,title={Text("Код администратора")},
-            text={Column{
+        Surface(Modifier.fillMaxWidth().padding(vertical=4.dp),
+            color=MaterialTheme.colorScheme.surfaceContainer,shape=MaterialTheme.shapes.medium) {
+            Column(Modifier.padding(12.dp)) {
+                Text("Код администратора",style=MaterialTheme.typography.titleMedium)
                 OutlinedTextField(code,{code=it.filter(Char::isDigit).take(8);error=false},
+                    modifier=Modifier.fillMaxWidth().padding(top=6.dp).testTag("private-admin-code"),
                     label={Text("Код")},singleLine=true,visualTransformation=PasswordVisualTransformation(),
                     keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.NumberPassword),isError=error)
                 if(error)Text("Неверный код",color=MaterialTheme.colorScheme.error)
-            }},
-            confirmButton={TextButton(onClick={
-                if(privateDiagnosticSession.activate(code,JournalAccess.allowed(prefs))){expanded=true;onCloseCode()}else error=true
-            },enabled=code.length==8){Text("Включить")}},
-            dismissButton={TextButton(onCloseCode){Text("Отмена")}})
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End) {
+                    TextButton({focus.clearFocus();onCloseCode()}){Text("Отмена")}
+                    TextButton(onClick={
+                        if(privateDiagnosticSession.activate(code,JournalAccess.allowed(prefs))){
+                            focus.clearFocus();expanded=true;onCloseCode()
+                        }else error=true
+                    },enabled=code.length==8){Text("Включить")}
+                }
+            }
+        }
     }
-    if(state.active&&state.foreground&&preview!=null)AlertDialog(
-        onDismissRequest={preview=null},title={Text("Диагностика личного")},
-        text={Text(preview.orEmpty(),Modifier.heightIn(max=360.dp).verticalScroll(rememberScrollState()),
-            style=MaterialTheme.typography.bodySmall)},
-        confirmButton={TextButton({preview=null}){Text("Закрыть")}})
-    if(state.active)Surface(Modifier.fillMaxWidth().padding(vertical=4.dp),color=MaterialTheme.colorScheme.surfaceContainer,
+    if(state.active&&state.foreground&&preview!=null)Surface(
+        Modifier.fillMaxWidth().padding(vertical=4.dp),color=MaterialTheme.colorScheme.surfaceContainer,
+        shape=MaterialTheme.shapes.medium) {
+        Column(Modifier.padding(10.dp)){
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                Text("Диагностика личного",Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
+                TextButton({preview=null}){Text("Закрыть")}
+            }
+            Text(preview.orEmpty(),Modifier.heightIn(max=140.dp).verticalScroll(rememberScrollState()),
+                style=MaterialTheme.typography.bodySmall)
+        }
+    }
+    if(state.active&&!codeOpen&&preview==null)Surface(Modifier.fillMaxWidth().padding(vertical=4.dp),color=MaterialTheme.colorScheme.surfaceContainer,
         shape=MaterialTheme.shapes.medium){
         Column(Modifier.padding(horizontal=10.dp,vertical=4.dp)){
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
