@@ -37,3 +37,6 @@ The v2 cache namespace ignores only the two base release version fields in app/b
 
 ### QA-237: Compose isolation
 CI #293 (46047293395) failed in the unchanged MusicScanModeControlsTest.pausedResultsFollowContinueAndOnlyPositiveSavedGroupsCanOpen at line 53 (AppNotIdleException in bulk, 1199 tests, one failed, exact IDs). Treat shared-worker idling interference as a hypothesis, not a confirmed production diagnosis. The existing music/full isolation group now executes all four methods in fresh JVM workers with original assertions and exact inventory; no retry, skip, timeout increase or test deletion. If the isolated check fails, investigate the underlying failure rather than masking it.
+
+### QA-242: diagnostic panel UI isolation
+CI #344: 1046 selected tests, one AppNotIdleException in PrivateAdminJournalControlsTest cleanup. Cleanup no longer waits for idleness and text entry targets editable semantics. Run this test class in a fresh worker through existing isolation; preserve all assertions and inventory, no skip or retry. Shared-worker interference is a hypothesis; if the fresh test fails, diagnose original failure.

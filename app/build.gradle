@@ -124,6 +124,7 @@ android {
                 }
                 if (isolation == 'full') {
                     testTask.filter.excludeTestsMatching('com.domenota.medialoader.ui.components.DownloadVideoSongMenuUiTest')
+                    testTask.filter.excludeTestsMatching('com.domenota.medialoader.ui.screens.PrivateAdminJournalControlsTest')
                 }
             }
         }

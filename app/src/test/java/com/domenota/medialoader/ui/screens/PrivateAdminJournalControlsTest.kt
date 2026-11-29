@@ -32,7 +32,7 @@ class PrivateAdminJournalControlsTest {
             }
             var codeOpen by mutableStateOf(true)
             compose.setContent{MaterialTheme{PrivateAdminJournalControls(codeOpen){codeOpen=false}}}
-            compose.onNodeWithText("Код").performTextInput("23813217")
+            compose.onNode(hasSetTextAction()).performTextInput("23813217")
             compose.onNodeWithText("Включить").performClick()
             compose.onNodeWithText("Режим администратора").assertExists()
             compose.onNodeWithTag("private-admin-detail").performClick()
@@ -50,7 +50,8 @@ class PrivateAdminJournalControlsTest {
                 assertTrue(JournalAccess.allowed(prefs))
             }
         }finally{
-            compose.runOnIdle{
+            // Cleanup must not wait for Compose idleness: that could hide the original assertion.
+            compose.runOnUiThread{
                 privateDiagnosticSession.deactivate()
                 privateDiagnosticSession.setForeground(false)
                 JournalAccess.setAllowed(prefs,wasAllowed)
