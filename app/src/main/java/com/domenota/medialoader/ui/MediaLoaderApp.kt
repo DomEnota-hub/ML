@@ -54,6 +54,7 @@ import com.domenota.medialoader.ui.components.MediaManagementAccessPrompt
 import com.domenota.medialoader.ui.components.label
 import com.domenota.medialoader.ui.screens.GalleryModeScreen
 import com.domenota.medialoader.ui.screens.MusicModeScreen
+import com.domenota.medialoader.ui.screens.rememberMusicPlaylistNavigationState
 import com.domenota.medialoader.ui.screens.organization.*
 import com.domenota.medialoader.data.MediaRepository
 import androidx.compose.foundation.layout.Box
@@ -297,6 +298,7 @@ fun MediaLoaderApp(
     var openingAlbumKey by remember { mutableStateOf<String?>(null) }
     var openingPlaylistId by remember { mutableStateOf<String?>(null) }
     var musicTab by rememberSaveable { mutableIntStateOf(0) }
+    val musicPlaylistNavigation = rememberMusicPlaylistNavigationState()
     var musicTopRequest by rememberSaveable { mutableIntStateOf(0) }
     var musicDetailOpen by remember { mutableStateOf(false) }
     var libraryPreviewJob by remember { mutableStateOf<Job?>(null) }
@@ -697,7 +699,7 @@ fun MediaLoaderApp(
                 (gallerySource == LibrarySource.PHONE || phoneGallery.loaded))) {
             if(preserveBrowsing)libraryModel.refreshOnNavigation(next) else libraryModel.refresh(next)
         }
-        if (!preserveBrowsing && next == AppMode.MUSIC && appMode != AppMode.MUSIC) { musicTab = 0; musicTopRequest++ }
+        if (!preserveBrowsing && next == AppMode.MUSIC && appMode != AppMode.MUSIC) { musicPlaylistNavigation.selection.value = null; musicTab = 0; musicTopRequest++ }
         libraryPreferences.mode = next
         appMode = next
         com.domenota.medialoader.core.logging.PerformanceLog.end("mode_switch_dispatch:$next", dispatchedAt)
@@ -2192,7 +2194,7 @@ fun MediaLoaderApp(
         hiddenMusicTracksOpen = false
         galleryAlbumRequest = null
         galleryTab = 0
-        if (mode == AppMode.MUSIC && !shortcutDuplicates) { musicTab = 0; musicTopRequest++ }
+        if (mode == AppMode.MUSIC && !shortcutDuplicates) { musicPlaylistNavigation.selection.value = null; musicTab = 0; musicTopRequest++ }
         changeAppMode(mode)
         navController.navigate(AppDestination.Home.route) {
             popUpTo(AppDestination.Home.route) { inclusive = false }
@@ -2508,10 +2510,11 @@ fun MediaLoaderApp(
                     onFavorite = setLibraryFavorite,
                     searchVisible = librarySearchVisible, tabOverride = musicTab,
                     onCloseSearch = { musicSearchVisible = false },
-                     scrollToTopRequest = musicTopRequest, onTabChange = {
-                         if (musicTab == it) musicTopRequest++
-                         musicTab = it
-                     },
+                    playlistNavigation = musicPlaylistNavigation,
+                    scrollToTopRequest = musicTopRequest, onTabChange = {
+                        if (it == 0) musicPlaylistNavigation.selection.value = null
+                        musicTab = it
+                    },
                     onEnqueue = { id, next ->
                         fileActionScope.launch {
                             val ref = libraryRefsByAlias[id] ?: return@launch
@@ -3854,6 +3857,7 @@ fun MediaLoaderApp(
                                     galleryTab = it
                                 } else {
                                     if (musicTab == it) musicTopRequest++
+                                    if (it == 0) musicPlaylistNavigation.selection.value = null
                                     musicTab = it
                                 }
                             }
