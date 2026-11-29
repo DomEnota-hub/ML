@@ -106,6 +106,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -1728,6 +1730,7 @@ internal fun ZoomablePhoto(
     onTap: () -> Unit = {},
     photoCache: PhotoPreviewCache? = null,
     active: Boolean = true,
+    rotationDegrees:Int=0,
 ) {
     val context = LocalContext.current
     var decoded by remember(uri) { mutableStateOf(photoCache?.get(uri.toString())) }
@@ -1750,6 +1753,7 @@ internal fun ZoomablePhoto(
         failed = decoded == null
     }
 
+    LaunchedEffect(rotationDegrees) { scale=1f;offset=Offset.Zero }
     LaunchedEffect(scale) {
         onZoomedChanged(scale > 1.01f)
     }
@@ -1761,10 +1765,10 @@ internal fun ZoomablePhoto(
                 containerSize = size
                 val image = decoded
                 if (image != null) {
-                    offset = clampPhotoOffset(offset, scale, size, image)
+                    offset = clampPhotoOffset(offset, scale, size, image, rotationDegrees)
                 }
             }
-            .pointerInput(uri, containerSize) {
+            .pointerInput(uri, containerSize, rotationDegrees) {
                 detectTapGestures(
                     onTap = { onTap() },
                     onDoubleTap = {
@@ -1774,12 +1778,12 @@ internal fun ZoomablePhoto(
                             offset = Offset.Zero
                         } else {
                             scale = 2.5f
-                            offset = clampPhotoOffset(Offset.Zero, scale, containerSize, image)
+                            offset = clampPhotoOffset(Offset.Zero, scale, containerSize, image, rotationDegrees)
                         }
                     },
                 )
             }
-            .pointerInput(uri, containerSize) {
+            .pointerInput(uri, containerSize, rotationDegrees) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
                     var transformActive = scale > 1.01f
@@ -1800,7 +1804,7 @@ internal fun ZoomablePhoto(
                         val nextScale = (scale * zoom).coerceIn(1f, 5f)
                         val proposed = if (nextScale <= 1.01f) Offset.Zero else offset + pan
                         scale = nextScale
-                        offset = clampPhotoOffset(proposed, nextScale, containerSize, image)
+                        offset = clampPhotoOffset(proposed, nextScale, containerSize, image, rotationDegrees)
                         event.changes.forEach { change ->
                             if (change.pressed || change.previousPressed) change.consume()
                         }
@@ -1818,9 +1822,13 @@ internal fun ZoomablePhoto(
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxSize()
+                        .then(if(rotationDegrees!=0)Modifier.semantics { stateDescription="Поворот: $rotationDegrees°" } else Modifier)
                         .graphicsLayer {
-                            scaleX = scale
-                            scaleY = scale
+                            val fit=com.domenota.medialoader.ui.screens.gallery.galleryPhotoFitCorrection(
+                                image.sourceWidth,image.sourceHeight,containerSize.width,containerSize.height,rotationDegrees)
+                            rotationZ=rotationDegrees.toFloat()
+                            scaleX = scale*fit
+                            scaleY = scale*fit
                             translationX = offset.x
                             translationY = offset.y
                         },
@@ -1862,15 +1870,18 @@ private fun clampPhotoOffset(
     scale: Float,
     container: IntSize,
     image: DecodedImage,
+    rotationDegrees:Int=0,
 ): Offset {
     if (scale <= 1.01f || container.width <= 0 || container.height <= 0) return Offset.Zero
 
+    val width=if(rotationDegrees%180==0)image.sourceWidth else image.sourceHeight
+    val height=if(rotationDegrees%180==0)image.sourceHeight else image.sourceWidth
     val fitScale = min(
-        container.width.toFloat() / image.sourceWidth.coerceAtLeast(1),
-        container.height.toFloat() / image.sourceHeight.coerceAtLeast(1),
+        container.width.toFloat() / width.coerceAtLeast(1),
+        container.height.toFloat() / height.coerceAtLeast(1),
     )
-    val displayedWidth = image.sourceWidth * fitScale * scale
-    val displayedHeight = image.sourceHeight * fitScale * scale
+    val displayedWidth = width * fitScale * scale
+    val displayedHeight = height * fitScale * scale
     val maxX = max(0f, (displayedWidth - container.width) / 2f)
     val maxY = max(0f, (displayedHeight - container.height) / 2f)
 

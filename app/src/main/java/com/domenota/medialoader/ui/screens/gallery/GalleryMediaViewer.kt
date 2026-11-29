@@ -181,9 +181,9 @@ internal fun GalleryMediaViewer(
     val context = LocalContext.current
     val view = LocalView.current
     val activity = remember(context) { context.findActivity() }
-    // Photo viewing can follow the physical device in all supported rotations.
-    // Scope this mode to consecutive photo pages; never carry it into video.
-    var photoAutoRotate by remember(activity, current.mediaType) { mutableStateOf(false) }
+    // Display-only rotation for this photo identity; never change the activity
+    // orientation or write pixels/EXIF back to the source.
+    var photoRotation by rememberSaveable(current.id,current.savedUri) { mutableIntStateOf(0) }
     // Gallery alone owns transparent system bars while open. The controls'
     // gradient fills behind the status/navigation indicators, avoiding the
     // dark rectangular bands shown by the previous build on Xiaomi.
@@ -221,16 +221,6 @@ internal fun GalleryMediaViewer(
                 }
                 // Never leave Android navigation hidden after exiting gallery.
                 controller.show(WindowInsetsCompat.Type.systemBars())
-            }
-        }
-    }
-    if (photoAutoRotate && current.mediaType == MediaType.PHOTO && activity != null) {
-        DisposableEffect(activity) {
-            val previous = activity.requestedOrientation
-            activity.requestedOrientation = galleryPhotoRequestedOrientation(true, previous)
-            onDispose {
-                if (activity.requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR)
-                    activity.requestedOrientation = galleryPhotoRequestedOrientation(false, previous)
             }
         }
     }
@@ -298,7 +288,8 @@ internal fun GalleryMediaViewer(
                 if (row.mediaType == MediaType.PHOTO) key(row.id) {
                     ZoomablePhoto(row, uri, page + 1, queue.size,
                         onZoomedChanged = { if (page == pager.currentPage) zoomed = it }, modifier = Modifier.fillMaxSize(),
-                        showMetadata = false, onTap = { chrome = !chrome }, photoCache = photoCache, active = page == pager.settledPage)
+                        showMetadata = false, onTap = { chrome = !chrome }, photoCache = photoCache, active = page == pager.settledPage,
+                        rotationDegrees = if(row.id==current.id)photoRotation else 0)
                 } else if (GalleryViewerState.canCreateVideo(page, pager.settledPage, pager.isScrollInProgress)) key(row.id) {
                     val previousVideo = VideoPlayerUiPolicy.adjacentVideoIndex(videoTypes, page, -1)
                     val nextVideo = VideoPlayerUiPolicy.adjacentVideoIndex(videoTypes, page, 1)
@@ -358,7 +349,7 @@ internal fun GalleryMediaViewer(
             ) {
                 val onRotate: () -> Unit = {
                     if (current.mediaType == MediaType.PHOTO) {
-                        photoAutoRotate = !photoAutoRotate
+                        photoRotation = nextGalleryPhotoRotation(photoRotation)
                     } else {
                         // Preserve the existing video-only orientation and playback contract.
                         activity?.requestedOrientation = galleryViewerRequestedOrientation(isLandscape)

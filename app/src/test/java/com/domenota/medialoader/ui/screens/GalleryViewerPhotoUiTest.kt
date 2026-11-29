@@ -26,20 +26,22 @@ import org.robolectric.annotation.*
 class GalleryViewerPhotoUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
-    @Test fun photoRotateTogglesFullSensorAndRestoresOrientationOnExit() {
-        val item = photo("Rotation")
+    @Test fun photoRotateChangesDisplayedPixelsWithoutChangingActivityOrientation() {
+        val item=photo("Rotation")
         var open by mutableStateOf(true)
-        val portrait = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-        val sensor = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
-        compose.runOnIdle { compose.activity.requestedOrientation = portrait }
-        compose.setContent { MaterialTheme { if (open) Viewer(item, listOf(item)) {} } }
+        val portrait=android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        compose.runOnIdle{compose.activity.requestedOrientation=portrait}
+        compose.setContent{MaterialTheme{if(open)Viewer(item,listOf(item)){}}}
+        compose.waitUntil(5000){compose.onAllNodesWithContentDescription("Rotation").fetchSemanticsNodes().isNotEmpty()}
+        for(angle in listOf(90,180,270)){
+            compose.onNodeWithContentDescription("Повернуть").performClick()
+            compose.onNodeWithContentDescription("Rotation").assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription,"Поворот: $angle°"))
+            compose.runOnIdle{assertEquals(portrait,compose.activity.requestedOrientation)}
+        }
         compose.onNodeWithContentDescription("Повернуть").performClick()
-        compose.runOnIdle { assertEquals(sensor, compose.activity.requestedOrientation) }
-        compose.onNodeWithContentDescription("Повернуть").performClick()
-        compose.runOnIdle { assertEquals(portrait, compose.activity.requestedOrientation) }
-        compose.onNodeWithContentDescription("Повернуть").performClick()
-        compose.runOnIdle { open = false }
-        compose.runOnIdle { assertEquals(portrait, compose.activity.requestedOrientation) }
+        compose.onNodeWithContentDescription("Rotation").assert(SemanticsMatcher.keyNotDefined(androidx.compose.ui.semantics.SemanticsProperties.StateDescription))
+        compose.runOnIdle{open=false}
+        compose.runOnIdle{assertEquals(portrait,compose.activity.requestedOrientation)}
     }
 
     @Test fun deletingCurrentPhotoPublishesNeighborAndKeepsItAfterAnotherQueueUpdate() {

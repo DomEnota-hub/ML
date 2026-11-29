@@ -2396,6 +2396,7 @@ fun MediaLoaderApp(
                     onDeviceAlbumsChanged = { libraryModel.refresh(AppMode.GALLERY, force = true) },
                     onRename = renameVisibilityFile,
                     onMoveToPrivate = { requestPrivateMove(listOf(it)) },
+                    onPrivateSelected = ::requestPrivateMove,
                     searchVisible = librarySearchVisible,
                     onCloseSearch = { gallerySearchVisible = false },
                     onOpenDuplicates = { navController.navigate("visual-duplicates") { launchSingleTop = true } },

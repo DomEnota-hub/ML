@@ -104,6 +104,7 @@ internal fun GalleryModeScreen(
     onCloseSearch: (() -> Unit)? = null,
     onOpenOcrTask: (() -> Unit)? = null,
     onShareSelected: ((List<String>,String?) -> Unit)? = null,
+    onPrivateSelected: ((List<String>) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val albumStore = remember(context) { GalleryAlbumSettingsStore(context) }
@@ -438,42 +439,38 @@ internal fun GalleryModeScreen(
         onRestore=onArchiveRestore,
     ) else Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         if (selecting) {
-        var selectionMenu by remember { mutableStateOf(false) }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            IconButton({ selectedIds = arrayListOf() }) { Icon(Icons.Rounded.Close, "Отменить выбор") }
-            Text("${selectedIds.size}", Modifier.weight(1f).semantics {
-                contentDescription = "Выбрано: ${selectedIds.size}"
-            }, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (onSimpleArchive != null) IconButton(
-                onClick = { onSimpleArchive(queue.filter { it in selectedSet }) },
-                enabled = gridReady && queue.any { it in selectedSet },
-                modifier = Modifier.testTag("gallery-selected-archive")) {
-                com.domenota.medialoader.ui.components.ArchiveActionIcon("В архив", tint = MaterialTheme.colorScheme.primary)
-            }
-            IconButton({ onDeleteSelected?.invoke(queue.filter { it in selectedSet }) }, enabled = onDeleteSelected != null) {
-                Icon(Icons.Rounded.Delete, "Удалить выбранное", tint = MaterialTheme.colorScheme.error)
-            }
-            Box {
-                IconButton({ selectionMenu = true }) { Icon(Icons.Rounded.MoreVert, "Действия с выбранными") }
-                DropdownMenu(expanded = selectionMenu, onDismissRequest = { selectionMenu = false }) {
-                    DropdownMenuItem(text = { Text(if (selectedIds.size == queue.size) "Снять выбор" else "Выбрать все") },
-                        modifier = Modifier.testTag("gallery-selection-all"),
-                        onClick = { selectionMenu = false; selectedIds = if (selectedIds.size == queue.size) arrayListOf() else ArrayList(queue) },
-                        leadingIcon = { Icon(Icons.Rounded.SelectAll, null) })
-                    if (onShareSelected != null) DropdownMenuItem(text={Text("Поделиться")},
-                        modifier=Modifier.testTag("gallery-selected-share"),
-                        enabled=gridReady && queue.any{it in selectedSet},
-                        onClick={selectionMenu=false;onShareSelected(queue.filter{it in selectedSet},
-                            selection.takeIf{detailOpen && it.startsWith("folder:")})},
-                        leadingIcon={Icon(Icons.Rounded.Share,null)})
-                    if (onAddCollection != null) DropdownMenuItem(text = { Text("Добавить в коллекцию") },
-                        onClick = { selectionMenu = false; onAddCollection(queue.filter { it in selectedSet }) },
-                        leadingIcon = { Icon(Icons.Rounded.CollectionsBookmark, null) })
-                    DropdownMenuItem(text = { Text("Переместить выбранные в альбом") },
-                        onClick = { selectionMenu = false; moveSnapshot = orderedDisplayed.filter { it.id in selectedSet } },
-                        leadingIcon = { Icon(Icons.Rounded.DriveFileMove, null) })
+        val selectedBatch=remember(queue,selectedSet){queue.filter{it in selectedSet}}
+        val batchReady=gridReady&&selectedBatch.isNotEmpty()
+        val allFavorite=selectedBatch.isNotEmpty()&&selectedBatch.all{catalog[it]?.isFavorite==true}
+        Column(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=3.dp).testTag("gallery-selection-toolbar")) {
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                IconButton({selectedIds=arrayListOf()}){Icon(Icons.Rounded.Close,"Отменить выбор")}
+                Text("${selectedIds.size}",Modifier.weight(1f).semantics{contentDescription="Выбрано: ${selectedIds.size}"},
+                    fontSize=18.sp,fontWeight=FontWeight.SemiBold)
+                TextButton(onClick={selectedIds=if(selectedIds.size==queue.size)arrayListOf() else ArrayList(queue)},
+                    enabled=gridReady,modifier=Modifier.testTag("gallery-selection-all")){
+                    Icon(Icons.Rounded.SelectAll,null,Modifier.size(18.dp));Spacer(Modifier.width(4.dp))
+                    Text(if(selectedIds.size==queue.size)"Снять выбор" else "Выбрать все")
                 }
+            }
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(2.dp)){
+                GallerySelectionAction("Поделиться","Поделиться",Modifier.weight(1f).testTag("gallery-selected-share"),batchReady&&onShareSelected!=null,
+                    {onShareSelected?.invoke(selectedBatch,selection.takeIf{detailOpen&&it.startsWith("folder:")})}){Icon(Icons.Rounded.Share,null,Modifier.size(22.dp))}
+                GallerySelectionAction(if(allFavorite)"Не избранное" else "Избранное",if(allFavorite)"Убрать из избранного" else "В избранное",
+                    Modifier.weight(1f),batchReady,{mutate{selectedBatch.forEach{onFavorite(it,!allFavorite)}}}){Icon(if(allFavorite)Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,null,Modifier.size(22.dp))}
+                GallerySelectionAction("Альбом","Переместить выбранные в альбом",Modifier.weight(1f),batchReady,
+                    {moveSnapshot=orderedDisplayed.filter{it.id in selectedSet}}){Icon(Icons.Rounded.DriveFileMove,null,Modifier.size(22.dp))}
+                GallerySelectionAction("Коллекция","Добавить в коллекцию",Modifier.weight(1f),batchReady&&onAddCollection!=null,
+                    {onAddCollection?.invoke(selectedBatch)}){Icon(Icons.Rounded.CollectionsBookmark,null,Modifier.size(22.dp))}
+            }
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(2.dp)){
+                GallerySelectionAction("В архив","В архив",Modifier.weight(1f).testTag("gallery-selected-archive"),batchReady&&onSimpleArchive!=null,
+                    {onSimpleArchive?.invoke(selectedBatch)}){ArchiveActionIcon(null,tint=MaterialTheme.colorScheme.primary)}
+                GallerySelectionAction("Личное","Переместить в личное",Modifier.weight(1f),batchReady&&onPrivateSelected!=null,
+                    {onPrivateSelected?.invoke(selectedBatch)}){Icon(Icons.Rounded.Lock,null,Modifier.size(22.dp))}
+                GallerySelectionAction("Удалить","Удалить выбранное",Modifier.weight(1f),batchReady&&onDeleteSelected!=null,
+                    {onDeleteSelected?.invoke(selectedBatch)},danger=true){Icon(Icons.Rounded.Delete,null,Modifier.size(22.dp))}
+                Spacer(Modifier.weight(1f))
             }
         }
         val batchPhotos=orderedDisplayed.filter { it.id in selectedSet && it.mediaType==MediaType.PHOTO && !it.isPrivate && !it.hidden && it.savedUri!=null }
@@ -1035,6 +1032,19 @@ private fun GalleryAlbumCell(
 @Composable
 private fun GallerySectionTitle(text: String) { Text(text, Modifier.padding(horizontal = 17.dp, vertical = 15.dp), fontSize = 18.sp, fontWeight = FontWeight.SemiBold) }
 
+@Composable
+private fun GallerySelectionAction(label:String,description:String,modifier:Modifier,enabled:Boolean,onClick:()->Unit,
+    danger:Boolean=false,icon:@Composable ()->Unit) {
+    val tint=if(danger)MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+    Column(modifier.heightIn(min=48.dp).clip(RoundedCornerShape(10.dp))
+        .semantics{contentDescription=description}.clickable(enabled=enabled,onClick=onClick)
+        .alpha(if(enabled)1f else .38f).padding(vertical=4.dp),
+        horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(3.dp)){
+        CompositionLocalProvider(LocalContentColor provides tint){icon()}
+        Text(label,color=tint,fontSize=10.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun GalleryMediaCell(item: DownloadEntity, favorite: Boolean, onOpen: () -> Unit, onFavorite: () -> Unit,
@@ -1049,12 +1059,15 @@ private fun GalleryMediaCell(item: DownloadEntity, favorite: Boolean, onOpen: ()
         .combinedClickable(onClick = onOpen, onLongClick = onLongSelect, onLongClickLabel = "Выбрать файл")) {
         DownloadThumbnail(item.savedUri, item.previewUrl, item.toUi().kind, Modifier.fillMaxSize(), progressive = true)
         if (highlighted) Box(Modifier.matchParentSize().border(3.dp, if (com.domenota.medialoader.ui.theme.isDarkPalette) com.domenota.medialoader.ui.theme.AppGold else com.domenota.medialoader.ui.theme.LightAppAccent))
-        if (selecting) Box(Modifier.align(Alignment.TopEnd).size(40.dp)) {
-            IconButton(onClick = onSelect, modifier = Modifier.fillMaxSize()) {
-                Box(Modifier.align(Alignment.TopEnd).padding(2.dp).size(23.dp)
-                    .background(if (selected) Color(0xFF4285F4) else Color.Transparent, androidx.compose.foundation.shape.CircleShape)
-                    .then(Modifier.border(2.dp, Color.White, androidx.compose.foundation.shape.CircleShape)), contentAlignment = Alignment.Center) {
-                    if (selected) Icon(Icons.Rounded.Check, "Снять выделение", Modifier.size(18.dp), tint = Color.White)
+        if(selecting) {
+            val accent=if(com.domenota.medialoader.ui.theme.isDarkPalette)com.domenota.medialoader.ui.theme.AppGold else com.domenota.medialoader.ui.theme.LightAppAccent
+            if(selected)Box(Modifier.matchParentSize().border(2.dp,accent))
+            Box(Modifier.align(Alignment.TopStart).size(40.dp).clickable(onClick=onSelect)
+                .semantics{contentDescription=if(selected)"Снять выделение" else "Выбрать файл"}){
+                Box(Modifier.align(Alignment.TopStart).padding(4.dp).size(22.dp)
+                    .background(if(selected)accent else Color.Black.copy(alpha=.48f),CircleShape)
+                    .border(1.5.dp,if(selected)accent else Color.White,CircleShape),contentAlignment=Alignment.Center){
+                    if(selected)Icon(Icons.Rounded.Check,null,Modifier.size(16.dp),tint=if(com.domenota.medialoader.ui.theme.isDarkPalette)Color.Black else Color.White)
                 }
             }
         }

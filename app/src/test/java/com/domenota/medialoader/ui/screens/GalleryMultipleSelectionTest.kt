@@ -47,12 +47,10 @@ class GalleryMultipleSelectionTest {
         compose.onNodeWithContentDescription("Удалить выбранное").performClick()
         assertEquals(listOf(listOf("a", "b")), deletions)
         assertEquals(0, opens)
-        compose.onNodeWithContentDescription("Действия с выбранными").performClick()
         compose.onNodeWithTag("gallery-selected-share").performClick()
         compose.runOnIdle { assertEquals(listOf(listOf("a","b") to null),shares) }
-        compose.onNodeWithContentDescription("Действия с выбранными").performClick()
         compose.onNodeWithTag("gallery-selection-all").assertIsDisplayed().performClick()
-        compose.onNodeWithTag("gallery-selection-all").assertDoesNotExist()
+        compose.onNodeWithTag("gallery-selection-all").assertExists()
         compose.onNodeWithContentDescription("Выбрано: 3").assertExists()
         compose.onNodeWithContentDescription("Отменить выбор").performClick()
         compose.onNodeWithContentDescription("Удалить выбранное").assertDoesNotExist()
