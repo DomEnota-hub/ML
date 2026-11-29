@@ -9622,6 +9622,10 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.ui.screens.GalleryMultipleSelectionTest#privateBatchRetainsExistingDownloadScope": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.ui.screens.GalleryViewerPhotoUiTest#deletingCurrentPhotoPublishesNeighborAndKeepsItAfterAnotherQueueUpdate": {
     "skipped": false,
     "failed": false

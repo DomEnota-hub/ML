@@ -55,6 +55,22 @@ class GalleryMultipleSelectionTest {
         compose.onNodeWithContentDescription("Отменить выбор").performClick()
         compose.onNodeWithContentDescription("Удалить выбранное").assertDoesNotExist()
     }
+    @Test fun privateBatchRetainsExistingDownloadScope() {
+        val rows=listOf(row("a").copy(providerId="instagram"),row("b"))
+        var selected:List<String>?=null
+        compose.runOnUiThread {host.get().setContent {MaterialTheme{
+            GalleryModeScreen(rows,LibrarySource.PHONE,false,null,emptyList(),emptyList(),{},
+                {_,_->},{},{_,_->},{_,_->},{"folder"},{},{},{_,_->},{},
+                searchVisible=false,onPrivateSelected={selected=it})
+        }}}
+        compose.onNodeWithContentDescription("a.jpg").performTouchInput{longClick()}
+        compose.onNodeWithContentDescription("Переместить в личное").assertIsEnabled()
+        compose.onNodeWithContentDescription("b.jpg").performClick()
+        compose.onNodeWithContentDescription("Переместить в личное").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("b.jpg").performClick()
+        compose.onNodeWithContentDescription("Переместить в личное").performClick()
+        compose.runOnIdle{assertEquals(listOf("a"),selected)}
+    }
     private fun row(id: String) = DownloadEntity(id, "device", "$id.jpg", MediaType.PHOTO,
         DownloadState.COMPLETED, "content://media/external/images/media/$id", null, 1_000_000)
     @Test fun batchEditorAppearsOnlyWithTwoAvailableSelectedPhotos() {

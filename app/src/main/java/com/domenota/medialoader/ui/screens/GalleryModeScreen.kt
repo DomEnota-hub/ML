@@ -442,6 +442,9 @@ internal fun GalleryModeScreen(
         val selectedBatch=remember(queue,selectedSet){queue.filter{it in selectedSet}}
         val batchReady=gridReady&&selectedBatch.isNotEmpty()
         val allFavorite=selectedBatch.isNotEmpty()&&selectedBatch.all{catalog[it]?.isFavorite==true}
+        // Preserve the existing storage transaction's supported download scope.
+        // Mixed selections must not silently dispatch a partial transfer.
+        val privateBatchReady=batchReady&&orderedDisplayed.count{it.id in selectedSet&&it.providerId!="device"}==selectedBatch.size
         Column(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=3.dp).testTag("gallery-selection-toolbar")) {
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                 IconButton({selectedIds=arrayListOf()}){Icon(Icons.Rounded.Close,"Отменить выбор")}
@@ -466,7 +469,7 @@ internal fun GalleryModeScreen(
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(2.dp)){
                 GallerySelectionAction("В архив","В архив",Modifier.weight(1f).testTag("gallery-selected-archive"),batchReady&&onSimpleArchive!=null,
                     {onSimpleArchive?.invoke(selectedBatch)}){ArchiveActionIcon(null,tint=MaterialTheme.colorScheme.primary)}
-                GallerySelectionAction("Личное","Переместить в личное",Modifier.weight(1f),batchReady&&onPrivateSelected!=null,
+                GallerySelectionAction("Личное","Переместить в личное",Modifier.weight(1f),privateBatchReady&&onPrivateSelected!=null,
                     {onPrivateSelected?.invoke(selectedBatch)}){Icon(Icons.Rounded.Lock,null,Modifier.size(22.dp))}
                 GallerySelectionAction("Удалить","Удалить выбранное",Modifier.weight(1f),batchReady&&onDeleteSelected!=null,
                     {onDeleteSelected?.invoke(selectedBatch)},danger=true){Icon(Icons.Rounded.Delete,null,Modifier.size(22.dp))}
