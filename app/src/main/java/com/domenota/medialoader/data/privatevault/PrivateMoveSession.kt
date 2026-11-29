@@ -5,22 +5,63 @@ import com.domenota.medialoader.data.catalog.runFileBatch
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 data class PrivateMoveStatus(val busy: Boolean = false, val result: FileBatchResult? = null, val revision: Long = 0L)
 
 /** Owned by the ViewModel, independently of any screen's collection/composition lifecycle. */
-class PrivateMoveSession(private val scope: CoroutineScope, private val move: suspend (String) -> Unit) {
+class PrivateMoveSession(private val scope: CoroutineScope,
+    private val runBatch: suspend (suspend () -> Unit) -> Unit = { it() },
+    private val onFinished: (PrivateMoveMetrics) -> Unit = {},
+    private val move: suspend (String, (PrivateMovePhase) -> Unit) -> Unit,
+) {
     private val mutableState = MutableStateFlow(PrivateMoveStatus())
     val state = mutableState.asStateFlow()
+    private val mutableProgress = MutableStateFlow(PrivateMoveProgress())
+    val progress = mutableProgress.asStateFlow()
     fun start(ids: List<String>): Boolean {
         if (mutableState.value.busy || ids.isEmpty()) return false
+        val targets = ids.distinct()
+        val run = mutableProgress.value.run + 1
+        mutableProgress.value = PrivateMoveProgress(run = run, total = targets.size)
         mutableState.value = mutableState.value.copy(busy = true, result = null)
         scope.launch {
+            val timings = LongArray(PrivateMovePhase.entries.size)
+            var phase = PrivateMovePhase.WAITING
+            var since = System.nanoTime()
+            fun enter(next: PrivateMovePhase) {
+                val now = System.nanoTime()
+                timings[phase.ordinal] += (now - since).coerceAtLeast(0)
+                since = now; phase = next
+                mutableProgress.update { it.copy(phase = next) }
+            }
             try {
-                val result = runFileBatch(ids, move)
+                var result: FileBatchResult? = null
+                runBatch {
+                    result = runFileBatch(targets) { id ->
+                        mutableProgress.update { it.copy(current = it.processed + 1) }
+                        enter(PrivateMovePhase.WAITING)
+                        try {
+                            move(id, ::enter)
+                            mutableProgress.update { it.copy(processed = it.processed + 1) }
+                        } catch (cancelled: CancellationException) { throw cancelled }
+                        catch (error: Exception) {
+                            mutableProgress.update { it.copy(processed = it.processed + 1, failed = it.failed + 1) }
+                            throw error
+                        }
+                    }
+                }
                 mutableState.value = mutableState.value.copy(result = result, revision = mutableState.value.revision + 1)
-            } finally { mutableState.value = mutableState.value.copy(busy = false) }
+            } finally {
+                timings[phase.ordinal] += (System.nanoTime() - since).coerceAtLeast(0)
+                val status = mutableProgress.value
+                try { onFinished(PrivateMoveMetrics(status.total, status.processed, status.failed,
+                    PrivateMovePhase.entries.associateWith { timings[it.ordinal] / 1_000_000 })) }
+                catch (_: Exception) { /* Diagnostics must not strand a completed private operation. */ }
+                mutableState.value = mutableState.value.copy(busy = false)
+            }
         }
         return true
     }

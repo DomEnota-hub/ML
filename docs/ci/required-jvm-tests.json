@@ -6826,6 +6826,10 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.data.privatevault.PrivateFileStoreTest#verificationStageDetectsTamperingAndPreservesThePublicSource": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.data.privatevault.PrivateFileStoreTest#verifiedImportPreservesSourceAndExtension": {
     "skipped": false,
     "failed": false
@@ -6882,11 +6886,43 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.data.privatevault.PrivateMoveBatchTest#failureAndCancellationAlwaysReleaseTheScanHold": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.privatevault.PrivateMoveBatchTest#overlappingOwnersKeepScansHeldUntilTheLastOwnerFinishes": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.privatevault.PrivateMovePrivacyBarrierTest#cancelledWaitDoesNotBlockAFreshReadAfterRestore": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.privatevault.PrivateMovePrivacyBarrierTest#providerCannotReadUntilTheLastCommittedPrivateIdIsObserved": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.privatevault.PrivateMoveRefreshGateTest#newBatchDuringFlushRetainsItsDeferredWork": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.privatevault.PrivateMoveRefreshGateTest#seventeenPrivacyChangesInvalidateImmediatelyAndScanOnlyAfterBatch": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.privatevault.PrivateMoveSessionTest#cancelledCopyDoesNotCountAsCompletedOrKeepTheBatchHeld": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.data.privatevault.PrivateMoveSessionTest#consecutiveGroupsCompleteAndOldResultCannotConsumeNewResult": {
     "skipped": false,
     "failed": false
   },
   "com.domenota.medialoader.data.privatevault.PrivateMoveSessionTest#failedFileDoesNotLeaveNextGroupBlocked": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.privatevault.PrivateMoveSessionTest#partialBatchPublishesFileProgressWithoutRepublishingWholeAppState": {
     "skipped": false,
     "failed": false
   },
@@ -8158,6 +8194,14 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.ui.LibraryPrivateMoveRefreshTest#lateProviderResultsStayRevokedAfterTheBatchHasEnded": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.LibraryPrivateMoveRefreshTest#privateBatchInvalidationDropsRowsAndAliasesUntilFreshProviderValidation": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.ui.LibraryReadModelMaterializationTest#cancelledColdBuildCannotMarkItsMilestonePublishedAndSuppressNextAttempt": {
     "skipped": false,
     "failed": false
@@ -8879,6 +8923,10 @@
     "failed": false
   },
   "com.domenota.medialoader.ui.components.PrivateAccessGateTest#rememberedEntryWaitsForResumedPrivateScreenWithoutSystemPrompt": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.components.PrivateMoveProgressDialogTest#fastTransferDoesNotFlashProgressAndNextBatchGetsItsOwnDelay": {
     "skipped": false,
     "failed": false
   },

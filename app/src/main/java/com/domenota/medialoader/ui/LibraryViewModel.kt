@@ -72,6 +72,12 @@ internal data class PhoneLibraryState(
     val accessEpoch: Long = 0,
     val complete: Boolean = false,
 )
+
+internal fun privateMoveInvalidatedPhoneState(previous: PhoneLibraryState, epoch: Long): PhoneLibraryState =
+    PhoneLibraryState(loading = true, revision = previous.revision + 1, accessEpoch = epoch)
+
+internal fun privateMoveAllowsPhonePublication(moving: Boolean, currentEpoch: Long, scanEpoch: Long): Boolean =
+    !moving && currentEpoch == scanEpoch
 /** Transfer changes MediaStore locators, not the user's permission grant. Never
  * publish zero rows for a completed, authorized generation simply because
  * its background reconciliation began. Visibility is still filtered through
@@ -493,6 +499,12 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
     private var phoneScanGeneration = 0L
     private val transferBootstrapEpochs = PhoneTransferBootstrapAttempts()
     private val mediaRepository = MediaRepository.get(application)
+    private val privateMovePrivacyPending = mutableSetOf<AppMode>()
+    private val privateMoveRefresh = com.domenota.medialoader.data.privatevault.PrivateMoveRefreshGate<AppMode>(
+        { mediaRepository.privateMoveBatchActive.value > 0 },
+        ::invalidatePhoneForPrivateMove,
+        { refresh(it, force = true, invalidate = true, reason = PhoneScanReason.PRIVACY_CHANGE) },
+    )
     private val folderVisibility = mediaRepository.folderVisibility
     // Await the durable settings generation. Corrupt metadata must not publish a
     // speculative public library; an interrupted batch publishes exact members.
@@ -952,7 +964,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
             pendingMediaChanges += phoneModesForMediaChange(uri?.toString())
             notifyCollectionAddresses(uri)
         }
-        if (editorHoldsAutomaticIndexing || HistoricalRecoverySignals.isRunning.value) return
+        if (editorHoldsAutomaticIndexing || HistoricalRecoverySignals.isRunning.value || mediaRepository.privateMoveBatchActive.value > 0) return
         // A fixed window, not a restartable debounce: notifications arriving
         // while a scan or stamp read is in flight belong to the next batch.
         // Do not cancel a worker on every callback or starve a busy provider.
@@ -960,7 +972,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
         mediaChangeJob = viewModelScope.launch {
             while(pendingMediaChanges.isNotEmpty()) {
                 kotlinx.coroutines.delay(500)
-                if (editorHoldsAutomaticIndexing || HistoricalRecoverySignals.isRunning.value) return@launch
+                if (editorHoldsAutomaticIndexing || HistoricalRecoverySignals.isRunning.value || mediaRepository.privateMoveBatchActive.value > 0) return@launch
                 // Reconcile independently. A busy scan retains its pending
                 // notification; do not query the provider while every mode is busy.
                 val affected=readyPhoneMediaChanges(pendingMediaChanges,
@@ -978,7 +990,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                 catch(e:CancellationException){pendingMediaChanges+=affected;throw e}
                 // A hold may have cancelled this coroutine during the IO call.
                 // If not cancelled, still check the barrier before dispatching.
-                if(editorHoldsAutomaticIndexing||HistoricalRecoverySignals.isRunning.value){
+                if(editorHoldsAutomaticIndexing||HistoricalRecoverySignals.isRunning.value||mediaRepository.privateMoveBatchActive.value>0){
                     pendingMediaChanges+=affected
                     return@launch
                 }
@@ -1025,6 +1037,20 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
         application.contentResolver.registerContentObserver(android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, mediaObserver)
         application.contentResolver.registerContentObserver(android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true, mediaObserver)
         viewModelScope.launch {
+            mediaRepository.privateMoveBatchActive.collect { owners ->
+                if (owners > 0) {
+                    mediaChangeJob?.cancel()
+                    for (mode in listOf(AppMode.GALLERY, AppMode.MUSIC)) {
+                        val state = if (mode == AppMode.GALLERY) galleryState else musicState
+                        if (state.value.loaded || jobs[mode]?.isActive == true) privateMoveRefresh.defer(mode)
+                    }
+                } else {
+                    privateMoveRefresh.flush()
+                    if (pendingMediaChanges.isNotEmpty()) scheduleMediaChange(null, addModes = false)
+                }
+            }
+        }
+        viewModelScope.launch {
             privateKeys.filterNotNull().collect { keys ->
                 val changed = observedPrivateKeys?.let { it != keys } == true
                 observedPrivateKeys = keys
@@ -1032,11 +1058,24 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                     identityCache.clear()
                     for (mode in listOf(AppMode.GALLERY, AppMode.MUSIC)) {
                         val state = if (mode == AppMode.GALLERY) galleryState else musicState
-                        if (state.value.loaded || jobs[mode]?.isActive == true) refresh(mode, force = true, invalidate = true, reason = PhoneScanReason.PRIVACY_CHANGE)
+                        if (state.value.loaded || jobs[mode]?.isActive == true || mode in privateMovePrivacyPending) refresh(mode, force = true, invalidate = true, reason = PhoneScanReason.PRIVACY_CHANGE)
                     }
                 }
             }
         }
+    }
+
+    private fun invalidatePhoneForPrivateMove(mode: AppMode) {
+        privateMovePrivacyPending += mode
+        jobs.remove(mode)?.cancel()
+        val epoch = if (mode == AppMode.GALLERY) galleryAccessEpochState else musicAccessEpochState
+        epoch.value++
+        val state = if (mode == AppMode.GALLERY) galleryState else musicState
+        // Hide an old public snapshot immediately. Only provider IO is batched.
+        state.value = privateMoveInvalidatedPhoneState(state.value, epoch.value)
+        if (mode == AppMode.GALLERY) { galleryScanToken = null; galleryScanInProgressState.value = false }
+        storeStamps.remove(mode)
+        refreshedAt.remove(mode)
     }
 
     fun refreshOnNavigation(mode:AppMode){
@@ -1057,6 +1096,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
 
     fun refresh(mode: AppMode, force: Boolean = false, invalidate: Boolean = false, reason: PhoneScanReason = PhoneScanReason.REQUEST) {
         if (mode == AppMode.DOWNLOADER) return
+        if (privateMoveRefresh.defer(mode)) return
         val context = getApplication<Application>()
         val permissions = PhoneMediaLibrary.permissions(mode)
         fun currentSignature() = permissions.map { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }
@@ -1110,6 +1150,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
             state.value = PhoneLibraryState(loaded = true, complete = true, revision = state.value.revision + 1, accessEpoch = accessEpoch, message =
                 if (mode == AppMode.MUSIC) "Разреши доступ к музыке телефона" else "Разреши доступ к фото и видео телефона")
             viewModelScope.launch { phoneCache.clear(mode) }
+            privateMovePrivacyPending.remove(mode)
             return
         }
         if (HistoricalRecoverySignals.isRunning.value && !bootstrapDuringTransfer) {
@@ -1133,7 +1174,9 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
         jobs[mode] = viewModelScope.launch {
             var revision = state.value.revision
             try {
-                val keys = privateKeys.filterNotNull().first()
+                val keys = if (mode in privateMovePrivacyPending)
+                    com.domenota.medialoader.data.privatevault.awaitPrivateMovePrivacy(mediaRepository.committedPrivateIds(), privateKeys)
+                else privateKeys.filterNotNull().first()
                 val privacy = PhoneLibraryCache.privacyTag(keys)
                 fun stillAllowed(): Boolean {
                     val live = visibilityGuard.value
@@ -1141,7 +1184,8 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                         (bootstrapDuringTransfer && HistoricalRecoverySignals.version.value == bootstrapVersion &&
                             live != null && !live.policy.unknownPending &&
                             (live.policy.pendingFolder == bootstrapFolder || live.policy.pendingFolder == null))
-                    return transferSafe && currentSignature() == signature && privateKeys.value == keys
+                    return transferSafe && privateMoveAllowsPhonePublication(mediaRepository.privateMoveBatchActive.value > 0, epoch.value, accessEpoch) &&
+                        currentSignature() == signature && privateKeys.value == keys
                 }
                 var stamp = phone.storeStamp()
                 if (!stillAllowed()) { refresh(mode, force = true, invalidate = true, reason = PhoneScanReason.ACCESS_CHANGED); return@launch }
@@ -1224,6 +1268,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                         !mayRetainProgressivePhoneIndex(existing, accessEpoch, partial), accessEpoch = accessEpoch)
                 storeStamps[mode] = stamp
                 refreshedAt[mode] = android.os.SystemClock.elapsedRealtime()
+                privateMovePrivacyPending.remove(mode)
                 if (mode==AppMode.MUSIC && !HistoricalRecoverySignals.isRunning.value && (changedAccess || !unchanged))
                     AudioWaveformPrecompute.request(context)
                 if (!bootstrapDuringTransfer && !partial && (!unchanged || previousStamp != stamp)) try { phoneCache.write(mode, accessKey, privacy, stamp, snapshot) }

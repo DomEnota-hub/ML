@@ -202,8 +202,14 @@ class MediaLoaderViewModel(application: Application) : AndroidViewModel(applicat
 
     val downloads: StateFlow<List<DownloadEntity>> =
         repository.downloads.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
-    private val privateMoveSession = com.domenota.medialoader.data.privatevault.PrivateMoveSession(viewModelScope, repository::moveToPrivate)
+    private val privateMoveSession = com.domenota.medialoader.data.privatevault.PrivateMoveSession(viewModelScope,
+        runBatch = repository::withPrivateMoveBatch,
+        onFinished = { stats -> com.domenota.medialoader.core.logging.AppLog.i("PrivateMove",
+            "BATCH total=${stats.total} processed=${stats.processed} failed=${stats.failed} " +
+                stats.phaseMillis.entries.joinToString(" ") { "${it.key.name.lowercase()}Ms=${it.value}" }) },
+        move = repository::moveToPrivate)
     val privateMoveState = privateMoveSession.state
+    val privateMoveProgress = privateMoveSession.progress
     fun startPrivateMove(ids: List<String>) = privateMoveSession.start(ids)
     fun consumePrivateMoveResult(revision: Long) = privateMoveSession.consume(revision)
     val privateAccess = repository.privateAccess

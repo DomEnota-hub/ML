@@ -37,9 +37,11 @@ class PrivateFileStore(context: Context) {
         return directory.canonicalFile
     }
 
-    suspend fun importUri(id: String, sourceUri: String): String = withContext(Dispatchers.IO) {
+    suspend fun importUri(id: String, sourceUri: String): String = importUri(id, sourceUri) {}
+
+    suspend fun importUri(id: String, sourceUri: String, onPhase: (PrivateMovePhase) -> Unit): String = withContext(Dispatchers.IO) {
         val uri = Uri.parse(sourceUri)
-        importStream(id) {
+        importStream(id, onPhase) {
             when (uri.scheme) {
                 "file" -> localFile(uri).inputStream()
                 "content" -> context.contentResolver.openInputStream(uri)
@@ -54,7 +56,7 @@ class PrivateFileStore(context: Context) {
         importStream(id) { source.inputStream() }
     }
 
-    private suspend fun importStream(id: String, open: () -> InputStream): String {
+    private suspend fun importStream(id: String, onPhase: (PrivateMovePhase) -> Unit = {}, open: () -> InputStream): String {
         require(BASENAME.matches(id)) { "Invalid private media ID" }
         val name = if ('.' in id) id else "$id.bin"
         val root = directory()
@@ -63,6 +65,7 @@ class PrivateFileStore(context: Context) {
         require(file(Uri.fromFile(target).toString()) == target) { "Invalid private target" }
         val temporary = File.createTempFile(".import-", ".tmp", root)
         try {
+            onPhase(PrivateMovePhase.COPY)
             val digest = MessageDigest.getInstance("SHA-256")
             var length = 0L
             open().use { input ->
@@ -81,6 +84,7 @@ class PrivateFileStore(context: Context) {
                     output.fd.sync()
                 }
             }
+            onPhase(PrivateMovePhase.VERIFY)
             val expectedHash = digest.digest()
             val coroutineContext = currentCoroutineContext()
             if (temporary.length() != length || !hash(temporary, coroutineContext).contentEquals(expectedHash)) {

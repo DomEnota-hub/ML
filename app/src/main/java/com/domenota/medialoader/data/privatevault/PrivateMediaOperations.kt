@@ -21,19 +21,28 @@ class PrivateMediaOperations(
     private val publishedSize: suspend (String) -> Long? = { null },
     private val revokePublicDuplicates: suspend (String) -> Unit = {},
     private val restorePublicDuplicates: (String) -> Unit = {},
+    private val importCopyWithProgress: (suspend (String, String, (PrivateMovePhase) -> Unit) -> String)? = null,
 ) {
-    suspend fun move(id: String) {
+    suspend fun move(id: String, onPhase: (PrivateMovePhase) -> Unit = {}) {
         requireConfigured()
         val row = read(id) ?: error("Запись не найдена")
-        if (row.isPrivate) { finishMove(id); return }
+        if (row.isPrivate) { onPhase(PrivateMovePhase.DELETE); finishMove(id); return }
         require(!row.hidden && row.state == DownloadState.COMPLETED) { "Дождись завершения загрузки" }
         val source = requireNotNull(row.savedUri) { "Файл отсутствует" }
         val extension = row.originalName.substringAfterLast('.', "bin").takeIf { it.matches(Regex("[A-Za-z0-9]{1,10}")) } ?: "bin"
-        val uri = importCopy("${UUID.randomUUID()}.$extension", source)
+        onPhase(PrivateMovePhase.COPY)
+        val target = "${UUID.randomUUID()}.$extension"
+        val uri = importCopyWithProgress?.invoke(target, source, onPhase) ?: importCopy(target, source)
         withContext(NonCancellable) {
             val privateRow = row.copy(isPrivate = true, savedUri = uri, privateSourceUri = source)
-            try { revokePublicDuplicates(id); save(privateRow) }
+            try {
+                onPhase(PrivateMovePhase.PRIVACY)
+                revokePublicDuplicates(id)
+                onPhase(PrivateMovePhase.COMMIT)
+                save(privateRow)
+            }
             catch (error: Throwable) { runCatching { removePrivate(uri) }; throw error }
+            onPhase(PrivateMovePhase.DELETE)
             cleanupPublicSource(privateRow)
         }
     }

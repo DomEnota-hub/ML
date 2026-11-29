@@ -992,11 +992,8 @@ fun MediaLoaderApp(
             privateNavigation = false
         }
     }
-    if (privateMoveBusy && currentRoute != PRIVATE_ROUTE) AlertDialog(onDismissRequest = {}, confirmButton = {},
-        text = { Row(verticalAlignment = Alignment.CenterVertically) {
-            androidx.compose.material3.CircularProgressIndicator(Modifier.size(28.dp))
-            Text("Перемещаем в личное…", Modifier.padding(start = 16.dp))
-        } })
+    if (privateMoveBusy && currentRoute != PRIVATE_ROUTE)
+        com.domenota.medialoader.ui.components.PrivateMoveProgressDialog(viewModel.privateMoveProgress)
     val catalogFolders by viewModel.catalogFolders.collectAsStateWithLifecycle()
     val catalogAssignments by viewModel.catalogAssignments.collectAsStateWithLifecycle()
     val catalogAssignmentProjection = com.domenota.medialoader.ui.components.backgroundLibraryProjection(

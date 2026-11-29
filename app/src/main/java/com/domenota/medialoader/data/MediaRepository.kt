@@ -289,6 +289,10 @@ class MediaRepository private constructor(context: Context) {
     private val recognitionScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val waveformGate = Semaphore(1)
     private val musicPostProcessGate = Semaphore(1)
+    private val privateMoveBatch = com.domenota.medialoader.data.privatevault.PrivateMoveBatch()
+    internal val privateMoveBatchActive = privateMoveBatch.active
+    internal suspend fun withPrivateMoveBatch(action: suspend () -> Unit) = privateMoveBatch.run(action)
+    internal suspend fun committedPrivateIds(): Set<String> = history.observePrivate().first().mapTo(hashSetOf()) { it.id }
     private val recognitionRetries = ConcurrentHashMap<String, Int>()
     private val _recognitionActive = MutableStateFlow(0)
     val recognitionActive: StateFlow<Int> = _recognitionActive.asStateFlow()
@@ -468,8 +472,12 @@ class MediaRepository private constructor(context: Context) {
                 ?: error("Возвращённый файл не открывается для проверки размера")
             fd.use { it.statSize.takeIf { bytes -> bytes >= 0 } }
         },
+        importCopyWithProgress = privateFiles::importUri,
     ) }
-    suspend fun moveToPrivate(id: String) = musicPostProcessGate.withPermit {
+    suspend fun moveToPrivate(id: String) = withPrivateMoveBatch { moveToPrivate(id) {} }
+
+    internal suspend fun moveToPrivate(id: String, onPhase: (com.domenota.medialoader.data.privatevault.PrivateMovePhase) -> Unit) = musicPostProcessGate.withPermit {
+        onPhase(com.domenota.medialoader.data.privatevault.PrivateMovePhase.IDENTITY)
         folderVisibility.requireVisibleMember(id)
         val original = history.byId(id)
         val source = when {
@@ -480,7 +488,7 @@ class MediaRepository private constructor(context: Context) {
         val aliases = source?.let { PublicMediaIdentity.capture(appContext, it) }.orEmpty()
         movingPublicAliases[id] = aliases
         try {
-            privateOperations.move(id)
+            privateOperations.move(id, onPhase)
         } finally {
             // A copy may have committed before cancellation or public-source cleanup failure.
             // Publish only after checking the actual committed row; failed copies stay public.

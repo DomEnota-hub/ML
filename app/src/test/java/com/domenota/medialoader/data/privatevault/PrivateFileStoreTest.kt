@@ -43,6 +43,25 @@ class PrivateFileStoreTest {
         assertEquals(listOf("record-1.mp4"), store.file(uri).parentFile!!.list()!!.toList())
     }
 
+    @Test fun verificationStageDetectsTamperingAndPreservesThePublicSource() = runBlocking<Unit> {
+        val source = File(context.cacheDir, "verified-stage.mp4").apply { writeText("original bytes") }
+        val phases = mutableListOf<PrivateMovePhase>()
+        try {
+            store.importUri("stage.mp4", Uri.fromFile(source).toString()) { phase ->
+                phases += phase
+                if (phase == PrivateMovePhase.VERIFY) {
+                    val temporary = File(context.filesDir, "private-media").listFiles()!!.single { it.name.startsWith(".import-") }
+                    temporary.writeText("tampered bytes")
+                }
+            }
+            fail("Changed private copy must not be committed")
+        } catch (_: IOException) {
+            assertEquals(listOf(PrivateMovePhase.COPY, PrivateMovePhase.VERIFY), phases)
+            assertEquals("original bytes", source.readText())
+            assertTrue(File(context.filesDir, "private-media").listFiles()!!.isEmpty())
+        }
+    }
+
     @Test fun importWithoutExtensionUsesBinAndSameBytesCanBeRetried() = runBlocking<Unit> {
         val source = File(context.cacheDir, "plain").apply { writeText("keep these bytes") }
         val first = store.importFile("record", source)
