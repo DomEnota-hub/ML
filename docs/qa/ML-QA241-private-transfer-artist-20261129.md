@@ -1,0 +1,29 @@
+# QA241: transfer investigation and artist browser
+
+Baseline reviewed: f6941aa1e498a5d5fba472b9129e3a0f1fdcff8d, PR200 draft. Last delivered APK remains 1.7.240(300). No merge, version change, signing or delivery in this work.
+
+## CI
+
+- 331 / 46254714559, c8e78e2b: SUCCESS, quick/JVM/ARM64/QA qualification; lint/perf skipped.
+- 332 / 46256959337, 54952c22: FAILURE.
+- 333 / 46257637732, f6941aa1: FAILURE. Both failures: LibraryModeScreensTest.playlistOpeningAndOverviewAddressSurviveColdProjectionAndLateTopRequest, ComposeTimeoutException at line90, 1101 bulk tests / one failure. Compilation succeeded. Do not label this a flaky test without evidence or reuse331 as current-head approval. Terminal333 label removed.
+
+## Private transfer: observed, not an on-device speed benchmark
+
+Owner log: 1.7.240(300), Xiaomi24116RACCG / Android16, exported29Nov14:28:52MSK. During14:27–14:28: 17 PRIVATE_MOVE retention markers and17 MUSIC PRIVACY_CHANGE scan starts; 16 finished scans total37,625ms, max7,578ms, about1195 audio rows each. These timings overlap file work: do not subtract them from wall time or call them per-file copy timings. No comparable before/after benchmark or per-stage file/byte timings exists.
+
+Confirmed code path: PrivateMoveSession runs sequential runFileBatch. Each file does verified copy (SHA-256, fsync, second read), DuplicatePrivacyGuard.revoke, Room commit and public-source deletion, then another commit. Private keys change causes LibraryViewModel to invalidate/re-scan BOTH previously loaded modes even on Downloads. DuplicatePrivacyRetention also reads report shards and captures physical identities of report members for each file; computed caches and derived projections are invalidated each time. This is repeatable extra work by inspection, but its contribution to total transfer time has not been measured. No encryption is performed by PrivateFileStore; do not call its verification encryption.
+
+Safe optimization direction: immediate per-file privacy exclusion must remain synchronous; aggregate/defer only expensive rebuilding and cache/report work after a proven batch privacy boundary. Never postpone blocking private identities, skip byte verification, or delete the source before the verified copy is committed. Need per-phase diagnostics to separate waiting for mutation gate / identity proof / copy / verify / privacy cleanup / commit / source deletion.
+
+UI proposal only: compact dialog, completed-file count and real progress by committed files, current-file phase, expandable three-stage details (copy / verify / remove public original). No fabricated ETA, file names/thumbnails in public progress, background completion guarantee or unsafe cancellation. Preview values are examples. UI is not connected until owner accepts it.
+
+## Artist browser implementation
+
+Tap the performer credit in the modern public audio player to show available compositions from its full public metadata catalog. Collaboration credits can be selected independently. Whole-credit normalization uses case folding, Unicode normalization and deterministic Cyrillic transliteration: ЛСП/LSP and МУККА/MUKKA match; LSPX does not. No network lookups, fuzzy identity claims or changes to original metadata. Other stage-name translations/aliases cannot all be inferred by transliteration.
+
+The sheet can append the complete current selection to the service queue and create a named playlist through existing root validation. It filters hidden/private/incomplete/non-audio rows, blocked URI aliases and duplicate saved URIs. Library generations are addressed before showing async results; privacy/access changes and root callbacks revalidate the actual rows at action time. Existing playback continues; opening the artist list does not replace its queue. No feature is exposed in private/trash/visibility-scoped viewers.
+
+New checks cover transliteration/collaborations, substring rejection, revoked/hidden/private/missing files, deduplication, artist tap, enqueue/create callbacks and revocation disabling both actions. Existing failing playlist test also explicitly asserts the Back action really left the playlist before attempting to scroll its overview; no existing assertion or timeout was removed/relaxed.
+
+Validation pending current-source CI; no Android device measurements available locally.

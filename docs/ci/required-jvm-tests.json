@@ -9778,6 +9778,10 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.ui.screens.MusicPlayerControlsTest#artistHasAnAccessibleActionOnlyWithKnownCredit": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.ui.screens.MusicPlayerControlsTest#bookmarksUseHeaderToggleAndCloseOnTrackChange": {
     "skipped": false,
     "failed": false
@@ -10667,6 +10671,18 @@
     "failed": false
   },
   "com.domenota.medialoader.ui.screens.gallery.VisualScanStartGateTest#permitsOnlyCompleteCurrentCatalog": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.screens.music.ArtistTrackPolicyTest#inaccessibleRowsAndUriAliasesNeverAppearAndPhysicalAddressIsDeduplicated": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.screens.music.ArtistTrackPolicyTest#transliterationAndCollaborationMatchWholeArtistCreditsInBothDirections": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.screens.music.ArtistTracksSheetTest#listActionsUseAllMatchingAliasesAndRevocationDisablesThem": {
     "skipped": false,
     "failed": false
   },

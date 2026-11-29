@@ -3499,6 +3499,11 @@ fun MediaLoaderApp(
                             resolved?.let { candidate -> validCollectionRefs(listOf(candidate.key), queueSave = true).singleOrNull()
                                 ?.takeIf { it.key == candidate.key && it.item.savedUri == candidate.item.savedUri } }
                         }) else null,
+                        onEnqueueArtistTracks = if (visibilityScope == null && !item.isPrivate) ({ tracks ->
+                            val refs = validCollectionRefs(tracks.map { it.id }, queueSave = true)
+                            check(refs.size == tracks.size && refs.zip(tracks).all { (ref, row) -> ref.item.savedUri == row.savedUri }) { "Список или доступ изменился" }
+                            refs.forEach { ref -> libraryModel.audioPreview.enqueue(ref, false) }
+                        }) else null,
                         onSaveAudioQueue = if (visibilityScope == null && !item.isPrivate) ({ name, items ->
                             com.domenota.medialoader.data.storage.HistoricalRecoverySignals.requireIdle()
                             val epoch = DuplicatePrivacyGuard.generation(context)

@@ -40,6 +40,7 @@ internal fun MusicPlayerControls(
     seekAvailable: Boolean = true, favorite: Boolean = false, onEdit: (() -> Unit)? = null, onRecognize:(()->Unit)?=null, onToggle:(()->Unit)?=null,
     bookmarks: (@Composable () -> Unit)? = null,
     onLyrics: (() -> Unit)? = null,
+    onArtist: (() -> Unit)? = null,
 ) {
     var scrub by remember(item.id,item.savedUri,durationMs) { mutableStateOf<Float?>(null) }
     var bookmarksOpen by remember(item.id,item.savedUri,bookmarks != null) { mutableStateOf(false) }
@@ -78,7 +79,9 @@ internal fun MusicPlayerControls(
                 if (!titleExpanded) titleClipped = result.hasVisualOverflow ||
                     (result.lineCount > 0 && result.isLineEllipsized(result.lineCount - 1))
             })
-        Text(audioArtist(item).orEmpty(), Modifier.fillMaxWidth().padding(top = 5.dp, start = 17.dp, end = 17.dp),
+        Text(audioArtist(item).orEmpty(), Modifier.fillMaxWidth()
+            .then(if (onArtist != null && !audioArtist(item).isNullOrBlank()) Modifier.clickable(onClickLabel = "Все композиции исполнителя", onClick = onArtist) else Modifier)
+            .heightIn(min = 44.dp).padding(top = 5.dp, start = 17.dp, end = 17.dp).testTag("music-player-artist"),
             fontSize = 13.sp, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant,
             minLines = 1, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (onLyrics != null) TextButton(onClick = onLyrics, modifier = Modifier.padding(top = 4.dp)) {

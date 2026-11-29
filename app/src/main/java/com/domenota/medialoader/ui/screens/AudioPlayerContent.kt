@@ -89,6 +89,7 @@ fun BackgroundAudioPlayer(
     favoriteIds: Set<String> = emptySet(), onFavorite: ((DownloadEntity) -> Unit)? = null, onEdit: ((DownloadEntity) -> Unit)? = null,
     onRecognize:((DownloadEntity,Long)->Unit)?=null, onToggle:(()->Unit)?=null,
     onSaveQueue: (suspend (String, List<MediaItem>) -> Unit)? = null,
+    onEnqueueArtistTracks: (suspend (List<DownloadEntity>) -> Unit)? = null,
     onBookmarkRef: (suspend (MediaItem) -> com.domenota.medialoader.data.library.LibraryMediaRef?)? = null,
     bookmarkPermissionEpoch: Long = 0L,
 ) {
@@ -304,6 +305,7 @@ fun BackgroundAudioPlayer(
 
     if (libraryLayout) {
         val lyricIdentity = durationState.identity
+        var artistCredit by remember(lyricIdentity, bookmarkPermissionEpoch) { mutableStateOf<String?>(null) }
         var lyricsOpen by remember(lyricIdentity, bookmarkPermissionEpoch, blockedIdentities) { mutableStateOf(false) }
         val blocked = privateSession || currentItem.id in blockedIdentities || currentIdentityKeys.any(blockedIdentities::contains)
         if (blocked) Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -320,7 +322,19 @@ fun BackgroundAudioPlayer(
                         blockedIdentities, bookmarkPermissionEpoch, onBookmarkRef)
                 }) else null,
                 onLyrics = if (onBookmarkRef != null && controller != null && lyricIdentity != null &&
-                    !currentItem.isPrivate && !currentItem.hidden) ({ lyricsOpen = true }) else null)
+                    !currentItem.isPrivate && !currentItem.hidden) ({ lyricsOpen = true }) else null,
+                onArtist = if (onEnqueueArtistTracks != null && !audioArtist(currentItem).isNullOrBlank()) ({ artistCredit = audioArtist(currentItem) }) else null)
+        }
+        if (artistCredit != null && !blocked) {
+            com.domenota.medialoader.ui.screens.music.ArtistTracksSheet(
+                requireNotNull(artistCredit), lookup, blockedIdentities,
+                onDismiss = { artistCredit = null }, onEnqueue = onEnqueueArtistTracks,
+                onSave = onSaveQueue?.let { save -> { name, rows ->
+                    val items = withContext(Dispatchers.IO) { rows.map { row ->
+                        toAudioMediaItem(row, row.savedUri?.let { com.domenota.medialoader.data.playback.PublicMediaIdentity.capture(context, it) }.orEmpty())
+                    } }
+                    save(name, items)
+                } })
         }
         if (lyricsOpen && !blocked && controller != null && lyricIdentity != null && onBookmarkRef != null) {
             com.domenota.medialoader.ui.screens.music.TrackLyricsSheet(

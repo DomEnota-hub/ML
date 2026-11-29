@@ -27,6 +27,18 @@ import org.robolectric.annotation.*
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class MusicPlayerControlsTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    @Test fun artistHasAnAccessibleActionOnlyWithKnownCredit() {
+        var track by mutableStateOf(DownloadEntity("a", "device", "Track", MediaType.AUDIO,
+            DownloadState.COMPLETED, "content://media/42", null, 0, sourceAudioArtist = "ЛСП"))
+        var opened = false
+        compose.setContent { MaterialTheme {
+            MusicPlayerControls(track, null, 0, 180_000, false, false, Player.REPEAT_MODE_OFF, 1f,
+                onBack = {}, onEqualizer = null, onQueue = {}, onFavorite = null, onArtist = { opened = true })
+        } }
+        compose.onNodeWithTag("music-player-artist").assertHasClickAction().performClick()
+        compose.runOnIdle { assertTrue(opened); track = track.copy(sourceAudioArtist = null) }
+        compose.onNodeWithTag("music-player-artist").assertHasNoClickAction()
+    }
     @Test fun bookmarksUseHeaderToggleAndCloseOnTrackChange() {
         var track by mutableStateOf(DownloadEntity("a", "device", "Track", MediaType.AUDIO,
             DownloadState.COMPLETED, "content://media/42", null, 0))

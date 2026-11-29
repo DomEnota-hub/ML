@@ -81,6 +81,7 @@ class LibraryModeScreensTest {
         compose.waitUntil(10000) { compose.onAllNodesWithTag("music-track-track0").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("Все плейлисты").assertExists()
         compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithContentDescription("Все плейлисты").assertDoesNotExist()
         compose.onNodeWithText("Playlist 14").assertExists()
         compose.runOnIdle {
             assertEquals(address,navigation.overview.firstVisibleItemIndex)
