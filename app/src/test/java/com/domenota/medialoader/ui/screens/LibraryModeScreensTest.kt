@@ -60,7 +60,7 @@ class LibraryModeScreensTest {
             val state = rememberMusicPlaylistNavigationState()
             androidx.compose.runtime.SideEffect { navigation = state }
             androidx.compose.runtime.key(revision) {
-                MusicModeScreen(media,media,entries,{},!ready,null,{_,_->},{},{"new"},
+                MusicModeScreen(media,media,entries,{ androidx.compose.material3.Text("Музыка") },!ready,null,{_,_->},{},{"new"},
                     {_,_->},{},{_,_->},{_,_->},{_,_,_->},{},{},searchVisible=false,tabOverride=1,
                     scrollToTopRequest=top,playlistNavigation=state,
                     preparedBrowse=com.domenota.medialoader.ui.components.BackgroundLibraryValue(
@@ -87,7 +87,8 @@ class LibraryModeScreensTest {
             assertEquals(offset,navigation.overview.firstVisibleItemScrollOffset)
         }
         compose.runOnIdle { top++ }
-        compose.waitUntil(10000) { navigation.overview.firstVisibleItemIndex==0 }
+        compose.waitUntil(10000) { navigation.overview.firstVisibleItemIndex==0 && navigation.overview.firstVisibleItemScrollOffset==0 }
+        compose.onNodeWithText("Музыка").assertIsDisplayed()
     }
 
     @Test fun galleryFavoritesAndSearchGiveViewerExactlyTheVisibleQueue() {
