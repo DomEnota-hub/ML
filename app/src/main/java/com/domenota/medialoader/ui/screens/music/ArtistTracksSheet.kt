@@ -63,10 +63,24 @@ internal fun ArtistTracksSheet(credit: String, rows: List<DownloadEntity>, block
                 artists.forEach { value -> FilterChip(selected = value == artist, onClick = { artist = value }, enabled = !busy, label = { Text(value) }) }
             }
             Text(tracks?.let { "Композиций: ${it.size}" } ?: "Собираем список…", style = MaterialTheme.typography.bodyMedium)
-            TextButton({ act(false) }, enabled = !tracks.isNullOrEmpty() && !busy && onEnqueue != null) { Text("Добавить в очередь") }
-            TextButton({ name = artist; naming = true }, enabled = !tracks.isNullOrEmpty() && !busy && onSave != null) { Text("Создать плейлист") }
+            if (naming) {
+                // Keep naming in the same modal window as the artist list.
+                // Stacking a dialog over a sheet creates competing focus/layout
+                // roots and failed to settle in the real Compose regression.
+                OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth().padding(top = 12.dp),
+                    label = { Text("Название плейлиста") }, singleLine = true, enabled = !busy)
+                Row {
+                    TextButton({ act(true) }, enabled = name.isNotBlank() && !busy && !tracks.isNullOrEmpty()) {
+                        Text(if (busy) "Сохранение…" else "Создать")
+                    }
+                    TextButton({ naming = false }, enabled = !busy) { Text("Отмена") }
+                }
+            } else {
+                TextButton({ act(false) }, enabled = !tracks.isNullOrEmpty() && !busy && onEnqueue != null) { Text("Добавить в очередь") }
+                TextButton({ name = artist; naming = true }, enabled = !tracks.isNullOrEmpty() && !busy && onSave != null) { Text("Создать плейлист") }
+            }
             message?.let { Text(it, Modifier.padding(vertical = 8.dp)) }
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
+            if (!naming) LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
                 if (tracks?.isEmpty() == true) item { Text("Доступные композиции не найдены", Modifier.padding(vertical = 16.dp)) }
                 items(tracks.orEmpty(), key = { it.id }) { track ->
                     Column(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
@@ -78,9 +92,4 @@ internal fun ArtistTracksSheet(credit: String, rows: List<DownloadEntity>, block
             Spacer(Modifier.height(16.dp))
         }
     }
-    if (naming) AlertDialog(onDismissRequest = { if (!busy) naming = false }, title = { Text("Новый плейлист") },
-        text = { Column { OutlinedTextField(name, { name = it }, label = { Text("Название плейлиста") }, singleLine = true, enabled = !busy)
-            message?.let { Text(it) } } },
-        confirmButton = { TextButton({ act(true) }, enabled = name.isNotBlank() && !busy && !tracks.isNullOrEmpty()) { Text(if (busy) "Сохранение…" else "Создать") } },
-        dismissButton = { TextButton({ naming = false }, enabled = !busy) { Text("Отмена") } })
 }

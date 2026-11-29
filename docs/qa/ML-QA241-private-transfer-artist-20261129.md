@@ -30,4 +30,6 @@ The existing tracks-return regression waits through a semantics read, whereas th
 
 CI334 /46259035997 was inadvertently triggered on the old f6941aa event snapshot while PR metadata caught up with the published ref. Its checkout and1140-ID plan were verified; it does not validate the artist feature. No signing/delivery or reuse of this stale run is permitted. The feature tree has1144 selected library IDs.
 
+CI335 /46259658861 on5fc7bb0c: compilation PASS,1105bulk tests/one failure. The previously failing playlist regression and artist policy/tap/enqueue checks passed. ArtistTracksSheetTest failed with AppNotIdleException at the naming confirmation, after opening a second modal AlertDialog over the existing sheet; no save callback assertion was reached. Move naming into the same sheet (no second window), retaining every test assertion, timeout and worker arrangement. This tests the modal-root hypothesis rather than suppressing idling or increasing a timeout. No Android freeze is claimed from a Robolectric failure.
+
 Validation pending current-source CI; no Android device measurements available locally.
