@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,6 +51,24 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
+
+/** The home route owns playlist navigation independently of transient row
+ * projections and changes to detail chrome. */
+internal class MusicPlaylistNavigationState(
+    val selection: MutableState<String?>,
+    val overview: LazyListState,
+    val handledTopRequest: MutableIntState,
+)
+
+@Composable
+internal fun rememberMusicPlaylistNavigationState(): MusicPlaylistNavigationState {
+    val selection = rememberSaveable { mutableStateOf<String?>(null) }
+    val overview = rememberLazyListState()
+    val handledTopRequest = rememberSaveable { mutableIntStateOf(0) }
+    return remember(selection, overview, handledTopRequest) {
+        MusicPlaylistNavigationState(selection, overview, handledTopRequest)
+    }
+}
 
 @Composable
 internal fun MusicModeScreen(
@@ -99,12 +118,18 @@ internal fun MusicModeScreen(
     onSaveFolderPlaylist: (suspend (String?,String,List<String>)->Unit)? = null,
     onFolderPlayExact: (suspend (List<String>)->Boolean)? = null,
     onCloseSearch: (() -> Unit)? = null,
+    playlistNavigation: MusicPlaylistNavigationState? = null,
 ) {
     var localTab by rememberSaveable { mutableIntStateOf(0) }
     var favoritesOnly by rememberSaveable { mutableStateOf(false) }
     val tab = tabOverride ?: localTab
-    fun selectTab(value: Int) { localTab = value; onTabChange(value) }
-    var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
+    val navigation = playlistNavigation ?: rememberMusicPlaylistNavigationState()
+    var selectedId by navigation.selection
+    fun selectTab(value: Int) {
+        if (value == 0) selectedId = null
+        localTab = value
+        if (tab != value) onTabChange(value)
+    }
     // A small, transient selection. Never serialize 3000+ IDs in SavedState.
     // The public library is revalidated by the root collection action.
     var selectedTrackIds by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -129,10 +154,10 @@ internal fun MusicModeScreen(
         return
     }
     val tracksListState = rememberLazyListState()
-    val overviewListState = rememberLazyListState()
+    val overviewListState = navigation.overview
     val playlistListState = key(selectedId) { rememberLazyListState() }
     val listState = if (tab == 0) tracksListState else if (selectedId != null) playlistListState else overviewListState
-    var handledTopRequest by rememberSaveable { mutableIntStateOf(0) }
+    var handledTopRequest by navigation.handledTopRequest
     var creating by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<MediaPlaylist?>(null) }
     var deleteTarget by remember { mutableStateOf<MediaPlaylist?>(null) }
@@ -461,7 +486,20 @@ internal fun MusicModeScreen(
     LaunchedEffect(searchVisible) { if (searchVisible == false) search = "" }
     LaunchedEffect(playlist?.id, addingPlaylist, frequentOpen,smartPage,resumeOpen,folderOpen,recentOpen) { onDetailChange(playlist != null || addingPlaylist != null || frequentOpen || smartPage != null || resumeOpen || folderOpen != null || recentOpen) }
     DisposableEffect(Unit) { onDispose { onDetailChange(false) } }
-    BackHandler(folderOpen != null || resumeOpen || smartPage != null || frequentOpen || playlist != null || recentOpen || tab == 1) { if(recentOpen)recentOpen=false else if(folderOpen!=null)folderOpen=null else if(resumeOpen)resumeOpen=false else if(smartPage==SmartMusicPage.STATS&&statsIntervals.isNotEmpty()) statsIntervals=statsIntervals.dropLast(1) else if(smartPage!=null) smartPage=null else if (frequentOpen) frequentOpen = false else if (playlist != null) selectedId = null else selectTab(0) }
+    BackHandler(folderOpen != null || resumeOpen || smartPage != null || frequentOpen ||
+        recentOpen || tab == 1 || (tab == 0 && favoritesOnly)) {
+        when {
+            recentOpen -> recentOpen = false
+            folderOpen != null -> folderOpen = null
+            resumeOpen -> resumeOpen = false
+            smartPage == SmartMusicPage.STATS && statsIntervals.isNotEmpty() -> statsIntervals = statsIntervals.dropLast(1)
+            smartPage != null -> smartPage = null
+            frequentOpen -> frequentOpen = false
+            tab == 1 && selectedId != null -> selectedId = null
+            tab == 1 -> selectTab(0)
+            favoritesOnly -> favoritesOnly = false
+        }
+    }
     val searchFocus = androidx.compose.ui.platform.LocalFocusManager.current
     BackHandler(searchVisible == true && onCloseSearch != null && playlist == null && addingPlaylist == null &&
         folderOpen == null && !resumeOpen && smartPage == null && !frequentOpen && !recentOpen &&
@@ -491,8 +529,13 @@ internal fun MusicModeScreen(
         if (scrollToTopRequest != handledTopRequest) {
             handledTopRequest = scrollToTopRequest
             if (tab == 1) {
-                selectedId=null; folderOpen=null; recentOpen=false; frequentOpen=false; resumeOpen=false; smartPage=null
-                overviewListState.scrollToItem(0)
+                // A scroll request, including a delayed request from the home
+                // switcher, is not permission to close a newly opened playlist.
+                // Preserve its overview return address.
+                if (selectedId == null) {
+                    folderOpen=null; recentOpen=false; frequentOpen=false; resumeOpen=false; smartPage=null
+                    overviewListState.scrollToItem(0)
+                }
             } else tracksListState.scrollToItem(0)
         }
     }
