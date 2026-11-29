@@ -19,6 +19,11 @@ class AiModelCatalogTest {
         assertEquals(SpecularSrNetModelStore.MODEL_SHA256, AiModelCatalog.entry(Kind.GLARE).files.single().sha256)
     }
 
+    @Test fun activeCatalogKeepsAllPhotoModelsButExcludesDormantAlignment() {
+        assertEquals(Kind.entries.toSet()-Kind.GIGAAM,AiModelCatalog.activeEntries.map{it.kind}.toSet())
+        assertTrue(AiModelCatalog.entries.any{it.kind==Kind.GIGAAM})
+    }
+
     @Test fun offlineAndImportModelsNeverPretendToHavePublishedNetworkUpdates() {
         val sr = AiModelCatalog.entry(Kind.GLARE)
         val dex = AiModelCatalog.entry(Kind.REFLECTION)

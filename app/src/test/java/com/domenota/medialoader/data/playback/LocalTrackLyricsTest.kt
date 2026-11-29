@@ -159,7 +159,8 @@ class LocalTrackLyricsTest {
             val timed=listOf(LyricLine(100,"Первая"),LyricLine(900,"Вторая"))
             assertNull(store.saveAlignment(a,version,base,timed){false})
             assertEquals(base.copy(timed=timed),store.saveAlignment(a,version,base,timed){true})
-            assertEquals(base.copy(timed=timed),LocalTrackLyrics(context).read(a){true})
+            assertEquals(base,LocalTrackLyrics(context).read(a){true})
+            assertEquals(base.copy(timed=timed),LocalTrackLyrics(context).readWithExperimentalAlignment(a){true})
             assertArrayEquals(byteArrayOf(1,2,3),audio.readBytes())
             text="Другой текст";store.importDocument(a,doc){true}
             assertEquals(text,store.read(a){true}?.plain);assertTrue(store.read(a){true}!!.timed.isEmpty())

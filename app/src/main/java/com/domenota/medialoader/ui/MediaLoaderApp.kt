@@ -1776,13 +1776,17 @@ fun MediaLoaderApp(
         dismissButton = { TextButton(onClick = { showNameDialog = false }) { Text("Отмена") } },
     )
     var openVisualRequest by remember { mutableStateOf(0L) }
-    val openDownloadWithQueueInternal: (String, List<String>, com.domenota.medialoader.data.playback.FloatingVideoHandoffRequest?) -> Unit = { id, queueIds, handoff ->
-        val request = ++openVisualRequest
+    val mediaOpenGate=remember{MediaOpenGate()}
+    val openDownloadWithQueueInternal: (String, List<String>, com.domenota.medialoader.data.playback.FloatingVideoHandoffRequest?) -> Unit = openRequest@{ id, queueIds, handoff ->
+        val request = openVisualRequest+1
         val originAlbumKey = openingAlbumKey.takeIf { handoff == null }
         val explicitFolder = originAlbumKey?.takeIf { it.startsWith("folder:") }?.removePrefix("folder:")
         val originPlaylistId = openingPlaylistId.takeIf { handoff == null }
         openingAlbumKey = null
         openingPlaylistId = null
+        val gateToken=if(handoff==null)mediaOpenGate.begin(Triple(id,originAlbumKey,originPlaylistId))
+            ?: return@openRequest else null
+        openVisualRequest=request
         // Downloads renders the current Room history, while the derived public
         // index can still be preparing. Prefer that exact visual history row.
         val directVisual = downloads.firstOrNull { it.id == id && it.mediaType != MediaType.AUDIO && canOpenFolderMedia(it,explicitFolder) }
@@ -1888,7 +1892,11 @@ fun MediaLoaderApp(
             } else {
                 openSavedFile(context, item)
             }
-          }
+          }.also{job->if(gateToken!=null)job.invokeOnCompletion{mediaOpenGate.complete(gateToken)}}
+        } ?: run {
+            if(gateToken!=null)mediaOpenGate.complete(gateToken)
+            AppLog.w("Viewer","OPEN_REJECTED · reason=unresolved_or_blocked")
+            AppNotice.post(context,"Файл пока недоступен. Дождитесь обновления медиатеки или проверьте доступ.")
         }
     }
     val openDownloadWithQueue: (String, List<String>) -> Unit = { id, queue -> openDownloadWithQueueInternal(id, queue, null) }
@@ -1912,6 +1920,50 @@ fun MediaLoaderApp(
         if(item!=null) fileActionScope.launch {
             if(libraryModel.verifyVisibilityOpen(item,folder)) shareSavedFile(context,item)
             else AppNotice.post(context,"Файл недоступен")
+        }
+    }
+    fun shareSelectedMedia(ids:List<String>,origin:String?=null) {
+        val folder=origin?.takeIf{it.startsWith("folder:")}?.removePrefix("folder:")
+        val unique=ids.distinct()
+        val refs=unique.mapNotNull{id->
+            (folderRefsById[id]?.takeIf{folder!=null} ?: libraryRefsByAlias[id])
+                ?.takeIf{!it.item.isPrivate && !it.item.hidden && canOpenFolderMedia(it.item,folder)}
+        }
+        if(refs.size!=unique.size || refs.isEmpty()) {AppNotice.post(context,"Часть выбранных файлов недоступна");return}
+        val rows=refs.map{it.item}
+        val access=libraryModel.musicAccessEpoch.value
+        val galleryAccess=libraryModel.galleryAccessEpoch.value
+        val archive=com.domenota.medialoader.data.archive.SimpleArchiveStore.revision()
+        val privacy=DuplicatePrivacyGuard.generation(context)
+        fileActionScope.launch {
+            shareSavedFiles(context,rows) {
+                val checked=withContext(Dispatchers.IO) {
+                    val privateKeys=libraryModel.privateKeys.value
+                    privateKeys!=null && refs.all { ref ->
+                        val current=ref.appDownloadId?.let{mediaRepository.downloadById(it)}
+                        val identity=if(ref.appDownloadId==null) com.domenota.medialoader.data.playback.PublicMediaIdentity.capture(
+                            context,requireNotNull(ref.item.savedUri)) else ref.aliases
+                        val strong=ref.aliases.filter{it.startsWith("file-stat:")}
+                        val known=if(strong.isNotEmpty())strong else ref.aliases.filter{
+                            it.startsWith("uri:") || it.startsWith("media:") || it.startsWith("file:")}
+                        (ref.appDownloadId!=null || known.any(identity::contains)) && identity.none(privateKeys::contains) &&
+                        !collectionRefBlocked(ref,privateKeys) &&
+                            DuplicatePrivacyGuard.accepts(context,privacy,ref.appDownloadId?:ref.key,ref.aliases) &&
+                            (ref.appDownloadId==null || current?.let{
+                                !it.isPrivate && !it.hidden && it.state==DownloadState.COMPLETED &&
+                                    it.savedUri==ref.item.savedUri
+                            }==true) && libraryModel.verifyVisibilityOpen(ref.item,folder)
+                    }
+                }
+                val keys=libraryModel.privateKeys.value
+                checked && keys!=null && access==libraryModel.musicAccessEpoch.value &&
+                    galleryAccess==libraryModel.galleryAccessEpoch.value &&
+                    com.domenota.medialoader.data.archive.SimpleArchiveStore.revisionCurrent(archive) &&
+                    !com.domenota.medialoader.data.storage.HistoricalRecoverySignals.isRunning.value &&
+                    refs.all{ref->!collectionRefBlocked(ref,keys) &&
+                        DuplicatePrivacyGuard.accepts(context,privacy,ref.appDownloadId?:ref.key,ref.aliases) &&
+                        canOpenFolderMedia(ref.item,folder)}
+            }
         }
     }
     val shareDownload: (String) -> Unit = { shareScopedFile(it) }
@@ -2328,6 +2380,7 @@ fun MediaLoaderApp(
                     onFavorite = setLibraryFavorite, onSetFolder = setLibraryFolder,
                     onCreateFolder = viewModel::createCatalogFolder,
                     onDeleteFolder = deleteVisibilityFolder, onShare = shareLibraryFile,
+                    onShareSelected = { ids,album -> shareSelectedMedia(ids,album) },
                     onShareFromAlbum = { id, album -> shareScopedFile(id,album?.takeIf { it.startsWith("folder:") }?.removePrefix("folder:")) },
                     onTrashFolderContents = requestAlbumTrash,
                     collectionContent={
@@ -2388,6 +2441,7 @@ fun MediaLoaderApp(
                         Unit
                     },
                     onRemoveTrack = libraryModel.playlistRepository::removeTrack, onMoveTrack = libraryModel.playlistRepository::moveTrack,
+                    onShareSelected = { ids -> shareSelectedMedia(ids) },
                     onShare = shareLibraryFile, onDeleteFile = deleteLibraryFile,
                     onTrashDuplicates = trashDuplicates,
                     onOpenDuplicates = { navController.navigate("music-duplicates") { launchSingleTop = true } },

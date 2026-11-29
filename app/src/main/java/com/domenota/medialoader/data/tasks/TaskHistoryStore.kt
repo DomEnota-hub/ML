@@ -110,7 +110,8 @@ internal object TaskHistoryStore {
             val manager=context.getSystemService(NotificationManager::class.java)
             val channel="task-center-completion"
             manager.createNotificationChannel(NotificationChannel(channel,"Завершение задач",NotificationManager.IMPORTANCE_DEFAULT))
-            manager.notify("ml-task-result",row.id.hashCode(),TaskNotifications.apply(context,
+            val (tag,id)=TaskNotifications.completionAddress(row)
+            manager.notify(tag,id,TaskNotifications.apply(context,
                 androidx.core.app.NotificationCompat.Builder(context,channel),row,actions=false)
                 .setAutoCancel(true).build())
         }

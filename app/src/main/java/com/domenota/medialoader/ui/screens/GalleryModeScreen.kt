@@ -103,6 +103,7 @@ internal fun GalleryModeScreen(
     ocr: GalleryOcrController? = null,
     onCloseSearch: (() -> Unit)? = null,
     onOpenOcrTask: (() -> Unit)? = null,
+    onShareSelected: ((List<String>,String?) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val albumStore = remember(context) { GalleryAlbumSettingsStore(context) }
@@ -200,7 +201,8 @@ internal fun GalleryModeScreen(
     }
     // Root navigation supplies the worker-built snapshot. Small independent
     // callers/tests can still use the same pure builder without a root host.
-    val browse = preparedBrowse?.value ?: remember(items, folders, assignments, source, deviceAlbums, hiddenFolderIds) {
+    val browse = if(preparedBrowse!=null) preparedBrowse.value ?: GalleryBrowseInventory.EMPTY
+        else remember(items, folders, assignments, source, deviceAlbums, hiddenFolderIds) {
         GalleryBrowseInventory.build(items, folders, assignments, source, deviceAlbums, hiddenFolderIds)
     }
     val catalog = browse.catalog
@@ -361,7 +363,7 @@ internal fun GalleryModeScreen(
     var dragSelectionBase by remember { mutableStateOf(emptySet<String>()) }
     var dragSelectionEnd by remember { mutableStateOf<String?>(null) }
     com.domenota.medialoader.ui.components.ReportDrawerScreen(
-        !detailOpen && !archiveOpen && !selecting && folderTarget==null && renameTarget==null &&
+        !archiveOpen && !selecting && folderTarget==null && renameTarget==null &&
             !creating && !(showDatePicker&&selectableDateRange!=null) &&
             deletingAlbum==null && !albumSortMenuExpanded &&
             moveSnapshot==null && removingDeviceAlbum==null && draggingAlbumKey==null &&
@@ -459,6 +461,12 @@ internal fun GalleryModeScreen(
                         modifier = Modifier.testTag("gallery-selection-all"),
                         onClick = { selectionMenu = false; selectedIds = if (selectedIds.size == queue.size) arrayListOf() else ArrayList(queue) },
                         leadingIcon = { Icon(Icons.Rounded.SelectAll, null) })
+                    if (onShareSelected != null) DropdownMenuItem(text={Text("Поделиться")},
+                        modifier=Modifier.testTag("gallery-selected-share"),
+                        enabled=gridReady && queue.any{it in selectedSet},
+                        onClick={selectionMenu=false;onShareSelected(queue.filter{it in selectedSet},
+                            selection.takeIf{detailOpen && it.startsWith("folder:")})},
+                        leadingIcon={Icon(Icons.Rounded.Share,null)})
                     if (onAddCollection != null) DropdownMenuItem(text = { Text("Добавить в коллекцию") },
                         onClick = { selectionMenu = false; onAddCollection(queue.filter { it in selectedSet }) },
                         leadingIcon = { Icon(Icons.Rounded.CollectionsBookmark, null) })

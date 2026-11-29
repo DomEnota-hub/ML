@@ -155,7 +155,7 @@ fun DownloadThumbnail(
 
     Box(modifier.onSizeChanged { size ->
         if (progressive && kind != MediaKind.AUDIO) requestedSide =
-            (((maxOf(size.width, size.height) * 2 + 63) / 64) * 64).coerceIn(320, 1024)
+            thumbnailSideForPixels(size.width,size.height)
     }, contentAlignment = Alignment.Center) {
         if (kind == MediaKind.AUDIO) {
             Icon(Icons.Rounded.MusicNote, contentDescription = null,
@@ -277,7 +277,12 @@ private fun decodeLocalThumbnail(
                 retriever.release()
             }
         }
-        MediaKind.IMAGE -> decodeSampledUri(context, uri, MAX_DECODE_SIDE)
+        MediaKind.IMAGE -> {
+            val system=if(Build.VERSION.SDK_INT>=29 && uri.scheme=="content" && uri.authority=="media")
+                runCatching{context.contentResolver.loadThumbnail(uri,android.util.Size(side,side),null)}.getOrNull()
+                else null
+            system ?: decodeSampledUri(context,uri,side)
+        }
     }
 }.onFailure { error ->
     AppLog.verboseSampled("Thumbnail", "decode-error:${kind.name}",

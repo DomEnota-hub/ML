@@ -29,6 +29,7 @@ class MusicLibrarySelectionIntegrationTest {
             MediaType.AUDIO,DownloadState.COMPLETED,
             "content://media/external/audio/media/314",1024,1,
             sourceAudioTitle="Safe")
+        var shares=emptyList<String>()
         var previews=0
         var collections=emptyList<String>()
         compose.setContent { MaterialTheme {
@@ -40,7 +41,7 @@ class MusicLibrarySelectionIntegrationTest {
                 onDeletePlaylist={},onAddTracks={ _,_-> },
                 onRemoveTrack={ _,_-> },onMoveTrack={ _,_,_-> },
                 onShare={},onDeleteFile={},searchVisible=false,
-                onAddCollection={ collections=it },
+                onAddCollection={ collections=it },onShareSelected={shares=it},
             )
         } }
         compose.onNodeWithTag("music-library")
@@ -50,6 +51,8 @@ class MusicLibrarySelectionIntegrationTest {
         compose.onNodeWithTag("music-selection-bottom").assertExists()
         compose.onNodeWithText("Выбрано: 1").assertExists()
         assertEquals(0,previews)
+        compose.onNodeWithTag("music-selected-share").performClick()
+        assertEquals(listOf("collection-track"),shares)
         compose.onNodeWithTag("music-selected-collection").performClick()
         assertEquals(listOf("collection-track"),collections)
         assertEquals(0,previews)

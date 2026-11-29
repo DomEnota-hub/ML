@@ -57,7 +57,11 @@ internal class LocalTrackLyrics(private val context:Context) {
         if(!sibling.isFile || sibling.canonicalFile!=sibling.absoluteFile || sibling.length()>LyricsParser.MAX_BYTES) null
         else sibling.inputStream().use(LyricsParser::read)?.let{LyricsParser.parse(it,LyricsOrigin.SIDECAR)}
     }.getOrNull()
-    fun read(access:AudioBookmarkAdmission,allowed:()->Boolean):TrackLyrics? {
+    fun read(access:AudioBookmarkAdmission,allowed:()->Boolean):TrackLyrics? = readInternal(access,false,allowed)
+    /** Research-only overlay access; normal playback never applies experimental timing. */
+    internal fun readWithExperimentalAlignment(access:AudioBookmarkAdmission,allowed:()->Boolean):TrackLyrics? =
+        readInternal(access,true,allowed)
+    private fun readInternal(access:AudioBookmarkAdmission,experimental:Boolean,allowed:()->Boolean):TrackLyrics? {
         if(!admitted(access,allowed)) return null
         val uri=source(access)
         val version=key(uri) ?: return null
@@ -78,7 +82,7 @@ internal class LocalTrackLyrics(private val context:Context) {
         val sibling=if(imported==null && embedded?.timed?.isNotEmpty()!=true) sidecar(access,uri) else null
         val result=imported ?: embedded?.takeIf{it.timed.isNotEmpty()} ?: sibling ?: embedded ?: cached
         return result?.let { base->
-            if(base.timed.isNotEmpty())base else synchronized(DuplicatePrivacyGuard.lock){
+            if(!experimental || base.timed.isNotEmpty())base else synchronized(DuplicatePrivacyGuard.lock){
                 if(!admitted(access,allowed))null else readAlignment(version,access,base) ?: base
             }
         }?.takeIf{admitted(access,allowed) && key(uri)==version && readable(uri)}

@@ -24,6 +24,13 @@ class TaskNotificationsTest {
         assertTrue(TaskNotifications.message(row(TaskStatus.PARTIAL)).title.contains("пропусками"))
         assertFalse(TaskNotifications.message(row(TaskStatus.COMPLETE)).title.contains("ошиб"))
     }
+    @Test fun repeatedWaveformResultsReplaceNoticeButOtherJobsStayDistinct() {
+        val first=row().copy(kind=TaskKind.WAVEFORM)
+        val second=first.copy(id="b".repeat(64))
+        assertEquals(TaskNotifications.completionAddress(first),TaskNotifications.completionAddress(second))
+        assertNotEquals(TaskNotifications.completionAddress(first.copy(kind=TaskKind.MODEL)),
+            TaskNotifications.completionAddress(second.copy(kind=TaskKind.MODEL)))
+    }
     @Test fun iconsAreDistinctAndCompletionHasOnlyOneOwner() {
         assertEquals(TaskKind.entries.size,TaskKind.entries.map(TaskNotifications::icon).toSet().size)
         assertFalse(TaskNotifications.completionOwned(TaskKind.EXPORT))

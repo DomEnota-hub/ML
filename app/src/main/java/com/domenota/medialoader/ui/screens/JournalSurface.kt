@@ -12,6 +12,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -24,7 +25,7 @@ internal fun JournalSurface(onClose:()->Unit, content:@Composable ColumnScope.()
     Box(Modifier.fillMaxSize().semantics { paneTitle="Журнал приложения" },contentAlignment=Alignment.Center) {
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=.56f))
             .clickable(interactionSource=remember{MutableInteractionSource()},indication=null,onClick=onClose))
-        Surface(Modifier.fillMaxWidth(.95f).fillMaxHeight(.88f),shape=MaterialTheme.shapes.extraLarge,
+        Surface(Modifier.fillMaxSize().testTag("journal-surface"),shape=androidx.compose.ui.graphics.RectangleShape,
             tonalElevation=if(com.domenota.medialoader.ui.theme.isDarkPalette)0.dp else 6.dp) {
             Column(Modifier.fillMaxSize().padding(16.dp)) {
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {

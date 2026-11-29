@@ -49,6 +49,9 @@ internal object AiModelCatalog {
             Distribution.LOCAL_ASSEMBLY, listOf(ExpectedModelBlob(ReflectionDExModelStore.MODEL_NAME, ReflectionDExModelStore.EXPECTED_SHA256, ReflectionDExModelStore.EXACT_BYTES))),
     )
 
+    // Retain reviewed research pins without exposing installation or update actions.
+    val activeEntries = entries.filterNot { it.kind == Kind.GIGAAM }
+
     fun entry(kind: Kind): Entry = entries.single { it.kind == kind }
 
     /** An upstream digest change is not a compatible, approved update. */

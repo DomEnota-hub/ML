@@ -7,6 +7,11 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ProgressivePreviewTest {
+    @Test fun galleryCellUsesPhysicalPixelsWithoutDoubleSizeDecode(){
+        assertEquals(320,thumbnailSideForPixels(270,270))
+        assertEquals(448,thumbnailSideForPixels(410,270))
+        assertEquals(640,thumbnailSideForPixels(Int.MAX_VALUE,120))
+    }
     @Test fun lowResolutionRemainsVisibleUntilDetailedImageIsReady() = runTest {
         val visible = mutableListOf<String>()
         val detail = CompletableDeferred<String>()

@@ -32,11 +32,13 @@ class GalleryMultipleSelectionTest {
     @Test fun longPressStartsSelectionTapAddsAnotherAndDeleteDispatchesOneVisibleBatch() {
         val rows = listOf(row("a"), row("b"), row("c"), row("private").copy(isPrivate = true), row("hidden").copy(hidden = true))
         var opens = 0
+        val shares=mutableListOf<Pair<List<String>,String?>>()
         val deletions = mutableListOf<List<String>>()
         compose.runOnUiThread { host.get().setContent { MaterialTheme {
             GalleryModeScreen(rows, LibrarySource.PHONE, false, null, emptyList(), emptyList(), {},
                 { _, _ -> opens++ }, {}, { _, _ -> }, { _, _ -> }, { "folder" }, {}, {}, { _, _ -> }, {},
-                searchVisible = false, onDeleteSelected = { deletions += it })
+                searchVisible = false, onDeleteSelected = { deletions += it },
+                onShareSelected={ids,origin->shares+=ids to origin})
         } } }
         compose.onNodeWithContentDescription("a.jpg").performTouchInput { longClick() }
         compose.onNodeWithContentDescription("Выбрано: 1").assertExists()
@@ -45,6 +47,9 @@ class GalleryMultipleSelectionTest {
         compose.onNodeWithContentDescription("Удалить выбранное").performClick()
         assertEquals(listOf(listOf("a", "b")), deletions)
         assertEquals(0, opens)
+        compose.onNodeWithContentDescription("Действия с выбранными").performClick()
+        compose.onNodeWithTag("gallery-selected-share").performClick()
+        compose.runOnIdle { assertEquals(listOf(listOf("a","b") to null),shares) }
         compose.onNodeWithContentDescription("Действия с выбранными").performClick()
         compose.onNodeWithTag("gallery-selection-all").assertIsDisplayed().performClick()
         compose.onNodeWithTag("gallery-selection-all").assertDoesNotExist()

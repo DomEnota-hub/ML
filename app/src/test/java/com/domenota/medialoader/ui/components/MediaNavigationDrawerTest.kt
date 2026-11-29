@@ -258,6 +258,10 @@ class MediaNavigationDrawerTest{
             }
         }
         compose.onNodeWithText("Журнал приложения").assertExists()
+        val surface=compose.onNodeWithTag("journal-surface").fetchSemanticsNode().boundsInRoot
+        val root=compose.onRoot().fetchSemanticsNode().boundsInRoot
+        assertEquals(root.width,surface.width,1f)
+        assertEquals(root.height,surface.height,1f)
         open()
         compose.onNodeWithTag("drawer-entry-JOURNAL").assertExists()
     }

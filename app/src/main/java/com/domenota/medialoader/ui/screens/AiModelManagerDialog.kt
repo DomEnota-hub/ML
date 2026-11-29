@@ -74,14 +74,12 @@ internal fun AiModelManagerDialog(onDismiss: () -> Unit) {
     val people = remember(context) { PersonDetectorModelStore(context.applicationContext) }
     val glare = remember(context) { SpecularSrNetModelStore(context.applicationContext) }
     val reflection = remember(context) { ReflectionDExModelStore(context.applicationContext) }
-    val gigaam = remember(context) { com.domenota.medialoader.data.editor.GigaAmModelStore(context.applicationContext) }
     val scope = rememberCoroutineScope()
     var lamaReady by remember { mutableStateOf(false) }
     var mobileReady by remember { mutableStateOf(false) }
     var peopleReady by remember { mutableStateOf(false) }
     var glareReady by remember { mutableStateOf(false) }
     var reflectionReady by remember { mutableStateOf(false) }
-    var gigaamReady by remember { mutableStateOf(false) }
     var checking by remember { mutableStateOf(true) }
     var active by remember { mutableStateOf<String?>(null) }
     var removing by remember { mutableStateOf(false) }
@@ -142,10 +140,7 @@ internal fun AiModelManagerDialog(onDismiss: () -> Unit) {
                 val report = TaskReporter.create(TaskOwner.MODEL, TaskKind.MODEL)
                 report.report()
             try {
-                if (kind == "gigaam") {
-                    gigaam.install { progress=it; report.report(percent=it.coerceIn(0,100)) }
-                    gigaamReady=gigaam.verifyInstalled()
-                } else if (kind == "lama") {
+                if (kind == "lama") {
                     lama.install { progress = it; report.report(percent=it.coerceIn(0,100)) }
                     lamaReady = lama.verifyInstalled()
                 } else if (kind == "mobile") {
@@ -163,7 +158,7 @@ internal fun AiModelManagerDialog(onDismiss: () -> Unit) {
                     else reflection.downloadAndAssemble { progress = it; report.report(percent=it.coerceIn(0,100)) }
                     reflectionReady = reflection.verifyInstalled()
                 }
-                report.report(if (when(kind) { "gigaam" -> gigaamReady; "lama" -> lamaReady; "mobile" -> mobileReady; "people" -> peopleReady; "glare" -> glareReady; "reflection" -> reflectionReady; else -> false }) TaskStatus.COMPLETE else TaskStatus.FAILED)
+                report.report(if (when(kind) { "lama" -> lamaReady; "mobile" -> mobileReady; "people" -> peopleReady; "glare" -> glareReady; "reflection" -> reflectionReady; else -> false }) TaskStatus.COMPLETE else TaskStatus.FAILED)
 
             } catch (cancel: CancellationException) {
                     report.report(TaskStatus.CANCELLED)
@@ -188,9 +183,7 @@ internal fun AiModelManagerDialog(onDismiss: () -> Unit) {
         pendingDelete = null
         job = scope.launch {
             try {
-                if (kind == "gigaam") {
-                    gigaam.uninstall();gigaamReady=false
-                } else if (kind == "lama") {
+                if (kind == "lama") {
                     lama.uninstall()
                     lamaReady = false
                 } else if (kind == "mobile") {
@@ -227,7 +220,7 @@ internal fun AiModelManagerDialog(onDismiss: () -> Unit) {
             try {
                 val verified = mapOf(
                     "lama" to lamaReady, "mobile" to mobileReady, "people" to peopleReady,
-                    "glare" to glareReady, "reflection" to reflectionReady, "gigaam" to gigaamReady,
+                    "glare" to glareReady, "reflection" to reflectionReady,
                 )
                 val results = OwnerModelCatalog.check(verified)
                 if (generation == checkGeneration) updateResults = results
@@ -251,7 +244,6 @@ internal fun AiModelManagerDialog(onDismiss: () -> Unit) {
             peopleReady = people.verifyInstalled()
             glareReady = glare.verifyInstalled()
             reflectionReady = reflection.verifyInstalled()
-            gigaamReady = gigaam.verifyInstalled()
         } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { error = "Не удалось проверить локальные модели." }
         finally { checking = false }
@@ -300,16 +292,16 @@ internal fun AiModelManagerDialog(onDismiss: () -> Unit) {
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     val ready = mapOf("lama" to lamaReady, "mobile" to mobileReady, "people" to peopleReady,
-                        "glare" to glareReady, "reflection" to reflectionReady, "gigaam" to gigaamReady)
+                        "glare" to glareReady, "reflection" to reflectionReady)
                     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Text("Обработка на устройстве", style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                        Text(if (checking) "…" else "${ready.values.count { it }}/${AiModelCatalog.entries.size}",
+                        Text(if (checking) "…" else "${ready.values.count { it }}/${AiModelCatalog.activeEntries.size}",
                             fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
                     }
                     val enabled = !checking && active == null
-                    AiModelCatalog.entries.forEach { entry ->
+                    AiModelCatalog.activeEntries.forEach { entry ->
                         val key = entry.kind.key
                         val icon = when (entry.kind) {
                             AiModelUpdateChecker.Kind.LAMA -> Icons.Rounded.AutoFixHigh

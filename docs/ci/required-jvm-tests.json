@@ -2686,6 +2686,10 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.data.editor.AiModelCatalogTest#activeCatalogKeepsAllPhotoModelsButExcludesDormantAlignment": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.data.editor.AiModelCatalogTest#catalogCoversAllSixModelsAndExactKnownPins": {
     "skipped": false,
     "failed": false
@@ -6670,6 +6674,10 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.data.playback.WaveformSweepTest#failedVersionBackoffExpiresAndChangedVersionRetriesImmediately": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.data.playback.WaveformSweepTest#failureReasonsRemainTypedAndMixedFailuresAreUnknown": {
     "skipped": false,
     "failed": false
@@ -7766,6 +7774,10 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.data.tasks.TaskNotificationsTest#repeatedWaveformResultsReplaceNoticeButOtherJobsStayDistinct": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.data.tasks.TaskNotificationsTest#staleOperationCannotCancelANewerRunWithTheSameTaskId": {
     "skipped": false,
     "failed": false
@@ -8167,6 +8179,14 @@
     "failed": false
   },
   "com.domenota.medialoader.ui.LibraryReadModelMaterializationTest#unrelatedHistoricalRecoveryWithoutKnownFolderDoesNotSuppressIndexing": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.LibraryShareTest#mixedSelectionHasOneChooserPayloadAndGrantsEveryUri": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.LibraryShareTest#repeatedOpenTapsShareOneAdmissionUntilItCompletes": {
     "skipped": false,
     "failed": false
   },
@@ -8895,6 +8915,10 @@
     "failed": false
   },
   "com.domenota.medialoader.ui.components.ProgressivePreviewTest#detailedCacheHitAvoidsBothDecodeStages": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.components.ProgressivePreviewTest#galleryCellUsesPhysicalPixelsWithoutDoubleSizeDecode": {
     "skipped": false,
     "failed": false
   },

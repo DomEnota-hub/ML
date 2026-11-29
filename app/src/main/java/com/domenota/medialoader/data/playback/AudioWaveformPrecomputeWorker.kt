@@ -163,12 +163,14 @@ class AudioWaveformPrecomputeWorker(
         val allowedFiles=allEntries.flatMap{it.files}.mapTo(hashSetOf()){it.name}
         val allowedSkips=allEntries.filter{it.version.proven&&it.duration<=0L}.mapTo(hashSetOf()){it.skipKey}
         val allowedHints=allEntries.filter{it.missingDeclaredDuration&&it.duration>0L&&it.version.proven}.mapTo(hashSetOf()){it.durationKey}
+        val allowedRetries=allEntries.mapTo(hashSetOf()){WaveformRetryReceipt.key(it.key)}
         val receipts=originalReceipts.filter{
-            it in allowedSkips || it.substringBefore('|') in allowedFiles || it.substringBefore('|') in allowedHints
+            it in allowedSkips || it.substringBefore('|') in allowedRetries || it.substringBefore('|') in allowedFiles || it.substringBefore('|') in allowedHints
         }.associateByTo(hashMapOf()){it.substringBefore('|')}
         val periodic=inputData.getBoolean("periodicOrigin",false) || (!canResume&&restored?.trigger==TaskTrigger.PERIODIC)
         val entries=if(canResume)requireNotNull(restoredEntries) else
-            if(periodic)allEntries else allEntries.filterNot{it.alreadyPrepared(receipts)}
+            allEntries.filterNot{WaveformRetryReceipt.deferred(it.key,receipts,System.currentTimeMillis()) ||
+                (!periodic && it.alreadyPrepared(receipts))}
         val plan=entries.mapTo(linkedSetOf()){it.key}
         if(restored==null && entries.isEmpty()){
             if(originalReceipts!=receipts.values.toSet()&&!store.saveReceipts(receipts.values.toSet()))return Result.retry()
@@ -234,6 +236,9 @@ class AudioWaveformPrecomputeWorker(
                 (track.files+actualFiles).forEach{file->receipts.remove(file.name)}
                 receipts.remove(track.skipKey)
                 receipts.remove(track.durationKey)
+                receipts.remove(WaveformRetryReceipt.key(track.key))
+                if(result.outcome==WaveformOutcome.FAILED)
+                    receipts[WaveformRetryReceipt.key(track.key)]=WaveformRetryReceipt.encode(track.key,System.currentTimeMillis())
                 result.cacheReceipt?.takeIf{receipt->actualFiles.any{WaveformCacheReceipt.stamp(it)==receipt}}
                     ?.let{
                         receipts[it.substringBefore('|')]=it

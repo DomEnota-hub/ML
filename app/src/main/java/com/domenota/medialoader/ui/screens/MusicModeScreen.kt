@@ -59,6 +59,7 @@ internal fun MusicModeScreen(
     onAddTracks: suspend (String, List<String>) -> Unit, onRemoveTrack: suspend (String, String) -> Unit,
     onMoveTrack: suspend (String, String, Int) -> Unit, onShare: (String) -> Unit, onDeleteFile: (String) -> Unit,
     searchVisible: Boolean? = null, tabOverride: Int? = null, scrollToTopRequest: Int = 0, onTabChange: (Int) -> Unit = {},
+    onShareSelected: ((List<String>) -> Unit)? = null,
     onPreview: ((String, List<String>) -> Unit)? = null, onAddPlaylistTracks: ((String) -> Unit)? = null,
     onEnqueue: ((String, Boolean) -> Unit)? = null,
     onDetailChange: (Boolean) -> Unit = {}, currentPlayingId: String? = null, playing: Boolean = false,
@@ -875,6 +876,10 @@ internal fun MusicModeScreen(
                         Icon(Icons.Rounded.CollectionsBookmark,null,Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Коллекция")
+                    }
+                    if(onShareSelected!=null) IconButton({onShareSelected(selectedPublicIds.toList())},
+                        modifier=Modifier.testTag("music-selected-share")) {
+                        Icon(Icons.Rounded.Share,"Поделиться выбранными")
                     }
                     if (onSimpleArchive != null) TextButton({ onSimpleArchive(selectedPublicIds.toList()) },
                         modifier=Modifier.testTag("music-selected-archive")) {

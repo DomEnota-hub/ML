@@ -105,6 +105,10 @@ internal object TaskNotifications {
         return builder
     }
     fun canPost(context:Context)=Build.VERSION.SDK_INT<33 || ContextCompat.checkSelfPermission(context,Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED
+    // Keep every result in Task Center, but only the latest automatic waveform
+    // completion in the notification shade; other task kinds retain separate notices.
+    fun completionAddress(row:TaskSnapshot):Pair<String,Int> =
+        if(row.kind==TaskKind.WAVEFORM) "ml-waveform-result" to 0 else "ml-task-result" to row.id.hashCode()
     fun completionOwned(kind:TaskKind,status:TaskStatus?=null)=kind in ownKinds || kind in setOf(TaskKind.PROFILE,TaskKind.COMMUNITY,TaskKind.FILE_OPERATION) ||
         kind in setOf(TaskKind.AUDIO_DUPLICATES,TaskKind.VISUAL_DUPLICATES) && status in setOf(TaskStatus.FAILED,TaskStatus.PARTIAL,TaskStatus.CANCELLED)
     @OptIn(FlowPreview::class)
@@ -116,8 +120,7 @@ internal object TaskNotifications {
             runCatching{manager.activeNotifications.filter{it.tag=="ml-task-live"}.forEach{manager.cancel(it.tag,it.id)}}
             var shown=emptySet<String>()
             combine(registry.liveTasks,TaskHistoryStore.settings){rows,settings->rows to settings.notifications}.sample(1000).collect{(rows,enabled)->
-                val live=if(enabled&&canPost(context))rows.filter{it.kind in ownKinds&&!it.idle&&!it.status.terminal &&
-                    it.id!=com.domenota.medialoader.data.playback.alignment.LyricsAlignmentCoordinator.notificationTaskId} else emptyList()
+                val live=if(enabled&&canPost(context))rows.filter{it.kind in ownKinds&&!it.idle&&!it.status.terminal} else emptyList()
                 val ids=live.mapTo(hashSetOf()){it.id}
                 (shown-ids).forEach{manager.cancel("ml-task-live",it.hashCode())}
                 for(row in live)runCatching {

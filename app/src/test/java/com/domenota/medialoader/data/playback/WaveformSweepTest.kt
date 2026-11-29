@@ -16,6 +16,14 @@ class WaveformSweepTest {
         assertEquals(1,summary.recent.last().outcomes.cached)
         assertEquals(s,s.finishCheckpoint(100))
     }
+    @Test fun failedVersionBackoffExpiresAndChangedVersionRetriesImmediately(){
+        val receipts=mapOf(WaveformRetryReceipt.key("old") to WaveformRetryReceipt.encode("old",1000))
+        assertTrue(WaveformRetryReceipt.deferred("old",receipts,1001))
+        assertFalse(WaveformRetryReceipt.deferred("new",receipts,1001))
+        assertFalse(WaveformRetryReceipt.deferred("old",receipts,1000+WaveformRetryReceipt.RETRY_MS))
+        assertFalse(WaveformRetryReceipt.deferred("old",receipts,999))
+        assertFalse(WaveformRetryReceipt.deferred("old",mapOf(WaveformRetryReceipt.key("old") to "bad"),1001))
+    }
     private fun sweep(total:Int)=WaveformSweep(TaskCorrelation.create(),"inventory",total,10,TaskTrigger.BACKGROUND)
     @Test fun batchesShareOneOperationAndCountRealOutcomes(){
         var s=sweep(25)
