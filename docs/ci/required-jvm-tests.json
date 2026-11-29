@@ -5922,6 +5922,10 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.data.playback.AudioQueuePlaybackTest#playlistShuffleStartsAtTraversalHeadAndResetPreservesPosition": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.data.playback.AudioQueuePlaybackTest#playlistSnapshotRespectsManualOrderAndDoesNotChangePlayback": {
     "skipped": false,
     "failed": false
@@ -9763,6 +9767,10 @@
     "failed": false
   },
   "com.domenota.medialoader.ui.screens.LibraryModeScreensTest#playlistReorderAndDeleteRequireExplicitCallbacksAndConfirmation": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.screens.LibraryModeScreensTest#playlistShuffleAndResetDispatchWithoutChangingSavedOrder": {
     "skipped": false,
     "failed": false
   },

@@ -143,7 +143,9 @@ internal object AudioQueuePlayback {
     }
     /** An explicit Play/Shuffle action starts a frozen selection, even if its
      * first track is currently playing. Ordinary preview/toggle stays unchanged. */
-    fun startSelection(player: Player, items: List<MediaItem>, shuffle: Boolean, requestedId: String? = null, permit: AudioQueueReadPermit? = null): Boolean {
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    fun startSelection(player: Player, items: List<MediaItem>, shuffle: Boolean, requestedId: String? = null, permit: AudioQueueReadPermit? = null,
+        startAtShuffleHead:Boolean=false): Boolean {
         requireAudioQueueRead(items, permit)
         val public = items.filterNot { PrivatePlaybackPolicy.isPrivate(it) }.distinctBy { it.mediaId }
         if (public.isEmpty()) return false
@@ -151,8 +153,24 @@ internal object AudioQueuePlayback {
         if(start<0)return false
         nextBatches.remove(player)
         player.shuffleModeEnabled = shuffle
-        selectQueue(player,public,start)
+        if(shuffle && startAtShuffleHead && requestedId==null) {
+            // Keep the physical timeline in playlist order. Start at the first
+            // native shuffled window so repeat-off can traverse every track.
+            val same=sameOrderedQueue(player,public)
+            if(!same)DetailedPerformance.measure(PerfWork.PLAYER_QUEUE_REPLACE){player.setMediaItems(public,0,0L)}
+            val first=player.currentTimeline.getFirstWindowIndex(true).takeIf { it in public.indices } ?: start
+            DetailedPerformance.measure(PerfWork.PLAYER_QUEUE_REUSE){player.seekTo(first,0L)}
+            if(!same || player.playbackState==Player.STATE_IDLE || player.playbackState==Player.STATE_ENDED || player.playerError!=null)player.prepare()
+        }else selectQueue(player,public,start)
         player.play()
+        return true
+    }
+    /** Reset only the active public playlist; no seek, play/pause or database mutation. */
+    fun resetPlaylistShuffle(player:Player,playlistId:String):Boolean {
+        val current=player.currentMediaItem ?: return false
+        if(PrivatePlaybackPolicy.isPrivate(current) ||
+            current.mediaMetadata.extras?.getString(AudioPlaybackMetadata.PLAYLIST_ID)!=playlistId)return false
+        player.shuffleModeEnabled=false
         return true
     }
     /** A deliberate resume never toggles/replaces by a stale UI index. */

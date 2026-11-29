@@ -119,6 +119,9 @@ internal fun MusicModeScreen(
     onFolderPlayExact: (suspend (List<String>)->Boolean)? = null,
     onCloseSearch: (() -> Unit)? = null,
     playlistNavigation: MusicPlaylistNavigationState? = null,
+    onPlaylistPlay: (suspend (String,List<String>,Boolean)->Unit)? = null,
+    shuffledPlaylistId: String? = null,
+    onPlaylistResetShuffle: (suspend (String)->Unit)? = null,
 ) {
     var localTab by rememberSaveable { mutableIntStateOf(0) }
     var favoritesOnly by rememberSaveable { mutableStateOf(false) }
@@ -563,6 +566,26 @@ internal fun MusicModeScreen(
             else selectedTrackIds+id
     }
     val queue=browseRows.value.queue
+    // Playback uses the saved playlist order, not a transient search/filter or
+    // a shuffled copy written back to the repository.
+    val playlistPlayIds=remember(playlist,available,currentHidden) {
+        playlist?.trackIds.orEmpty().mapNotNull(available::get)
+            .filterNot { MusicTrackVisibility.hidden(it,currentHidden) }.map { it.id }.distinct()
+    }
+    var playlistPlayBusy by remember(playlist?.id) { mutableStateOf(false) }
+    fun playPlaylist(shuffle:Boolean) {
+        val id=playlist?.id ?: return
+        if(playlistPlayBusy || playlistPlayIds.isEmpty() || !browse.usable || !browseRows.usable)return
+        val action=onPlaylistPlay
+        if(action==null) {
+            val order=if(shuffle)MusicFolderRules.shuffledOrder(playlistPlayIds) else playlistPlayIds
+            if(onPreviewFromPlaylist!=null)onPreviewFromPlaylist(order.first(),order,id)
+            else (onPreview?:onOpen)(order.first(),order)
+        } else {
+            playlistPlayBusy=true
+            scope.launch { try { action(id,playlistPlayIds,shuffle) } finally { playlistPlayBusy=false } }
+        }
+    }
     fun preview(id: String) {
         if (playlist != null && onPreviewFromPlaylist != null) onPreviewFromPlaylist(id,queue,playlist.id)
         else (onPreview ?: onOpen)(id, queue)
@@ -841,9 +864,23 @@ internal fun MusicModeScreen(
                             val minutes = browseRows.value.playlistMinutes
                             Text(RussianCounts.tracks(playlist.trackIds.size) + if (minutes > 0) ", $minutes минут" else "", fontSize = 13.sp)
                             Text("Музыка для тебя", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Button(enabled = displayed.isNotEmpty(), onClick = { displayed.firstOrNull()?.let { preview(it.id) } }, shape = RoundedCornerShape(18.dp)) {
-                                Icon(Icons.Rounded.PlayArrow, null); Text("Слушать", fontSize = 13.sp)
-                            }
+                        }
+                    }
+                    val canPlay=playlistPlayIds.isNotEmpty() && browse.usable && browseRows.usable && !playlistPlayBusy && selectedPublicIds.isEmpty()
+                    Row(Modifier.fillMaxWidth().padding(horizontal=17.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                        Button({playPlaylist(false)},Modifier.weight(1f),enabled=canPlay,shape=RoundedCornerShape(18.dp),contentPadding=PaddingValues(horizontal=8.dp,vertical=10.dp)) {
+                            Icon(Icons.Rounded.PlayArrow,null,Modifier.size(18.dp));Spacer(Modifier.width(4.dp));Text("Слушать",fontSize=12.sp)
+                        }
+                        OutlinedButton({playPlaylist(true)},Modifier.weight(1f),enabled=canPlay,shape=RoundedCornerShape(18.dp),contentPadding=PaddingValues(horizontal=8.dp,vertical=10.dp)) {
+                            Icon(Icons.Rounded.Shuffle,null,Modifier.size(18.dp));Spacer(Modifier.width(4.dp));Text("Перемешать",fontSize=12.sp)
+                        }
+                    }
+                    if(shuffledPlaylistId==playlist.id && onPlaylistResetShuffle!=null) {
+                        TextButton(onClick={
+                            playlistPlayBusy=true
+                            scope.launch { try { onPlaylistResetShuffle(playlist.id) } finally { playlistPlayBusy=false } }
+                        }, enabled=!playlistPlayBusy,modifier=Modifier.fillMaxWidth().padding(horizontal=17.dp)) {
+                            Icon(Icons.Rounded.Shuffle,null,Modifier.size(18.dp));Spacer(Modifier.width(6.dp));Text("Сбросить перемешивание")
                         }
                     }
                     OutlinedButton({ if (onAddPlaylistTracks != null) onAddPlaylistTracks(playlist.id) else addingPlaylist = playlist.id },

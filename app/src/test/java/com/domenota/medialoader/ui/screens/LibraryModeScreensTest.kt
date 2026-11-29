@@ -161,6 +161,31 @@ class LibraryModeScreensTest {
         assertEquals(0, fileDeletes)
     }
 
+    @Test fun playlistShuffleAndResetDispatchWithoutChangingSavedOrder() {
+        val a=file("a","A.mp3",MediaType.AUDIO);val b=file("b","B.mp3",MediaType.AUDIO)
+        val playlist=MediaPlaylist("p","Mix",listOf("b","a"))
+        var shuffled by mutableStateOf<String?>(null)
+        var requested:Triple<String,List<String>,Boolean>?=null
+        compose.setContent { MaterialTheme {
+            MusicModeScreen(listOf(a,b),listOf(a,b),listOf(playlist),{},false,null,{_,_->},{},{"new"},
+                {_,_->},{},{_,_->},{_,_->},{_,_,_->},{},{},searchVisible=false,
+                onPlaylistPlay={id,ids,shuffle->requested=Triple(id,ids,shuffle);shuffled=id.takeIf{shuffle}},
+                shuffledPlaylistId=shuffled,onPlaylistResetShuffle={shuffled=null})
+        } }
+        compose.onNodeWithContentDescription("Плейлисты").performClick()
+        compose.onNodeWithText("Mix").performClick()
+        compose.onNodeWithText("Перемешать").performClick()
+        compose.waitForIdle()
+        assertEquals(Triple("p",listOf("b","a"),true),requested)
+        compose.onNodeWithText("Сбросить перемешивание").performClick()
+        compose.waitForIdle()
+        assertEquals(null,shuffled)
+        compose.onNodeWithText("Сбросить перемешивание").assertDoesNotExist()
+        compose.onNodeWithText("Слушать").performClick()
+        compose.waitForIdle()
+        assertEquals(Triple("p",listOf("b","a"),false),requested)
+        assertEquals(listOf("b","a"),playlist.trackIds)
+    }
     @Test fun playlistReorderAndDeleteRequireExplicitCallbacksAndConfirmation() {
         val tracks = listOf(file("a", "A.mp3", MediaType.AUDIO), file("b", "B.mp3", MediaType.AUDIO))
         var moved: Triple<String, String, Int>? = null
