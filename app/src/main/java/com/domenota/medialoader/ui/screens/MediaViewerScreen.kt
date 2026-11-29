@@ -179,6 +179,9 @@ fun MediaViewerScreen(
     onEnqueueArtistTracks: (suspend (List<DownloadEntity>) -> Unit)? = null,
     onAudioBookmarkRef: (suspend (MediaItem) -> com.domenota.medialoader.data.library.LibraryMediaRef?)? = null,
     audioBookmarkPermissionEpoch: Long = 0L,
+    artistPlaylists:List<com.domenota.medialoader.data.library.MediaPlaylist> = emptyList(),
+    onAddArtistTracks:(suspend (String,List<DownloadEntity>)->Unit)?=null,
+    onPreviewArtistTrack:(suspend (String,List<DownloadEntity>)->Unit)?=null,
 ) {
     var selectedId by rememberSaveable(item.id) { mutableStateOf(item.id) }
     val selectedItem = mediaQueue.firstOrNull { it.id == selectedId } ?: item
@@ -353,6 +356,9 @@ fun MediaViewerScreen(
                 onEnqueueArtistTracks=onEnqueueArtistTracks?.takeUnless{trashReadOnly||selectedItem.isPrivate},
                 onBookmarkRef=onAudioBookmarkRef?.takeUnless{trashReadOnly||selectedItem.isPrivate},
                 bookmarkPermissionEpoch=audioBookmarkPermissionEpoch,
+                artistPlaylists=artistPlaylists,
+                onAddArtistTracks=onAddArtistTracks?.takeUnless{trashReadOnly||selectedItem.isPrivate},
+                onPreviewArtistTrack=onPreviewArtistTrack?.takeUnless{trashReadOnly||selectedItem.isPrivate},
             )
         }
     }

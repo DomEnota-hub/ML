@@ -43,15 +43,17 @@ internal fun MusicLibraryTrackRow(track: DownloadEntity, onPlay: () -> Unit, isC
                                   selectionMode: Boolean = false, selected: Boolean = false,
                                   onArtworkLongPress: (() -> Unit)? = null,
                                   onToggleSelection: (() -> Unit)? = null,
+                                  themedCurrent:Boolean=false,
                                   trailing: @Composable () -> Unit) {
     val darkTheme = MaterialTheme.colorScheme.background.luminance() < .5f
     Row(Modifier.fillMaxWidth().background(if (isCurrent) {
-        if (darkTheme) editorSliderYellow.copy(alpha = .11f) else Color(0xFFFFF2CE)
+        if(themedCurrent) MaterialTheme.colorScheme.primary.copy(alpha=.11f)
+        else if (darkTheme) editorSliderYellow.copy(alpha = .11f) else Color(0xFFFFF2CE)
     } else Color.Transparent)
         .clickable(onClick = if(selectionMode) onToggleSelection ?: onPlay else onPlay).semantics { if(isCurrent) stateDescription=if(isPlaying) "Воспроизводится" else "Пауза" }.testTag("music-track-${track.id}").heightIn(min = if(compact)56.dp else 76.dp).padding(horizontal = if(compact)12.dp else 17.dp, vertical = if(compact)4.dp else 11.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if(compact)8.dp else 12.dp)) {
         if (isCurrent) Box(Modifier.width(3.dp).height(49.dp)
-            .background(editorSliderYellow, RoundedCornerShape(3.dp)))
+            .background(if(themedCurrent)MaterialTheme.colorScheme.primary else editorSliderYellow, RoundedCornerShape(3.dp)))
         rank?.let { Text(it.toString(),Modifier.widthIn(min=20.dp),color=MaterialTheme.colorScheme.primary,fontWeight=androidx.compose.ui.text.font.FontWeight.Medium) }
         Box(Modifier.size(if(compact)38.dp else 53.dp).clip(RoundedCornerShape(10.dp))
             .background(MaterialTheme.colorScheme.surfaceContainer)
@@ -65,7 +67,8 @@ internal fun MusicLibraryTrackRow(track: DownloadEntity, onPlay: () -> Unit, isC
         }
         Column(Modifier.weight(1f)) {
             Text(displayAudioTitle(track), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                color = if (isCurrent && darkTheme) editorSliderYellow else MaterialTheme.colorScheme.onSurface)
+                color = if(isCurrent&&themedCurrent) MaterialTheme.colorScheme.primary
+                    else if (isCurrent && darkTheme) editorSliderYellow else MaterialTheme.colorScheme.onSurface)
             val artist = audioArtist(track)
             if (artist != null) Text(artist,
                 Modifier.padding(top = 5.dp), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -92,6 +92,9 @@ fun BackgroundAudioPlayer(
     onEnqueueArtistTracks: (suspend (List<DownloadEntity>) -> Unit)? = null,
     onBookmarkRef: (suspend (MediaItem) -> com.domenota.medialoader.data.library.LibraryMediaRef?)? = null,
     bookmarkPermissionEpoch: Long = 0L,
+    artistPlaylists:List<com.domenota.medialoader.data.library.MediaPlaylist> = emptyList(),
+    onAddArtistTracks:(suspend (String,List<DownloadEntity>)->Unit)?=null,
+    onPreviewArtistTrack:(suspend (String,List<DownloadEntity>)->Unit)?=null,
 ) {
     val context = LocalContext.current
     val playableQueue = remember(item.id, queue) {
@@ -334,7 +337,9 @@ fun BackgroundAudioPlayer(
                         toAudioMediaItem(row, row.savedUri?.let { com.domenota.medialoader.data.playback.PublicMediaIdentity.capture(context, it) }.orEmpty())
                     } }
                     save(name, items)
-                } })
+                } },
+                playlists=artistPlaylists,onAddToPlaylist=onAddArtistTracks,currentId=currentItem.id,
+                playing=isPlaying,onPreview=onPreviewArtistTrack)
         }
         if (lyricsOpen && !blocked && controller != null && lyricIdentity != null && onBookmarkRef != null) {
             com.domenota.medialoader.ui.screens.music.TrackLyricsSheet(

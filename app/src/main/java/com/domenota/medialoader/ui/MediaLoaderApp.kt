@@ -3529,6 +3529,26 @@ fun MediaLoaderApp(
                             resolved?.let { candidate -> validCollectionRefs(listOf(candidate.key), queueSave = true).singleOrNull()
                                 ?.takeIf { it.key == candidate.key && it.item.savedUri == candidate.item.savedUri } }
                         }) else null,
+                        artistPlaylists=playlists,
+                        onAddArtistTracks=if(visibilityScope==null&&!item.isPrivate)({target,tracks->
+                            com.domenota.medialoader.data.storage.HistoricalRecoverySignals.requireIdle()
+                            val epoch=DuplicatePrivacyGuard.generation(context)
+                            val permissionEpoch=libraryModel.musicAccessEpoch.value
+                            val refs=validCollectionRefs(tracks.map{it.id},queueSave=true)
+                            check(refs.isNotEmpty()&&refs.size==tracks.size&&refs.zip(tracks).all{(ref,row)->
+                                ref.item.savedUri==row.savedUri&&ref.item.mediaType==MediaType.AUDIO}&&
+                                epoch==DuplicatePrivacyGuard.generation(context)&&permissionEpoch==libraryModel.musicAccessEpoch.value)
+                            val aliases=refs.flatMap{ref->(ref.aliases+ref.key).map{it to ref.key}}.toMap()
+                            libraryModel.playlistRepository.addTracksResolved(target,refs.map{it.key},aliases)
+                            Unit
+                        })else null,
+                        onPreviewArtistTrack=if(visibilityScope==null&&!item.isPrivate)({id,tracks->
+                            val refs=validCollectionRefs(tracks.map{it.id},queueSave=true)
+                            check(refs.isNotEmpty()&&refs.size==tracks.size&&refs.zip(tracks).all{(ref,row)->
+                                ref.item.savedUri==row.savedUri&&ref.item.mediaType==MediaType.AUDIO})
+                            val selected=refs.zip(tracks).firstOrNull{(_,row)->row.id==id}?.first?:error("Трек недоступен")
+                            libraryModel.audioPreview.preview(refs,selected.key)
+                        })else null,
                         onEnqueueArtistTracks = if (visibilityScope == null && !item.isPrivate) ({ tracks ->
                             val refs = validCollectionRefs(tracks.map { it.id }, queueSave = true)
                             check(refs.size == tracks.size && refs.zip(tracks).all { (ref, row) -> ref.item.savedUri == row.savedUri }) { "Список или доступ изменился" }

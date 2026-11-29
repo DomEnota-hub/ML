@@ -10738,6 +10738,10 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.ui.screens.music.ArtistTracksSheetTest#artworkSelectionAddsOnlyChosenTracksToExistingOrNewPlaylist": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.ui.screens.music.ArtistTracksSheetTest#listActionsUseAllMatchingAliasesAndRevocationDisablesThem": {
     "skipped": false,
     "failed": false
