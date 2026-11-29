@@ -33,7 +33,10 @@ class PrivateMoveSession(private val scope: CoroutineScope,
             var since = System.nanoTime()
             fun enter(next: PrivateMovePhase) {
                 val now = System.nanoTime()
-                timings[phase.ordinal] += (now - since).coerceAtLeast(0)
+                val elapsed=(now-since).coerceAtLeast(0)
+                timings[phase.ordinal] += elapsed
+                privateDiagnosticSession.record(PrivateDiagnosticEvent.MOVE_PHASE,phase,
+                    mutableProgress.value.current,elapsed/1_000_000)
                 since = now; phase = next
                 mutableProgress.update { it.copy(phase = next) }
             }
@@ -57,6 +60,8 @@ class PrivateMoveSession(private val scope: CoroutineScope,
             } finally {
                 timings[phase.ordinal] += (System.nanoTime() - since).coerceAtLeast(0)
                 val status = mutableProgress.value
+                privateDiagnosticSession.record(PrivateDiagnosticEvent.MOVE_FINISHED,phase,status.processed,
+                    timings.sum()/1_000_000,status.failed>0)
                 try { onFinished(PrivateMoveMetrics(status.total, status.processed, status.failed,
                     PrivateMovePhase.entries.associateWith { timings[it.ordinal] / 1_000_000 })) }
                 catch (_: Exception) { /* Diagnostics must not strand a completed private operation. */ }

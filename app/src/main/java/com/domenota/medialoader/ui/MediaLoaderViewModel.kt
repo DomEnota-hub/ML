@@ -216,9 +216,18 @@ class MediaLoaderViewModel(application: Application) : AndroidViewModel(applicat
     val privateDownloads: StateFlow<List<DownloadEntity>> =
         repository.privateDownloads.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     suspend fun moveToPrivate(id: String) = repository.moveToPrivate(id)
-    suspend fun finishPrivateMove(id: String) = repository.finishPrivateMove(id)
-    suspend fun restorePrivate(id: String) = repository.restorePrivate(id)
-    suspend fun deletePrivate(id: String) = repository.deletePrivate(id)
+    private suspend fun <T> privateDiagnosticOperation(event:com.domenota.medialoader.data.privatevault.PrivateDiagnosticEvent,action:suspend ()->T):T {
+        val start=android.os.SystemClock.elapsedRealtime()
+        var success=false
+        try {return action().also{success=true}}
+        finally {
+            com.domenota.medialoader.data.privatevault.privateDiagnosticSession.record(event,count=1,
+                elapsedMs=android.os.SystemClock.elapsedRealtime()-start,failed=!success)
+        }
+    }
+    suspend fun finishPrivateMove(id: String) = privateDiagnosticOperation(com.domenota.medialoader.data.privatevault.PrivateDiagnosticEvent.FINISH_MOVE){repository.finishPrivateMove(id)}
+    suspend fun restorePrivate(id: String) = privateDiagnosticOperation(com.domenota.medialoader.data.privatevault.PrivateDiagnosticEvent.RESTORE){repository.restorePrivate(id)}
+    suspend fun deletePrivate(id: String) = privateDiagnosticOperation(com.domenota.medialoader.data.privatevault.PrivateDiagnosticEvent.DELETE){repository.deletePrivate(id)}
     val catalogFolders: StateFlow<List<CatalogFolderEntity>> =
         repository.catalogFolders.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val catalogAssignments: StateFlow<List<CatalogAssignmentEntity>> =

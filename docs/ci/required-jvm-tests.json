@@ -6802,6 +6802,18 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.data.privatevault.PrivateDiagnosticSessionTest#activationRequiresForegroundAndExistingJournalAccess": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.privatevault.PrivateDiagnosticSessionTest#diagnosticEntriesAreBoundedTypedSeparateAndForegroundOnly": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.privatevault.PrivateDiagnosticSessionTest#manualModeCanSurviveBackgroundButNotProcessRestart": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.data.privatevault.PrivateFileStoreTest#existingDifferentBytesAreNeverOverwritten": {
     "skipped": false,
     "failed": false

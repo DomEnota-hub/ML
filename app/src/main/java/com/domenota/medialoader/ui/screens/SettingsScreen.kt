@@ -1311,7 +1311,7 @@ fun SettingsScreen(
             }
         }
     }
-    if (developerVisible && logsDialog) JournalSurface(onClose={logsDialog=false}) {
+    if (developerVisible && logsDialog) JournalSurface(onClose={logsDialog=false},adminAvailable=true) {
                 AppLogViewer(
                     rawText = logText,
                     readable = explainLog,

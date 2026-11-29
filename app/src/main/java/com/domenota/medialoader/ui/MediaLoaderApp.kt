@@ -861,6 +861,8 @@ fun MediaLoaderApp(
             else viewModel.privateAccess.lock()
         }
     }
+    com.domenota.medialoader.ui.components.PrivateDiagnosticsLifecycle(privateActivity,lifecycleOwner,uiPrefs,journalUnlocked,
+        privateNavigation||currentRoute in setOf(PRIVATE_ROUTE,VAULT_ROUTE),privateState.unlocked)
     DisposableEffect(privateNavigation, currentRoute in setOf(PRIVATE_ROUTE,VAULT_ROUTE), privateActivity) {
         val window = privateActivity?.window
         val wasSecure = window?.attributes?.flags?.and(android.view.WindowManager.LayoutParams.FLAG_SECURE) != 0
