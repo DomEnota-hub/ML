@@ -9678,6 +9678,10 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.ui.screens.LibraryModeScreensTest#favoritesSystemBackClearsFilterBeforeLeavingMusic": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.ui.screens.LibraryModeScreensTest#galleryClearAndBackCloseSearchWithoutLeavingLibrary": {
     "skipped": false,
     "failed": false
@@ -9703,6 +9707,10 @@
     "failed": false
   },
   "com.domenota.medialoader.ui.screens.LibraryModeScreensTest#phoneMetadataTitleAndArtistAreSearchableAndDetermineVisibleQueue": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.screens.LibraryModeScreensTest#playlistOpeningAndOverviewAddressSurviveColdProjectionAndLateTopRequest": {
     "skipped": false,
     "failed": false
   },
