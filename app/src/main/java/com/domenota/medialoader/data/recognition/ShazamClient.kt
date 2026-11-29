@@ -185,7 +185,7 @@ internal fun isTransientShazamNetworkError(error: IOException): Boolean =
  */
 internal class ShazamRequestThrottle(
     private val nowMs: () -> Long = { System.nanoTime() / 1_000_000L },
-    private val minSpacingMs: Long = 10_000L,
+    private val minSpacingMs: Long = 5_000L,
     private val minCooldownMs: Long = DEFAULT_RATE_LIMIT_MS,
     private val sleep:suspend (Long)->Unit={delay(it)},
 ) {

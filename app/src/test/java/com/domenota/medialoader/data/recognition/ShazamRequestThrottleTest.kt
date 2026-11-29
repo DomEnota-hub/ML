@@ -16,8 +16,8 @@ class ShazamRequestThrottleTest {
         var now=0L;val sleeps=mutableListOf<Long>();val starts=mutableListOf<Long>()
         val throttle=ShazamRequestThrottle(nowMs={now},sleep={ms->sleeps.add(ms);now+=ms})
         repeat(3){throttle.execute{starts.add(now);now+=2000}}
-        assertEquals(listOf(0L,12000L,24000L),starts)
-        assertEquals(listOf(10000L,10000L),sleeps)
+        assertEquals(listOf(0L,7000L,14000L),starts)
+        assertEquals(listOf(5000L,5000L),sleeps)
     }
     @Test fun repeated429IncreasesBackoffAndBlockedAttemptDoesNotExtendIt() = runBlocking {
         var now=0L

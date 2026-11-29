@@ -50,6 +50,31 @@ class MusicPlayerControlsTest {
         button.assertIsDisplayed()
     }
 
+    @Test fun trackTitleReservesTwoLinesAndExpandsOnlyWhenClipped() {
+        val longTitle = (1..24).joinToString(" ") { "Long title $it" }
+        var track by mutableStateOf(DownloadEntity("a", "device", "Track", MediaType.AUDIO,
+            DownloadState.COMPLETED, "content://media/42", null, 0, sourceAudioTitle="Short"))
+        compose.setContent { MaterialTheme {
+            MusicPlayerControls(track, null, 0, 180_000, false, false, Player.REPEAT_MODE_OFF, 1f,
+                onBack = {}, onEqualizer = null, onQueue = {}, onFavorite = null)
+        } }
+        val title = compose.onNodeWithTag("music-player-title")
+        fun titleHeight() = title.fetchSemanticsNode().boundsInRoot.height
+        val collapsed = titleHeight()
+        title.assertHasNoClickAction()
+        compose.runOnIdle { track=track.copy(id="b", sourceAudioTitle=longTitle) }
+        title.assertHasClickAction()
+        assertEquals(collapsed, titleHeight(), 1f)
+        title.performClick()
+        assertTrue(titleHeight()>collapsed)
+        title.performClick()
+        assertEquals(collapsed, titleHeight(), 1f)
+        title.performClick()
+        compose.runOnIdle { track=track.copy(id="c", sourceAudioTitle="Short again") }
+        title.assertHasNoClickAction()
+        assertEquals(collapsed, titleHeight(), 1f)
+    }
+
     @Test fun playerActionsReachSessionAndSecondaryControlsRemainReachable() {
         val player = ExoPlayer.Builder(compose.activity).build()
         val track = DownloadEntity("a", "device", "Track", MediaType.AUDIO, DownloadState.COMPLETED, "content://media/42", null, 0)

@@ -3,6 +3,7 @@ import com.domenota.medialoader.ui.theme.musicPlaybackAccent
 
 import com.domenota.medialoader.ui.model.displayAudioTitle
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -18,6 +19,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
@@ -61,10 +64,23 @@ internal fun MusicPlayerControls(
             DownloadThumbnail(item.savedUri, item.recognitionArtworkUrl ?: item.sourceAudioArtworkUrl ?: item.previewUrl,
                 item.toUi().kind, Modifier.fillMaxSize())
         }
-        Text(displayAudioTitle(item), Modifier.padding(horizontal = 17.dp), fontSize = 22.sp, fontWeight = FontWeight.Medium,
-            maxLines = 2, overflow = TextOverflow.Ellipsis)
-        audioArtist(item)?.let { Text(it, Modifier.padding(top = 5.dp, start = 17.dp, end = 17.dp), fontSize = 13.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        val title = displayAudioTitle(item)
+        var titleExpanded by remember(item.id, item.savedUri, title) { mutableStateOf(false) }
+        var titleClipped by remember(item.id, item.savedUri, title) { mutableStateOf(false) }
+        val titleAction = if (titleExpanded || titleClipped) Modifier.clickable(
+            onClickLabel = if (titleExpanded) "Свернуть название" else "Раскрыть название"
+        ) { titleExpanded = !titleExpanded } else Modifier
+        Text(title, Modifier.fillMaxWidth().padding(horizontal = 17.dp).then(titleAction).testTag("music-player-title"),
+            fontSize = 22.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center,
+            minLines = 2, maxLines = if (titleExpanded) Int.MAX_VALUE else 2,
+            overflow = if (titleExpanded) TextOverflow.Clip else TextOverflow.Ellipsis,
+            onTextLayout = { result ->
+                if (!titleExpanded) titleClipped = result.hasVisualOverflow ||
+                    (result.lineCount > 0 && result.isLineEllipsized(result.lineCount - 1))
+            })
+        Text(audioArtist(item).orEmpty(), Modifier.fillMaxWidth().padding(top = 5.dp, start = 17.dp, end = 17.dp),
+            fontSize = 13.sp, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            minLines = 1, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (onLyrics != null) TextButton(onClick = onLyrics, modifier = Modifier.padding(top = 4.dp)) {
             Icon(Icons.Rounded.Lyrics, contentDescription = null, modifier = Modifier.size(19.dp))
             Spacer(Modifier.width(6.dp))

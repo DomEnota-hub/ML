@@ -9,6 +9,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -59,12 +60,18 @@ internal fun listeningTime(ms: Long): String {
 
 @Composable
 internal fun HistoryGraph(points: List<SmartChartPoint>,byTime:Boolean,intervalKey:Any,onPoint:(SmartChartPoint)->Unit,ready:Boolean=true) {
-    val scroll=rememberScrollState()
-    var positioned by rememberSaveable(intervalKey.toString()) { mutableStateOf(false) }
-    LaunchedEffect(intervalKey,scroll.maxValue,points.isNotEmpty(),ready) {
-        if(ready && !positioned && points.isNotEmpty()) {
-            withFrameNanos { }
-            scroll.scrollTo(scroll.maxValue); positioned=true
+    // Keep the saved offset independent of an empty/loading chart, which would clamp ScrollState to zero.
+    var savedOffset by rememberSaveable(intervalKey.toString()) { mutableIntStateOf(-1) }
+    if (points.isEmpty()) {
+        Spacer(Modifier.fillMaxWidth().height(120.dp))
+        return
+    }
+    key(intervalKey) {
+    val scroll=rememberScrollState(savedOffset.coerceAtLeast(0))
+    LaunchedEffect(intervalKey,scroll.maxValue,ready) {
+        if(ready && scroll.maxValue != Int.MAX_VALUE) {
+            scroll.scrollTo(if(savedOffset < 0) scroll.maxValue else savedOffset.coerceAtMost(scroll.maxValue))
+            snapshotFlow { scroll.value }.collect { savedOffset=it }
         }
     }
     val maximum=points.maxOfOrNull { if(byTime) it.wallMs else it.plays }?.coerceAtLeast(1L) ?: 1L
@@ -73,7 +80,7 @@ internal fun HistoryGraph(points: List<SmartChartPoint>,byTime:Boolean,intervalK
         points.forEach { point ->
             val value=if(byTime) point.wallMs else point.plays
             val fraction=(value.toDouble()/maximum).coerceIn(0.0,1.0).toFloat()
-            Column(Modifier.width(barWidth).clickable(enabled=ready) { onPoint(point) }.testTag("stats-bucket-${point.date ?: point.label}").semantics { contentDescription="${point.label}: ${if(byTime) listeningTime(value) else "$value прослушиваний"}" },
+            Column(Modifier.width(barWidth).clickable(enabled=ready) { savedOffset=scroll.value; onPoint(point) }.testTag("stats-bucket-${point.date ?: point.label}").semantics { contentDescription="${point.label}: ${if(byTime) listeningTime(value) else "$value прослушиваний"}" },
                 horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)) {
                 Box(Modifier.height(100.dp).fillMaxWidth(),contentAlignment=Alignment.BottomCenter) {
                     Box(Modifier.width(15.dp).height((if(value>0) (100*fraction).coerceAtLeast(2f) else 1f).dp)
@@ -82,6 +89,7 @@ internal fun HistoryGraph(points: List<SmartChartPoint>,byTime:Boolean,intervalK
                 Text(point.label,style=MaterialTheme.typography.labelSmall,maxLines=1)
             }
         }
+    }
     }
 }
 
@@ -159,7 +167,13 @@ internal fun SmartMusicScreen(page:SmartMusicPage,snapshot:SmartMusicSnapshot,ro
         return
     }
     stateHolder.SaveableStateProvider("screen:"+page.name+":"+period.name+":"+(statsInterval?.first?.toString()?:"overview")+":"+(statsInterval?.granularity?.name?:"")){
-    LazyColumn(Modifier.fillMaxSize().testTag("smart-music-${page.name}"),contentPadding=PaddingValues(bottom=12.dp)) {
+    val savedListState=rememberLazyListState()
+    val statsReady=page!=SmartMusicPage.STATS || (!loading && shown.statsPeriod==period &&
+        (statsInterval==null || shown.statsInterval==statsInterval))
+    // Do not measure the saved list position against a temporary empty projection.
+    val visibleListState=if(statsReady) savedListState else rememberLazyListState()
+    LazyColumn(Modifier.fillMaxSize().testTag("smart-music-${page.name}"),state=visibleListState,
+        contentPadding=PaddingValues(bottom=12.dp)) {
         item(key="header") {
             Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically) {
                 IconButton({if(page==SmartMusicPage.STATS && statsInterval!=null)onStatsBack() else onBack()}){Icon(Icons.AutoMirrored.Rounded.ArrowBack,"Назад")}
