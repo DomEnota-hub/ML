@@ -9582,6 +9582,10 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.ui.screens.GalleryViewerPhotoUiTest#photoRotateTogglesFullSensorAndRestoresOrientationOnExit": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.ui.screens.GalleryViewerPhotoUiTest#photoTapHidesAndRestoresPanelsAndSwipeChangesFileWithoutArrows": {
     "skipped": false,
     "failed": false
@@ -10375,6 +10379,10 @@
     "failed": false
   },
   "com.domenota.medialoader.ui.screens.gallery.GalleryLandscapeOrientationTest#landscapeRotateAllowsBothPhysicalLandscapeSides": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.screens.gallery.GalleryLandscapeOrientationTest#photoSensorModeAllowsEverySupportedSideAndRestoresPreviousMode": {
     "skipped": false,
     "failed": false
   },

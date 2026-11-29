@@ -21,6 +21,14 @@ class GalleryLandscapeOrientationTest {
         )
     }
 
+    @Test fun photoSensorModeAllowsEverySupportedSideAndRestoresPreviousMode() {
+        val previous = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR, galleryPhotoRequestedOrientation(true, previous))
+        assertEquals(previous, galleryPhotoRequestedOrientation(false, previous))
+        val landscape = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        assertEquals(landscape, galleryPhotoRequestedOrientation(false, landscape))
+    }
+
     @Test fun rotationBackToPortraitIsExplicit() {
         assertEquals(
             ActivityInfo.SCREEN_ORIENTATION_PORTRAIT,

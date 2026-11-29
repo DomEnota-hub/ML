@@ -26,6 +26,22 @@ import org.robolectric.annotation.*
 class GalleryViewerPhotoUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
+    @Test fun photoRotateTogglesFullSensorAndRestoresOrientationOnExit() {
+        val item = photo("Rotation")
+        var open by mutableStateOf(true)
+        val portrait = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        val sensor = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+        compose.runOnIdle { compose.activity.requestedOrientation = portrait }
+        compose.setContent { MaterialTheme { if (open) Viewer(item, listOf(item)) {} } }
+        compose.onNodeWithContentDescription("Повернуть").performClick()
+        compose.runOnIdle { assertEquals(sensor, compose.activity.requestedOrientation) }
+        compose.onNodeWithContentDescription("Повернуть").performClick()
+        compose.runOnIdle { assertEquals(portrait, compose.activity.requestedOrientation) }
+        compose.onNodeWithContentDescription("Повернуть").performClick()
+        compose.runOnIdle { open = false }
+        compose.runOnIdle { assertEquals(portrait, compose.activity.requestedOrientation) }
+    }
+
     @Test fun deletingCurrentPhotoPublishesNeighborAndKeepsItAfterAnotherQueueUpdate() {
         val first = photo("First")
         val middle = photo("Middle")

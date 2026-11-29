@@ -11,3 +11,7 @@ import android.content.pm.ActivityInfo
 internal fun galleryViewerRequestedOrientation(isLandscape: Boolean): Int =
     if (isLandscape) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
     else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+
+/** A photo-only, reversible sensor mode; no bitmap or EXIF modification. */
+internal fun galleryPhotoRequestedOrientation(sensorEnabled: Boolean, previous: Int): Int =
+    if (sensorEnabled) ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR else previous
