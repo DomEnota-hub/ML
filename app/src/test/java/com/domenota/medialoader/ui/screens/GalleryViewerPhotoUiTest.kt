@@ -44,6 +44,26 @@ class GalleryViewerPhotoUiTest {
         compose.runOnIdle{assertEquals(portrait,compose.activity.requestedOrientation)}
     }
 
+    @Test fun viewerNormalizesExifOrientationWithoutChangingSource() {
+        val file=File(compose.activity.cacheDir,"viewer-exif.jpg")
+        val bitmap=Bitmap.createBitmap(80,40,Bitmap.Config.ARGB_8888).apply{eraseColor(Color.BLUE)}
+        file.outputStream().use{bitmap.compress(Bitmap.CompressFormat.JPEG,100,it)}
+        bitmap.recycle()
+        android.media.ExifInterface(file.absolutePath).apply{
+            setAttribute(android.media.ExifInterface.TAG_ORIENTATION,"6")
+            saveAttributes()
+        }
+        val before=file.readBytes()
+        val decoded=requireNotNull(decodeLocalImage(compose.activity,Uri.fromFile(file),orient=true))
+        try{
+            assertEquals(40,decoded.sourceWidth)
+            assertEquals(80,decoded.sourceHeight)
+            assertEquals(40,decoded.bitmap.width)
+            assertEquals(80,decoded.bitmap.height)
+            org.junit.Assert.assertArrayEquals(before,file.readBytes())
+        }finally{decoded.bitmap.recycle()}
+    }
+
     @Test fun deletingCurrentPhotoPublishesNeighborAndKeepsItAfterAnotherQueueUpdate() {
         val first = photo("First")
         val middle = photo("Middle")

@@ -1907,6 +1907,7 @@ internal fun decodeLocalImage(
     context: android.content.Context,
     uri: Uri,
     maxSide: Int = 4096,
+    orient:Boolean=false,
 ): DecodedImage? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     context.contentResolver.openInputStream(uri)?.use { input ->
@@ -1925,9 +1926,13 @@ internal fun decodeLocalImage(
     val bitmap = context.contentResolver.openInputStream(uri)?.use { input ->
         BitmapFactory.decodeStream(input, null, options)
     } ?: return null
-    return DecodedImage(
-        bitmap = bitmap,
-        sourceWidth = bounds.outWidth,
-        sourceHeight = bounds.outHeight,
-    )
+    val orientation=if(orient)runCatching {
+        context.contentResolver.openInputStream(uri)?.use{
+            android.media.ExifInterface(it).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION,1)
+        }?:1
+    }.getOrDefault(1) else 1
+    val normalized=com.domenota.medialoader.data.editor.PhotoSourceOrientation.apply(bitmap,orientation)
+    if(normalized!==bitmap)bitmap.recycle()
+    val (width,height)=com.domenota.medialoader.data.editor.PhotoSourceOrientation.dimensions(bounds.outWidth,bounds.outHeight,orientation)
+    return DecodedImage(bitmap=normalized,sourceWidth=width,sourceHeight=height)
 }
