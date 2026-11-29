@@ -323,11 +323,11 @@ fun BackgroundAudioPlayer(
                 }) else null,
                 onLyrics = if (onBookmarkRef != null && controller != null && lyricIdentity != null &&
                     !currentItem.isPrivate && !currentItem.hidden) ({ lyricsOpen = true }) else null,
-                onArtist = if (onEnqueueArtistTracks != null && !audioArtist(currentItem).isNullOrBlank()) ({ artistCredit = audioArtist(currentItem) }) else null)
+                onArtist = if (onEnqueueArtistTracks != null && metadataLookup.isNotEmpty() && !audioArtist(currentItem).isNullOrBlank()) ({ artistCredit = audioArtist(currentItem) }) else null)
         }
         if (artistCredit != null && !blocked) {
             com.domenota.medialoader.ui.screens.music.ArtistTracksSheet(
-                requireNotNull(artistCredit), lookup, blockedIdentities,
+                requireNotNull(artistCredit), metadataLookup, blockedIdentities,
                 onDismiss = { artistCredit = null }, onEnqueue = onEnqueueArtistTracks,
                 onSave = onSaveQueue?.let { save -> { name, rows ->
                     val items = withContext(Dispatchers.IO) { rows.map { row ->

@@ -11,7 +11,8 @@ import java.util.Locale
 
 /** Exact artist credits, including collaborations; no substring/fuzzy name matching. */
 internal object ArtistTrackPolicy {
-    private val separator = Regex("\\s+(?:feat\\.?|ft\\.?|featuring|with|x|х|и|&|/)\\s+|\\s*[;,]\\s*", RegexOption.IGNORE_CASE)
+    // Ordinary conjunctions are part of band names (e.g. Король и Шут).
+    private val separator = Regex("\\s+(?:feat\\.?|ft\\.?|featuring|x|х|&|/)\\s+|\\s*[;,]\\s*", RegexOption.IGNORE_CASE)
     private val cyrillic = mapOf('а' to "a", 'б' to "b", 'в' to "v", 'г' to "g", 'д' to "d", 'е' to "e",
         'ё' to "e", 'ж' to "zh", 'з' to "z", 'и' to "i", 'й' to "y", 'к' to "k", 'л' to "l", 'м' to "m",
         'н' to "n", 'о' to "o", 'п' to "p", 'р' to "r", 'с' to "s", 'т' to "t", 'у' to "u", 'ф' to "f",

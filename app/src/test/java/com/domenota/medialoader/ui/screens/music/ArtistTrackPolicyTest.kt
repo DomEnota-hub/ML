@@ -22,6 +22,11 @@ class ArtistTrackPolicyTest {
         assertEquals(ArtistTrackPolicy.tracks("ЛСП", rows, emptySet()), ArtistTrackPolicy.tracks("LSP", rows, emptySet()))
         assertEquals(listOf("5", "6"), ArtistTrackPolicy.tracks("мукка", rows, emptySet()).map { it.id })
         assertEquals(listOf("AC/DC"), ArtistTrackPolicy.artists("AC/DC"))
+        assertEquals(listOf("Король и Шут"), ArtistTrackPolicy.artists("Король и Шут"))
+        assertEquals(listOf("Men With Hats"), ArtistTrackPolicy.artists("Men With Hats"))
+        val band = row("8", "Король и Шут")
+        assertEquals(listOf(band), ArtistTrackPolicy.tracks("Korol i Shut", listOf(band), emptySet()))
+        assertTrue(ArtistTrackPolicy.tracks("Шут", listOf(band), emptySet()).isEmpty())
         assertEquals(listOf("ЛСП", "PHARAOH"), ArtistTrackPolicy.artists("ЛСП feat. PHARAOH"))
         assertTrue(ArtistTrackPolicy.tracks("", rows, emptySet()).isEmpty())
     }
