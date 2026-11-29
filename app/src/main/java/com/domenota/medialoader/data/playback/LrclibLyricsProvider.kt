@@ -12,6 +12,8 @@ import org.json.JSONArray
 import java.io.ByteArrayOutputStream
 import java.net.URL
 import java.net.URLEncoder
+import java.text.Normalizer
+import java.util.Locale
 import javax.net.ssl.HttpsURLConnection
 import kotlin.math.roundToLong
 import kotlin.random.Random
@@ -33,6 +35,13 @@ internal interface LyricsProvider {
 internal data class LyricsHttpResponse(val status:Int,val contentType:String?,val retryAfter:String?,val body:String?)
 internal object LrclibProtocol {
     const val MAX_RESPONSE=4*1024*1024
+    private val wordSeparators=Regex("[^\\p{L}\\p{N}\\p{M}]+")
+    private fun sameWords(first:String,second:String):Boolean {
+        fun normalized(text:String)=Normalizer.normalize(text,Normalizer.Form.NFC)
+            .lowercase(Locale.ROOT).replace('ё','е').replace(wordSeparators," ").trim()
+        val words=normalized(first)
+        return words.isNotEmpty() && words==normalized(second)
+    }
     fun url(signature:LyricsTrackSignature):String {
         require(signature.eligible)
         fun encode(value:String)=URLEncoder.encode(value,"UTF-8")
@@ -61,7 +70,13 @@ internal object LrclibProtocol {
     }
     fun automatic(signature:LyricsTrackSignature,hits:List<NetworkLyricsHit>):NetworkLyricsHit? {
         val match=LyricsMatch.exact(signature,hits.map{it.candidate}) ?: return null
-        return hits.singleOrNull{it.candidate==match}
+        val hit=hits.singleOrNull{it.candidate==match} ?: return null
+        val timed=hit.lyrics?.takeIf{it.timed.isNotEmpty()}
+        val plain=hit.plainLyrics
+        // Metadata cannot resolve conflicting text versions from the same record.
+        // Preserve both originals for explicit selection; background lookup skips it.
+        if(timed!=null && plain!=null && !sameWords(timed.plain,plain.plain))return null
+        return hit
     }
     fun retrySeconds(value:String?):Long=value?.trim()?.toLongOrNull()?.takeIf{it>=0} ?: 60L
 }

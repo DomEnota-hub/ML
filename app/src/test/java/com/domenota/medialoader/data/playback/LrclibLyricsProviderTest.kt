@@ -64,4 +64,46 @@ class LrclibLyricsProviderTest {
         assertEquals("Synced original",timed.timed[0].text)
     }
 
+    @Test fun conflictingSupplierWordsRequireExplicitSelection() {
+        val payload=org.json.JSONObject(row(1))
+            .put("plainLyrics","Amber river")
+            .put("syncedLyrics","[00:01.00]Silver river")
+        val hits=LrclibProtocol.parse("[$payload]")
+        assertNull(LrclibProtocol.automatic(track,hits))
+        assertEquals(2,hits.single().variants.size)
+        assertEquals("Amber river",hits.single().plainLyrics?.plain)
+        assertEquals("Silver river",hits.single().lyrics?.timed?.single()?.text)
+    }
+
+    @Test fun formattingEquivalentVersionsStayAutomaticAndUnmodified() {
+        val payload=org.json.JSONObject(row(1))
+            .put("plainLyrics","Ёлка, у дома")
+            .put("syncedLyrics","[00:01.00]елка\n[00:02.00]\n[00:03.00]У ДОМА!")
+        val hit=LrclibProtocol.automatic(track,LrclibProtocol.parse("[$payload]"))
+        assertNotNull(hit)
+        assertEquals("Ёлка, у дома",hit?.plainLyrics?.plain)
+        assertEquals(listOf("елка","","У ДОМА!"),hit?.lyrics?.timed?.map{it.text})
+        assertEquals(listOf(1000L,2000L,3000L),hit?.lyrics?.timed?.map{it.atMs})
+    }
+
+    @Test fun wordBoundariesAndEmptyWordStreamsCannotCreateAgreement() {
+        for((plain,synced)in listOf("ab c" to "a bc","..." to "!!!")) {
+            val payload=org.json.JSONObject(row(1)).put("plainLyrics",plain)
+                .put("syncedLyrics","[00:01.00]$synced")
+            assertNull(LrclibProtocol.automatic(track,LrclibProtocol.parse("[$payload]")))
+        }
+    }
+
+    @Test fun singleSupplierVersionRemainsAutomatic() {
+        val timed=org.json.JSONObject(row(1)).put("plainLyrics",org.json.JSONObject.NULL)
+        val timedHit=LrclibProtocol.automatic(track,LrclibProtocol.parse("[$timed]"))
+        assertEquals(1000L,timedHit?.lyrics?.timed?.single()?.atMs)
+        assertNull(timedHit?.plainLyrics)
+        val plain=org.json.JSONObject(row(1)).put("syncedLyrics",org.json.JSONObject.NULL)
+        val plainHit=LrclibProtocol.automatic(track,LrclibProtocol.parse("[$plain]"))
+        assertNotNull(plainHit)
+        assertEquals("Invented fixture",plainHit?.lyrics?.plain)
+        assertTrue(plainHit?.lyrics?.timed?.isEmpty()==true)
+    }
+
 }

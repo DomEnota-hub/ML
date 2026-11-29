@@ -6306,6 +6306,14 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.data.playback.LrclibLyricsProviderTest#conflictingSupplierWordsRequireExplicitSelection": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.LrclibLyricsProviderTest#formattingEquivalentVersionsStayAutomaticAndUnmodified": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.data.playback.LrclibLyricsProviderTest#nonJsonAndMalformedPayloadAreNotNotFound": {
     "skipped": false,
     "failed": false
@@ -6322,7 +6330,15 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.data.playback.LrclibLyricsProviderTest#singleSupplierVersionRemainsAutomatic": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.data.playback.LrclibLyricsProviderTest#strictMatchingAndSyncedLyrics": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.LrclibLyricsProviderTest#wordBoundariesAndEmptyWordStreamsCannotCreateAgreement": {
     "skipped": false,
     "failed": false
   },
