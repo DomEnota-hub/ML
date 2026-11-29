@@ -30,6 +30,66 @@ import org.robolectric.annotation.LooperMode
 class LibraryModeScreensTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
+    @Test fun favoritesSystemBackClearsFilterBeforeLeavingMusic() {
+        val media = listOf(file("fav","Favorite.mp3",MediaType.AUDIO), file("other","Other.mp3",MediaType.AUDIO))
+        compose.setContent { MaterialTheme {
+            MusicModeScreen(media,media,emptyList(),{},false,null,{_,_->},{},{"new"},
+                {_,_->},{},{_,_->},{_,_->},{_,_,_->},{},{},searchVisible=false,favoriteIds=setOf("fav"))
+        } }
+        compose.onNodeWithText("Избранное").performClick()
+        compose.onNodeWithText("Избранное").assertIsSelected()
+        compose.onNodeWithTag("music-track-other").assertDoesNotExist()
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithText("Избранное").assertIsNotSelected()
+        compose.onNodeWithTag("music-library").performScrollToNode(hasTestTag("music-track-other"))
+        compose.onNodeWithTag("music-track-other").assertIsDisplayed()
+        compose.runOnIdle { org.junit.Assert.assertFalse(compose.activity.isFinishing) }
+    }
+
+    @Test fun playlistOpeningAndOverviewAddressSurviveColdProjectionAndLateTopRequest() {
+        val media=(0 until 180).map { file("track$it","Track $it.mp3",MediaType.AUDIO) }
+        val entries=(0 until 20).map { MediaPlaylist("p$it","Playlist $it",media.map { row -> row.id }) }
+        val catalog=MusicBrowseCatalog.build(media,media,emptyMap())
+        var ready by mutableStateOf(true)
+        var revision by mutableStateOf(0)
+        var top by mutableStateOf(0)
+        var address = -1
+        var offset = -1
+        lateinit var navigation: MusicPlaylistNavigationState
+        compose.setContent { MaterialTheme {
+            val state = rememberMusicPlaylistNavigationState()
+            androidx.compose.runtime.SideEffect { navigation = state }
+            androidx.compose.runtime.key(revision) {
+                MusicModeScreen(media,media,entries,{},!ready,null,{_,_->},{},{"new"},
+                    {_,_->},{},{_,_->},{_,_->},{_,_,_->},{},{},searchVisible=false,tabOverride=1,
+                    scrollToTopRequest=top,playlistNavigation=state,
+                    preparedBrowse=com.domenota.medialoader.ui.components.BackgroundLibraryValue(
+                        if(ready)catalog else MusicBrowseCatalog.EMPTY,ready))
+            }
+        } }
+        compose.onNodeWithTag("music-library").performScrollToNode(hasText("Playlist 14"))
+        compose.runOnIdle {
+            address=navigation.overview.firstVisibleItemIndex
+            offset=navigation.overview.firstVisibleItemScrollOffset
+            org.junit.Assert.assertTrue(address>0)
+        }
+        compose.onNodeWithText("Playlist 14").performClick()
+        compose.onNodeWithContentDescription("Все плейлисты").assertExists()
+        compose.runOnIdle { ready=false; top++; revision++ }
+        compose.onNodeWithContentDescription("Все плейлисты").assertExists()
+        compose.runOnIdle { ready=true }
+        compose.waitUntil(10000) { compose.onAllNodesWithTag("music-track-track0").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Все плейлисты").assertExists()
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithText("Playlist 14").assertExists()
+        compose.runOnIdle {
+            assertEquals(address,navigation.overview.firstVisibleItemIndex)
+            assertEquals(offset,navigation.overview.firstVisibleItemScrollOffset)
+        }
+        compose.runOnIdle { top++ }
+        compose.waitUntil(10000) { navigation.overview.firstVisibleItemIndex==0 }
+    }
+
     @Test fun galleryFavoritesAndSearchGiveViewerExactlyTheVisibleQueue() {
         val media = listOf(file("z", "Beach one.jpg"), file("b", "Beach two.jpg"), file("a", "Other.jpg"),
             file("private", "Beach private.jpg").copy(isPrivate = true), file("hidden", "Beach hidden.jpg").copy(hidden = true))
