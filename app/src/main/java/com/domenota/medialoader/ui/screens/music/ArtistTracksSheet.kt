@@ -27,8 +27,10 @@ internal fun ArtistTracksSheet(credit: String, rows: List<DownloadEntity>, block
     var artist by remember(credit) { mutableStateOf(artists.firstOrNull().orEmpty()) }
     // Never retain rows from a revoked library generation while rebuilding a list.
     val request = remember(artist, rows, blocked) { Any() }
-    val result by produceState<Pair<Any, List<DownloadEntity>>?>(null, request) {
-        value = request to withContext(Dispatchers.Default) { ArtistTrackPolicy.tracks(artist, rows, blocked) }
+    var result by remember { mutableStateOf<Pair<Any, List<DownloadEntity>>?>(null) }
+    LaunchedEffect(request) {
+        val matching = withContext(Dispatchers.Default) { ArtistTrackPolicy.tracks(artist, rows, blocked) }
+        result = request to matching
     }
     val tracks = result?.takeIf { it.first === request }?.second
     val liveRows by rememberUpdatedState(rows)
