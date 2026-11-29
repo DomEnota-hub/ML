@@ -26,4 +26,8 @@ The sheet can append the complete current selection to the service queue and cre
 
 New checks cover transliteration/collaborations, substring rejection, revoked/hidden/private/missing files, deduplication, artist tap, enqueue/create callbacks and revocation disabling both actions. Existing failing playlist test also explicitly asserts the Back action really left the playlist before attempting to scroll its overview; no existing assertion or timeout was removed/relaxed.
 
+The existing tracks-return regression waits through a semantics read, whereas the failing playlist predicate only reads LazyListState under a paused Robolectric looper. Align the synchronization (semantics read before checking both exact index0 and offset0); preserve every navigation/position/visibility assertion and10s timeout. This is a test-scheduling hypothesis until validated; no new production navigation fix is claimed.
+
+CI334 /46259035997 was inadvertently triggered on the old f6941aa event snapshot while PR metadata caught up with the published ref. Its checkout and1140-ID plan were verified; it does not validate the artist feature. No signing/delivery or reuse of this stale run is permitted. The feature tree has1144 selected library IDs.
+
 Validation pending current-source CI; no Android device measurements available locally.

@@ -35,9 +35,11 @@ class ArtistTracksSheetTest {
         compose.waitUntil(10000) { compose.onAllNodesWithText("Композиций: 2").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("3.mp3").assertDoesNotExist()
         compose.onNodeWithText("Добавить в очередь").performClick()
+        compose.waitUntil(10000) { compose.onAllNodesWithText("Список добавлен в очередь").fetchSemanticsNodes().isNotEmpty() }
         compose.runOnIdle { assertEquals(listOf("1", "2"), queued) }
         compose.onNodeWithText("Создать плейлист").performClick()
         compose.onNodeWithText("Создать", useUnmergedTree = true).performClick()
+        compose.waitUntil(10000) { compose.onAllNodesWithText("Плейлист создан").fetchSemanticsNodes().isNotEmpty() }
         compose.runOnIdle { assertEquals("ЛСП" to listOf("1", "2"), saved) }
         compose.runOnIdle { blocked = setOf("1", "2") }
         compose.waitUntil(10000) { compose.onAllNodesWithText("Композиций: 0").fetchSemanticsNodes().isNotEmpty() }

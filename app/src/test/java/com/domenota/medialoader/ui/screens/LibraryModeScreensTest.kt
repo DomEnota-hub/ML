@@ -88,7 +88,13 @@ class LibraryModeScreensTest {
             assertEquals(offset,navigation.overview.firstVisibleItemScrollOffset)
         }
         compose.runOnIdle { top++ }
-        compose.waitUntil(10000) { navigation.overview.firstVisibleItemIndex==0 && navigation.overview.firstVisibleItemScrollOffset==0 }
+        compose.waitUntil(10000) {
+            // As in the tracks-return regression, synchronize Compose/Android
+            // layout through semantics before reading LazyListState. A plain
+            // snapshot predicate does not drain the paused Robolectric looper.
+            compose.onNodeWithTag("music-library").fetchSemanticsNode()
+            navigation.overview.firstVisibleItemIndex==0 && navigation.overview.firstVisibleItemScrollOffset==0
+        }
         compose.onNodeWithText("Музыка").assertIsDisplayed()
     }
 
