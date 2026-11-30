@@ -2320,7 +2320,8 @@ fun MediaLoaderApp(
                 val notificationSequence by entry.savedStateHandle.getStateFlow("notification_sequence",0L).collectAsStateWithLifecycle()
                 com.domenota.medialoader.ui.screens.tasks.TaskCenterScreen(journalAllowed=journalUnlocked,
                     canReadJournal={JournalAccess.allowed(uiPrefs)},ocr=galleryOcr,initialOcrFocus=focusOcr,
-                    initialTaskId=notificationTask,notificationSequence=notificationSequence) { navController.popBackStack() }
+                    initialTaskId=notificationTask,notificationSequence=notificationSequence,
+                    recognitionMode=musicRecognitionMode,onRecognitionModeChange=viewModel::setMusicRecognitionMode) { navController.popBackStack() }
             },
             LibraryRouteContent(AppDestination.Home.route) {
                 CompositionLocalProvider(LocalDrawerAdmission provides drawerAdmission.takeIf{currentRoute==AppDestination.Home.route}){

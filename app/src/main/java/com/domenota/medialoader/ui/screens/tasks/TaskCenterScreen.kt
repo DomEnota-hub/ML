@@ -57,7 +57,7 @@ internal fun TaskCenterAction(onOpen: () -> Unit) {
         }
     }
 }
-private fun sectionIcon(section:TaskSection):ImageVector=when(section) {
+internal fun sectionIcon(section:TaskSection):ImageVector=when(section) {
     TaskSection.DOWNLOADS->Icons.Rounded.Download
     TaskSection.LIBRARY->Icons.Rounded.PhotoLibrary
     TaskSection.MUSIC->Icons.Rounded.MusicNote
@@ -74,7 +74,7 @@ private fun kindIcon(kind:TaskKind):ImageVector=when(kind) {
     TaskKind.VISUAL_DUPLICATES->Icons.Rounded.PhotoLibrary
     TaskKind.AUDIO_DUPLICATES,TaskKind.LYRICS->Icons.Rounded.LibraryMusic
 }
-@Composable private fun sectionColor(section:TaskSection):Color {
+@Composable internal fun sectionColor(section:TaskSection):Color {
     val light=MaterialTheme.colorScheme.background.luminance()>.5f
     return when(section){
         TaskSection.DOWNLOADS->if(light)Color(0xFF235FA0) else Color(0xFF69A9EF)
@@ -93,18 +93,21 @@ private fun kindIcon(kind:TaskKind):ImageVector=when(kind) {
         else->MaterialTheme.colorScheme.onSurfaceVariant
     }
 }
-@Composable private fun CategoryIcon(icon:ImageVector,color:Color,size:Int=36){
+@Composable internal fun CategoryIcon(icon:ImageVector,color:Color,size:Int=36){
     Box(Modifier.size(size.dp).background(color.copy(alpha=.15f),RoundedCornerShape(11.dp)),contentAlignment=Alignment.Center){
         Icon(icon,null,Modifier.size((size*.58f).dp),tint=color)
     }
 }
 @Composable
-internal fun TaskCenterScreen(journalAllowed:Boolean=false,canReadJournal:()->Boolean={false},ocr:GalleryOcrController?=null,initialOcrFocus:Boolean=false,initialTaskId:String?=null,notificationSequence:Long=0L,onBack: () -> Unit) {
+internal fun TaskCenterScreen(journalAllowed:Boolean=false,canReadJournal:()->Boolean={false},ocr:GalleryOcrController?=null,initialOcrFocus:Boolean=false,initialTaskId:String?=null,notificationSequence:Long=0L,
+    recognitionMode:com.domenota.medialoader.core.recognition.MusicRecognitionMode=com.domenota.medialoader.core.recognition.MusicRecognitionMode.MANUAL,
+    onRecognitionModeChange:(com.domenota.medialoader.core.recognition.MusicRecognitionMode)->Unit={},onBack: () -> Unit) {
     ReportDrawerScreen(true)
     val tasks by TaskCenter.registry.tasks.collectAsStateWithLifecycle()
     val live by TaskCenter.registry.liveTasks.collectAsStateWithLifecycle()
     val known by TaskCenter.registry.registeredOwners.collectAsStateWithLifecycle()
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    var settingsStart by rememberSaveable { mutableStateOf(ControlPage.ROOT.name) }
     val journalSession=com.domenota.medialoader.ui.screens.LocalTaskJournalSession.current
         ?: remember{com.domenota.medialoader.ui.screens.TaskJournalSession()}
     var related by journalSession::token
@@ -115,9 +118,10 @@ internal fun TaskCenterScreen(journalAllowed:Boolean=false,canReadJournal:()->Bo
     }
     LaunchedEffect(journalAllowed){if(!journalAllowed)related=null}
     BackHandler(enabled=settingsOpen){settingsOpen=false}
-    if(settingsOpen)TaskSettingsScreen{settingsOpen=false}
-    else TaskCenterContent(tasks,live,known,onBack,{settingsOpen=true},TaskCenter.registry::dispatch,
-        onJournal=if(journalAllowed){{token->if(canReadJournal())journalSession.open(token)}}else null,ocr=ocr,initialOcrFocus=initialOcrFocus,initialTaskId=initialTaskId,notificationSequence=notificationSequence,modifier=if(related!=null)Modifier.clearAndSetSemantics{} else Modifier)
+    if(settingsOpen)TaskControlSettingsScreen(ocr,recognitionMode,onRecognitionModeChange,ControlPage.valueOf(settingsStart)){settingsOpen=false}
+    else TaskCenterContent(tasks,live,known,onBack,{settingsStart=ControlPage.ROOT.name;settingsOpen=true},TaskCenter.registry::dispatch,
+        onJournal=if(journalAllowed){{token->if(canReadJournal())journalSession.open(token)}}else null,ocr=ocr,initialOcrFocus=initialOcrFocus,initialTaskId=initialTaskId,notificationSequence=notificationSequence,modifier=if(related!=null)Modifier.clearAndSetSemantics{} else Modifier,
+        onControlPage={settingsStart=it.name;settingsOpen=true})
     related?.takeIf{journalAllowed}?.let{token->RelatedTaskJournal(token,canReadJournal,journalSession.viewer){journalSession.clear()}}
 }
 
@@ -125,7 +129,7 @@ internal fun TaskCenterScreen(journalAllowed:Boolean=false,canReadJournal:()->Bo
 @Composable
 internal fun TaskCenterContent(tasks:List<TaskSnapshot>,live:List<TaskSnapshot>,known:Set<TaskOwner>,
     onBack:()->Unit,onSettings:()->Unit,dispatch:(String,TaskCommand)->Boolean,onJournal:((TaskCorrelation)->Unit)?=null,
-    ocr:GalleryOcrController?=null,initialOcrFocus:Boolean=false,initialTaskId:String?=null,notificationSequence:Long=0L,modifier:Modifier=Modifier) {
+    ocr:GalleryOcrController?=null,initialOcrFocus:Boolean=false,initialTaskId:String?=null,notificationSequence:Long=0L,modifier:Modifier=Modifier,onControlPage:((ControlPage)->Unit)?=null) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var filter by rememberSaveable { mutableIntStateOf(0) }
     var historyFilter by rememberSaveable { mutableIntStateOf(0) }
@@ -264,6 +268,7 @@ internal fun TaskCenterContent(tasks:List<TaskSnapshot>,live:List<TaskSnapshot>,
                                     if(rows.size>2)TextButton({focus=null;filter=0;tab=1}){Text("Все задачи ("+rows.size+")")}
                                 }
                                 if(kind==TaskKind.OCR&&ocr!=null&&!initialOcrFocus&&overviewTasks.none{it.kind==TaskKind.OCR&&!it.status.terminal})OcrTaskChargeSetting(ocr)
+                                if(kind==TaskKind.WAVEFORM&&onControlPage!=null)TextButton({onControlPage(ControlPage.WAVE)}){Text("Управление анализом")}
                                 if(kind==TaskKind.WAVEFORM)TaskCenterPresentation.latestConfirmed(tasks,kind)?.let{last->
                                     val result=last.details?.outcomes
                                     if(result!=null)Column(Modifier.fillMaxWidth().clickable{openTask(last)}.padding(start=30.dp,bottom=4.dp)){
@@ -278,6 +283,17 @@ internal fun TaskCenterContent(tasks:List<TaskSnapshot>,live:List<TaskSnapshot>,
                 }
                     }
                     }
+                if(onControlPage!=null)item("control-shortcuts") {
+                    Surface(Modifier.fillMaxWidth(),shape=RoundedCornerShape(16.dp),color=MaterialTheme.colorScheme.surfaceContainerLow){
+                        Column(Modifier.padding(8.dp)){
+                            listOf(ControlPage.PROCESSES to Icons.Rounded.Tune,ControlPage.PUSH to Icons.Rounded.Notifications).forEach{(page,icon)->
+                                Row(Modifier.fillMaxWidth().clickable{onControlPage(page)}.heightIn(min=56.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                                    CategoryIcon(icon,MaterialTheme.colorScheme.primary);Text(page.label,Modifier.weight(1f));Icon(Icons.Rounded.ChevronRight,null)
+                                }
+                            }
+                        }
+                    }
+                }
             }else{
                 item("filters"){
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
@@ -465,72 +481,5 @@ internal fun TaskCenterContent(tasks:List<TaskSnapshot>,live:List<TaskSnapshot>,
             else->AppLogViewer(text.orEmpty(),readable,{readable=it},Modifier.fillMaxWidth().weight(1f),state=viewerState)
         }
         TextButton(onClose,Modifier.align(Alignment.End)){Text("Закрыть")}
-    }
-}
-@Composable private fun TaskSettingsScreen(onClose:()->Unit){
-    val value by TaskHistoryStore.settings.collectAsStateWithLifecycle()
-    var confirm by remember{mutableStateOf(false)}
-    var retentionMenu by remember{mutableStateOf(false)}
-    if(confirm)AlertDialog(onDismissRequest={confirm=false},title={Text("Очистить историю задач?")},
-        text={Text("Файлы, результаты и история загрузок сохранятся.")},
-        confirmButton={TextButton({TaskCenter.registry.clearHistory();confirm=false}){Text("Очистить",color=MaterialTheme.colorScheme.error)}},
-        dismissButton={TextButton({confirm=false}){Text("Отмена")}})
-    Column(Modifier.fillMaxSize()){
-        Row(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically){
-            IconButton(onClose){Icon(Icons.AutoMirrored.Rounded.ArrowBack,"Назад")}
-            Text("Настройки Центра задач",Modifier.weight(1f),style=MaterialTheme.typography.headlineSmall)
-        }
-        LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(12.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-            item{
-                Text("Фоновые процессы",style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                Card(Modifier.fillMaxWidth().padding(top=6.dp),shape=RoundedCornerShape(16.dp)){
-                    Column(Modifier.padding(12.dp)){
-                        TaskSettingSwitch("Фоновая индексация только при зарядке","OCR и звуковые волны",value.charging){TaskHistoryStore.update(value.copy(charging=it))}
-                        HorizontalDivider()
-                        TaskSettingSwitch("Учитывать энергосбережение","Ожидать подходящих условий",value.batterySaver){TaskHistoryStore.update(value.copy(batterySaver=it))}
-                    }
-                }
-            }
-            item{
-                Text("Уведомления",style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                Card(Modifier.fillMaxWidth().padding(top=6.dp),shape=RoundedCornerShape(16.dp)){
-                    Column(Modifier.padding(12.dp)){
-                        TaskSettingSwitch("Ход работы и результаты","Для поддерживаемых фоновых операций",value.notifications){TaskHistoryStore.update(value.copy(notifications=it))}
-                    }
-                }
-            }
-            item{
-                Text("История",style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                Card(Modifier.fillMaxWidth().padding(top=6.dp),shape=RoundedCornerShape(16.dp)){
-                    Column(Modifier.padding(12.dp)){
-                        Box{
-                            Row(Modifier.fillMaxWidth().clickable{retentionMenu=true}.heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){
-                                Column(Modifier.weight(1f)){
-                                    Text("Хранение истории",style=MaterialTheme.typography.bodyLarge)
-                                    Text(if(value.retention==0)"Без ограничений" else "${value.retention} дн.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                Icon(Icons.Rounded.ExpandMore,"Выбрать срок")
-                            }
-                            DropdownMenu(expanded=retentionMenu,onDismissRequest={retentionMenu=false}){
-                                TaskSettings.RETENTION.forEach{days->DropdownMenuItem(text={Text(if(days==0)"Без ограничений" else "$days дн.")},
-                                    onClick={retentionMenu=false;TaskHistoryStore.update(value.copy(retention=days))})}
-                            }
-                        }
-                        HorizontalDivider()
-                        TextButton({confirm=true}){Text("Очистить историю задач",color=MaterialTheme.colorScheme.error)}
-                    }
-                }
-            }
-        }
-    }
-}
-@Composable private fun TaskSettingSwitch(title:String,description:String,checked:Boolean,onChange:(Boolean)->Unit){
-    Row(Modifier.fillMaxWidth().padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
-        Column(Modifier.weight(1f)){
-            Text(title,style=MaterialTheme.typography.bodyLarge)
-            Text(description,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Switch(checked,onChange,colors=SwitchDefaults.colors(uncheckedThumbColor=MaterialTheme.colorScheme.onSurfaceVariant,
-            uncheckedTrackColor=MaterialTheme.colorScheme.surfaceVariant,uncheckedBorderColor=MaterialTheme.colorScheme.outline))
     }
 }

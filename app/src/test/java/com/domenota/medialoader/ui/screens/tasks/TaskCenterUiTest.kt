@@ -5,6 +5,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
@@ -20,6 +22,25 @@ import org.robolectric.annotation.LooperMode
 @LooperMode(LooperMode.Mode.PAUSED)
 class TaskCenterUiTest {
     @get:Rule val compose=createAndroidComposeRule<ComponentActivity>()
+    @Test fun pushControlChangesOnlySelectedEventAndHonorsMaster(){
+        var settings by mutableStateOf(PushSettings())
+        var master by mutableStateOf(true)
+        compose.setContent { MaterialTheme(colorScheme=lightColorScheme()) {
+            androidx.compose.foundation.layout.Column {
+                PushTopicControls(PushTopic.WAVEFORM,settings,master,{event,on->
+                    settings=settings.copy(overrides=settings.overrides+(PushSettings.key(PushTopic.WAVEFORM,event) to on))
+                }){}
+            }
+        } }
+        compose.onNodeWithContentDescription(PushEvent.ERROR.label).performClick()
+        compose.runOnIdle {
+            org.junit.Assert.assertTrue(settings.allows(PushTopic.WAVEFORM,PushEvent.ERROR))
+            org.junit.Assert.assertFalse(settings.allows(PushTopic.WAVEFORM,PushEvent.SUCCESS))
+            org.junit.Assert.assertFalse(settings.allows(PushTopic.OCR,PushEvent.ERROR))
+            master=false
+        }
+        compose.onNodeWithContentDescription(PushEvent.ERROR.label).assertIsNotEnabled()
+    }
     @Test fun darkOverviewActiveCounterOpensWholeSweep(){
         val task=TaskSnapshot(taskId(TaskOwner.WAVEFORM,"test"),TaskKind.WAVEFORM,TaskStatus.RUNNING,files=TaskProgress(20,240))
         compose.setContent { MaterialTheme(colorScheme=darkColorScheme()){
