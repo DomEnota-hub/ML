@@ -110,6 +110,7 @@ internal fun DownloadFolderSheet(
     onOpenSafFile: (suspend (String,String) -> android.net.Uri)? = null,
     onArchiveFolder: ((String) -> Unit)? = null,
     fullyArchivedFolderIds: Set<String> = emptySet(),
+    privateContext: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -145,6 +146,7 @@ internal fun DownloadFolderSheet(
 
     ModalBottomSheet(onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        if(privateContext)com.domenota.medialoader.ui.components.PrivateCaptureDialogWindow()
         com.domenota.medialoader.ui.theme.TransparentWindowNavigation()
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
             .navigationBarsPadding().imePadding()
@@ -310,7 +312,7 @@ internal fun DownloadFolderSheet(
 
     if (creating || editTarget != null) AlertDialog(
         onDismissRequest = { if (!busy) { creating = false; editTarget = null } },
-        title = { Text(if (creating) "Новая папка" else "Переименовать папку") },
+        title = { if(privateContext)com.domenota.medialoader.ui.components.PrivateCaptureDialogWindow(); Text(if (creating) "Новая папка" else "Переименовать папку") },
         text = {
             Column {
                 OutlinedTextField(name, { name = it; error = null },
@@ -343,7 +345,7 @@ internal fun DownloadFolderSheet(
 
     deleteTarget?.let { folder -> AlertDialog(
         onDismissRequest = { if (!busy) deleteTarget = null },
-        title = { Text("Удалить папку «${folder.name}»?") },
+        title = { if(privateContext)com.domenota.medialoader.ui.components.PrivateCaptureDialogWindow(); Text("Удалить папку «${folder.name}»?") },
         text = { Column {
             Text("Файлы останутся на телефоне и будут доступны в «Все файлы».")
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }

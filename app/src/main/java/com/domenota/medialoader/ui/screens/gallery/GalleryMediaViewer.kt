@@ -483,7 +483,7 @@ internal fun GalleryMediaViewer(
     }
     photoTool?.let { mode -> PhotoToolsDialog(current, mode) { photoTool = null } }
     if (songSearch) VideoSongSearchDialog(current.savedUri.orEmpty()) { songSearch = false }
-    if (chooseFolder) AlertDialog(onDismissRequest = { chooseFolder = false }, title = { Text("Добавить в альбом") },
+    if (chooseFolder) AlertDialog(onDismissRequest = { chooseFolder = false }, title = { if(privateMode||current.isPrivate) com.domenota.medialoader.ui.components.PrivateCaptureDialogWindow(); Text("Добавить в альбом") },
         text = { Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
             TextButton({ mutate { onSetFolder(current.id, null); chooseFolder = false } }) { Text("Без папки") }
             folders.forEach { folder -> TextButton({ mutate { onSetFolder(current.id, folder.id); chooseFolder = false } }) { Text(folder.name) } }
@@ -506,7 +506,7 @@ internal fun GalleryMediaViewer(
                 }
             }.getOrDefault("Размеры недоступны")
         } }
-        AlertDialog(onDismissRequest = { info = false }, title = { Text("Сведения") }, text = {
+        AlertDialog(onDismissRequest = { info = false }, title = { if(privateMode||current.isPrivate) com.domenota.medialoader.ui.components.PrivateCaptureDialogWindow(); Text("Сведения") }, text = {
             Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 PhotoInfoRow(Icons.Rounded.InsertDriveFile, "Имя файла", current.originalName)
                 PhotoInfoRow(Icons.Rounded.AspectRatio, "Разрешение", dimensions)

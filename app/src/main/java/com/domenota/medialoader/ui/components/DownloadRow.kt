@@ -131,7 +131,7 @@ fun DownloadRow(
     }
     if (sourceDialog && sourceUrl != null) AlertDialog(
         onDismissRequest = { sourceDialog = false },
-        title = { Text("Исходник") },
+        title = { if(privateDeletion)PrivateCaptureDialogWindow(); Text("Исходник") },
         text = {
             OutlinedTextField(
                 value = sourceUrl,
@@ -171,7 +171,7 @@ fun DownloadRow(
     )
     if (renameDialog) AlertDialog(
         onDismissRequest = { renameDialog = false },
-        title = { Text("Переименовать файл") },
+        title = { if(privateDeletion)PrivateCaptureDialogWindow(); Text("Переименовать файл") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (com.domenota.medialoader.ui.model.LocalFileNameDisplay.current.hide) {

@@ -1,6 +1,7 @@
 package com.domenota.medialoader.ui.screens
 
 import com.domenota.medialoader.ui.components.AppNotice
+import com.domenota.medialoader.ui.components.PrivateCaptureDialogWindow
 import androidx.activity.compose.BackHandler
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -374,7 +375,7 @@ fun PrivateScreen(
     }
     if (state.unlocked && !settings && folderTarget != null) DownloadFolderSheet(
         folders = catalogFolders, assignments = assignments, items = items.map{it.toUi()},
-        selectedKey = CATALOG_ALL, targetDownloadId = folderTarget!!.first(),
+        selectedKey = CATALOG_ALL, targetDownloadId = folderTarget!!.first(), privateContext = true,
         onDismiss = { folderTarget = null }, onSelect = {}, onCreate = onCreateFolder,
         onRename = { _, _ -> }, onDelete = {},
         onAssign = { _, folderId ->
@@ -388,7 +389,7 @@ fun PrivateScreen(
     // Keep its single confirmation; menu/button/group actions have no second dialog.
     if (state.unlocked && !settings && restoreTarget != null) AlertDialog(
         onDismissRequest = { if (!busy && !externalBusy) restoreTarget = null },
-        title = { Text("Вынести из Личного?") },
+        title = { PrivateCaptureDialogWindow(); Text("Вынести из Личного?") },
         text = { Text("Выбранные файлы (${restoreTarget!!.size}) станут доступны в обычной медиатеке и системной галерее. Исходная приватная копия сохраняется при ошибке восстановления.") },
         confirmButton = { TextButton(onClick = {
             val ids=restoreTarget.orEmpty()
@@ -398,7 +399,7 @@ fun PrivateScreen(
         dismissButton = { TextButton(onClick = { restoreTarget = null }) { Text("Отмена") } })
     if (state.unlocked && deleteTarget != null) AlertDialog(
         onDismissRequest = { deleteTarget = null },
-        title = { Text("Удалить личные файлы (${deleteTarget!!.size})?") },
+        title = { PrivateCaptureDialogWindow(); Text("Удалить личные файлы (${deleteTarget!!.size})?") },
         text = { Text("Файлы (${deleteTarget!!.size}) будут удалены навсегда. Вернуть их из корзины не получится.") },
         confirmButton = { TextButton(onClick = {
             val ids = deleteTarget!!
