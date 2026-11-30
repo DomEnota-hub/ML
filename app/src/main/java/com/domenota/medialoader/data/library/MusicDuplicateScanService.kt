@@ -212,7 +212,7 @@ class MusicDuplicateScanService : Service() {
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 notifyAllowed(DONE_ID,com.domenota.medialoader.data.tasks.TaskNotifications.decorate(notificationBase(),
                     com.domenota.medialoader.data.tasks.TaskKind.AUDIO_DUPLICATES,"Поиск дубликатов завершён",
-                    "Групп: ${result.groups.size} · файлов: ${result.groups.sumOf { it.tracks.size }}")
+                    com.domenota.medialoader.data.tasks.TaskNoticeText.duplicates(result.groups.size,result.groups.sumOf { it.tracks.size }))
                     .setAutoCancel(true).build())
                 DuplicateBackgroundScan.finish(this@MusicDuplicateScanService,scanToken,session)
             } catch (e: CancellationException) { throw e }

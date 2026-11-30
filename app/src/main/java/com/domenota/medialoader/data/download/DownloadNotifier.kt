@@ -42,12 +42,12 @@ class DownloadNotifier(private val context: Context) {
         val title=when{
             onlyWaiting->"Загрузка · ожидание сети"
             active->"Загрузка файлов"
-            failed>0->"Загрузка · есть ошибки"
-            cancelled>0->"Загрузка · есть отменённые"
+            failed>0&&completed==0->"Не удалось загрузить"
+            cancelled>0&&completed==0->"Загрузка отменена"
+            failed>0||cancelled>0->"Загрузка частично завершена"
             else->"Загрузка завершена"
         }
-        val text="Скачано: $completed из ${items.size} · ошибок: $failed · отменено: $cancelled"+
-            if(waiting>0)" · ожидают: $waiting" else ""
+        val text=TaskNoticeText.result(completed,items.size,failed,cancelled,waiting,empty=if(active)"Загрузка файлов" else "Нет скачанных файлов")
         val builder=com.domenota.medialoader.data.tasks.TaskNotifications.decorate(
             NotificationCompat.Builder(context,CHANNEL),com.domenota.medialoader.data.tasks.TaskKind.DOWNLOAD,title,text)
             .setOnlyAlertOnce(true).setOngoing(active).setAutoCancel(!active)

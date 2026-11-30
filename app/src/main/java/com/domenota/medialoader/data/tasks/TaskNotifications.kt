@@ -41,10 +41,18 @@ internal object TaskNotifications {
         }
         val text=buildList {
             if(!row.status.terminal)row.stage?.label?.let(::add)
-            TaskCenterPresentation.progressText(row)?.let(::add)
+            val files=row.files
+            if(row.status==TaskStatus.COMPLETE&&files==null&&row.kind==TaskKind.WAVEFORM&&row.details?.outcomes==TaskOutcomes()) {
+                add("Нет файлов для обработки")
+            } else if(row.status.terminal&&files!=null&&files.done==files.total&&files.done>0) {
+                val unit=when(row.kind){TaskKind.WAVEFORM,TaskKind.LOUDNESS,TaskKind.AUDIO_DUPLICATES,TaskKind.LYRICS->RussianQuantity.TRACK;TaskKind.OCR->RussianQuantity.PHOTO;else->RussianQuantity.FILE}
+                add(unit.count(files.done))
+            } else TaskCenterPresentation.progressText(row)?.let(::add)
             row.details?.outcomes?.let {
-                add("Из кеша: ${it.cached} · создано: ${it.generated}")
-                add("Пропущено: ${it.skipped} · ошибок: ${it.failed}")
+                if(it.cached>0)add("Из кеша: ${it.cached}")
+                if(it.generated>0)add("Создано: ${it.generated}")
+                if(it.skipped>0)add("Пропущено: ${it.skipped}")
+                if(maxOf(it.failed,row.errors)>0)add("Ошибок: ${maxOf(it.failed,row.errors)}")
             } ?: if(row.errors>0)add("Ошибок: ${row.errors}") else Unit
             if(row.status in setOf(TaskStatus.FAILED,TaskStatus.PARTIAL))row.details?.failure?.label?.let(::add)
         }.joinToString(" · ").ifBlank{phase}

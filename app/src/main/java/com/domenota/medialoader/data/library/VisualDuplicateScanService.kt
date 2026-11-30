@@ -189,7 +189,7 @@ class VisualDuplicateScanService : Service() {
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 notifyAllowed(DONE_ID,com.domenota.medialoader.data.tasks.TaskNotifications.decorate(notificationBase(),
                     com.domenota.medialoader.data.tasks.TaskKind.VISUAL_DUPLICATES,"Поиск фото и видео завершён",
-                    "Групп: ${result.groups.size} · файлов: ${result.groups.sumOf { it.files.size }}")
+                    com.domenota.medialoader.data.tasks.TaskNoticeText.duplicates(result.groups.size,result.groups.sumOf { it.files.size }))
                     .setAutoCancel(true).build())
                 VisualDuplicateBackgroundScan.finish(this@VisualDuplicateScanService,scanToken,session)
             } catch (e: CancellationException) { throw e }

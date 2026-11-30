@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import com.domenota.medialoader.data.tasks.RussianQuantity
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.domenota.medialoader.MainActivity
@@ -102,9 +103,9 @@ class ActiveDownloadService : Service() {
             if(downloads>0)add(when{
                 waiting==downloads->"Ожидают сеть: $waiting"
                 waiting>0->"Активных: ${downloads-waiting} · ожидают сеть: $waiting"
-                else->"Загружается файлов: $downloads"
+                else->RussianQuantity.FILE.action(downloads,"Загружается","Загружается")
             })
-            if(recognition>0)add("Распознаётся треков: $recognition")
+            if(recognition>0)add(RussianQuantity.TRACK.action(recognition,"Распознаётся","Распознаётся"))
             if(bulkActive)add("Обрабатывается список ссылок")
         }.joinToString(" · ").ifBlank{"Подготовка загрузки"} + if(bytes!=null)" · Текущие файлы: ${com.domenota.medialoader.data.tasks.TaskCenterPresentation.bytes(bytes.done)} / ${com.domenota.medialoader.data.tasks.TaskCenterPresentation.bytes(requireNotNull(bytes.total))}" else ""
         return com.domenota.medialoader.data.tasks.TaskNotifications.decorate(NotificationCompat.Builder(this,CHANNEL),kind,title,description)

@@ -1,5 +1,7 @@
 package com.domenota.medialoader.data.editor
 
+import com.domenota.medialoader.data.tasks.TaskNoticeText
+
 internal fun EditorExportState.canCancelNotification(nonce:String?):Boolean =
     exporting && nonce==notificationNonce && operation!="Запись оригинала"
 
@@ -12,7 +14,7 @@ internal fun editorNotificationMessage(state:EditorExportState):Pair<String,Stri
         EditorExportOutcome.FAILED->"Ошибка"
         EditorExportOutcome.CANCELLED->"Отменено"
     }
-    val body=state.notificationTotal?.let{"Сохранено: ${state.notificationSaved} из $it · ошибок: ${state.notificationFailed}"}
+    val body=state.notificationTotal?.let{TaskNoticeText.result(state.notificationSaved,it,state.notificationFailed,singularVerb="Сохранён",pluralVerb="Сохранено",empty=if(outcome==EditorExportOutcome.CANCELLED)"Обработка отменена" else "Нет сохранённых файлов")}
         ?: when(outcome){
             EditorExportOutcome.COMPLETE->state.outputDetails ?: "Файл сохранён"
             EditorExportOutcome.CANCELLED->"Обработка отменена"

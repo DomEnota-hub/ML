@@ -128,7 +128,7 @@ class InstagramAutoShareWorker(context: Context, params: WorkerParameters) :
         val notifier = ShareNotifications(applicationContext)
         val notification = notifier.build(
             title = "Загрузка началась",
-            description = "Instagram · файлов: $count",
+            description = "Instagram · ${com.domenota.medialoader.data.tasks.RussianQuantity.FILE.count(count)}",
             ongoing = true,
         )
         val identifier = FOREGROUND_NOTIFICATION_BASE + (url.hashCode() and Int.MAX_VALUE) % 100_000

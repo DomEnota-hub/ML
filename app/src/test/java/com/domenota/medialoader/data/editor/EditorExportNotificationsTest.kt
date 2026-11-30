@@ -14,7 +14,7 @@ class EditorExportNotificationsTest {
         val result=EditorExportState(operation="Пакетная обработка фото",notificationOutcome=EditorExportOutcome.COMPLETE,
             notificationTotal=3,notificationSaved=3,message="secret content://private/track")
         assertTrue(editorNotificationMessage(result).first.contains("Готово"))
-        assertEquals("Сохранено: 3 из 3 · ошибок: 0",editorNotificationMessage(result).second)
+        assertEquals("Сохранено 3 файла",editorNotificationMessage(result).second)
         val failed=editorNotificationMessage(EditorExportState(message="/private/secret.mp3"))
         assertFalse(failed.second.contains("secret"))
         assertFalse(failed.second.contains("private"))

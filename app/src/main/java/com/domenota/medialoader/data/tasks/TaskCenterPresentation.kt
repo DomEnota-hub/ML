@@ -7,6 +7,48 @@ internal enum class TaskSection(val label:String, val kinds:List<TaskKind>) {
     EDITORS("Обработка медиа",listOf(TaskKind.EXPORT,TaskKind.BATCH_EDIT)),
     MODELS("AI-модели",listOf(TaskKind.MODEL))
 }
+
+/** Russian UI counts, shared by presentation and notifications without Android context. */
+internal enum class RussianQuantity(val one:String,val few:String,val many:String,val genitiveOne:String) {
+    FILE("файл","файла","файлов","файла"),
+    TRACK("трек","трека","треков","трека"),
+    PHOTO("фото","фото","фото","фото"),
+    GROUP("группа","группы","групп","группы"),
+    ERROR("ошибка","ошибки","ошибок","ошибки"),
+    CATEGORY("категория","категории","категорий","категории"),
+    TYPE("тип","типа","типов","типа"),
+    TASK("задача","задачи","задач","задачи"),
+    DAY("день","дня","дней","дня");
+    fun form(n:Long):String=when{
+        n%100 in 11L..14L->many
+        n%10==1L->one
+        n%10 in 2L..4L->few
+        else->many
+    }
+    fun singular(n:Long)=n%10==1L&&n%100!=11L
+    fun count(n:Long)="$n ${form(n)}"
+    fun count(n:Int)=count(n.toLong())
+    fun ratio(done:Long,total:Long)="$done из $total ${if(singular(total))genitiveOne else many}"
+    fun action(n:Int,singularVerb:String,pluralVerb:String)="${if(singular(n.toLong()))singularVerb else pluralVerb} ${count(n)}"
+}
+
+internal object TaskNoticeText {
+    fun result(saved:Int,total:Int,failed:Int=0,cancelled:Int=0,waiting:Int=0,
+        singularVerb:String="Скачан",pluralVerb:String="Скачано",empty:String="Нет обработанных файлов"):String =
+        buildList {
+            if(saved>0)add(if(saved==total)RussianQuantity.FILE.action(saved,singularVerb,pluralVerb)
+                else "$pluralVerb: ${RussianQuantity.FILE.ratio(saved.toLong(),total.toLong())}")
+            if(failed>0)add("Ошибок: $failed")
+            if(cancelled>0)add("Отменено: $cancelled")
+            if(waiting>0)add("Ожидают: $waiting")
+        }.joinToString(" · ").ifBlank{empty}
+    fun duplicates(groups:Int,files:Int):String=if(groups==0&&files==0)"Дубликаты не найдены" else
+        buildList {
+            if(groups>0)add("${RussianQuantity.GROUP.action(groups,"Найдена","Найдено")}")
+            if(files>0)add(RussianQuantity.FILE.count(files))
+        }.joinToString(" · ")
+}
+
 internal object TaskCenterPresentation {
     fun active(rows:List<TaskSnapshot>)=rows.filter{it.active&&!it.idle}
     fun waiting(rows:List<TaskSnapshot>)=rows.filter{!it.idle&&it.status in setOf(TaskStatus.WAITING,TaskStatus.QUEUED)}
@@ -53,8 +95,8 @@ internal object TaskCenterPresentation {
         if(row.children.isNotEmpty()||row.files!=null)"Загрузка группы" else when(row.media){TaskMedia.AUDIO->"Загрузка аудио";TaskMedia.VIDEO->"Загрузка видео";TaskMedia.PHOTO->"Загрузка фото";null->row.kind.label}
     } else if(row.kind==TaskKind.WAVEFORM)"Генерация звуковых волн" else row.kind.label
     fun progressText(row:TaskSnapshot):String? = row.files?.let {
-        val unit=when(row.kind){TaskKind.WAVEFORM,TaskKind.LOUDNESS,TaskKind.AUDIO_DUPLICATES,TaskKind.LYRICS->"треков";TaskKind.OCR->"фото";else->"файлов"}
-        if(it.total!=null) "${it.done} из ${it.total} $unit" else "${it.done} $unit"
+        val unit=when(row.kind){TaskKind.WAVEFORM,TaskKind.LOUDNESS,TaskKind.AUDIO_DUPLICATES,TaskKind.LYRICS->RussianQuantity.TRACK;TaskKind.OCR->RussianQuantity.PHOTO;else->RussianQuantity.FILE}
+        if(it.total!=null) unit.ratio(it.done,it.total) else unit.count(it.done)
     } ?: row.progress?.let { if(it.total!=null) "${bytes(it.done)} / ${bytes(it.total)}" else if(it.done>0) bytes(it.done) else null }
     fun expandable(row:TaskSnapshot)=row.children.isNotEmpty() || row.stage!=null || row.errors>0 || row.details!=null || row.status.terminal
     fun showBar(row:TaskSnapshot)=row.active || (!row.status.terminal&&!row.idle&&(row.files?.fraction!=null||row.progress?.fraction!=null||row.percent!=null))
