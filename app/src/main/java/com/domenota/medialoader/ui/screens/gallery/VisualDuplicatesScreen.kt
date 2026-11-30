@@ -53,16 +53,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal fun visualResultGroupCount(count:Int):String {
-    val word=when {
-        count%100 in 11..14 -> "групп"
-        count%10==1 -> "группа"
-        count%10 in 2..4 -> "группы"
-        else -> "групп"
-    }
-    val predicate=if(count%100 !in 11..14 && count%10==1)"Найдена" else "Найдено"
-    return "$predicate $count $word"
-}
+internal fun visualResultGroupCount(count:Int):String = RussianQuantity.GROUP.action(count,"Найдена","Найдено")
 
 private data class VisualReplacementRequest(val keys:Set<String>?,val source:LibrarySource,val epoch:Long,val token:Long)
 
@@ -593,7 +584,7 @@ internal fun VisualDuplicatesScreen(catalog:VisualDuplicateCatalog,ready:Boolean
             if(actionsReady&&liveGeneration()&&DuplicatePrivacyGuard.generation(context)==latestEpoch)confirm=true
         },enabled=actionsReady&&shown.selected.isNotEmpty()&&!saving&&!status.running&&trash==null,
             modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("visual-result-trash")){
-            Text("В корзину: ${shown.selected.size} файл(ов), ${android.text.format.Formatter.formatFileSize(context,selectedBytes)}")
+            Text("В корзину: ${RussianQuantity.FILE.count(shown.selected.size)}, ${android.text.format.Formatter.formatFileSize(context,selectedBytes)}")
         }
     }
     if(journal)DuplicateJournalDialog("Журнал Галереи",history.filter{it.result.privacyEpoch==privacyEpoch}.map{DuplicateJournalRow(it.scannedAt,it.result.groups.size,it.result.groups.sumOf{g->g.files.size})},

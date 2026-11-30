@@ -1,5 +1,7 @@
 package com.domenota.medialoader.ui
 
+import com.domenota.medialoader.core.model.RussianQuantity
+
 import androidx.compose.ui.platform.testTag
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.layout.ime
@@ -517,7 +519,7 @@ fun MediaLoaderApp(
                             "Не все исходные файлы подтвердили восстановление"
                         }
                         AppNotice.post(context,
-                            "Проверено восстановление ${restored.expectedCount} файлов")
+                            "Проверено восстановление ${RussianQuantity.FILE.genitive(restored.expectedCount)}")
                     } catch(cancelled:CancellationException){throw cancelled}
                     catch(error:Exception) {
                         archiveQaError=error.message ?: "Восстановление не подтверждено"

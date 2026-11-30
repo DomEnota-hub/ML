@@ -1,5 +1,7 @@
 package com.domenota.medialoader.data.library
 
+import com.domenota.medialoader.core.model.RussianQuantity
+
 import com.domenota.medialoader.core.database.DownloadEntity
 import com.domenota.medialoader.core.model.DownloadState
 import com.domenota.medialoader.core.model.MediaType
@@ -127,17 +129,7 @@ internal object DuplicateFolderScope {
     fun label(keys: Set<String>?): String =
         if (keys == null) "Все файлы" else "Выборочно: ${keys.size} ${folderWord(keys.size)}"
 
-    fun fileWord(count: Int): String = when {
-        count % 100 in 11..14 -> "файлов"
-        count % 10 == 1 -> "файл"
-        count % 10 in 2..4 -> "файла"
-        else -> "файлов"
-    }
+    fun fileWord(count: Int): String = RussianQuantity.FILE.form(count.toLong())
 
-    fun folderWord(count: Int): String = when {
-        count % 100 in 11..14 -> "папок"
-        count % 10 == 1 -> "папка"
-        count % 10 in 2..4 -> "папки"
-        else -> "папок"
-    }
+    fun folderWord(count: Int): String = RussianQuantity.FOLDER.form(count.toLong())
 }

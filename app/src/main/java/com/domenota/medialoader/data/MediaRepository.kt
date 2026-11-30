@@ -1,5 +1,7 @@
 package com.domenota.medialoader.data
 
+import com.domenota.medialoader.core.model.RussianQuantity
+
 import com.domenota.medialoader.data.search.MusicOrigins
 import com.domenota.medialoader.data.search.MusicOriginProvider
 import kotlinx.coroutines.ensureActive
@@ -1950,7 +1952,7 @@ class MediaRepository private constructor(context: Context) {
             }
         }
         AppLog.i("Trash", "Permanent deletion ended · removed=$removed · failed=$failed")
-        if (failed > 0) throw java.io.IOException("Не удалось удалить $failed файлов. Остальные записи сохранены.")
+        if (failed > 0) throw java.io.IOException("Не удалось удалить ${RussianQuantity.FILE.count(failed)}. Остальные записи сохранены.")
         return removed
     }
 

@@ -1,5 +1,7 @@
 package com.domenota.medialoader.ui.screens.music
 
+import com.domenota.medialoader.core.model.RussianQuantity
+
 import com.domenota.medialoader.ui.model.FileNameDisplay
 import com.domenota.medialoader.ui.model.LocalFileNameDisplay
 import com.domenota.medialoader.ui.model.displayFileName
@@ -814,15 +816,7 @@ internal fun MusicDuplicatesDialog(rows: List<DownloadEntity>, linkedIds: Set<St
     })
 }
 
-internal fun visualMusicGroupLabel(count:Int):String {
-    val word=when {
-        count%100 in 11..14 -> "групп"
-        count%10==1 -> "группа"
-        count%10 in 2..4 -> "группы"
-        else -> "групп"
-    }
-    return "${if(count%100 !in 11..14 && count%10==1) "Найдена" else "Найдено"} $count $word"
-}
+internal fun visualMusicGroupLabel(count:Int):String = RussianQuantity.GROUP.action(count,"Найдена","Найдено")
 
 /** Center the icon and full label as one unit. Never clip the second source.
  * At large accessibility font scale allow two text lines without ellipsis.

@@ -3,6 +3,7 @@ package com.domenota.medialoader.core.model
 /** The single Russian quantity policy for UI and notification text. */
 internal enum class RussianQuantity(val one:String,val few:String,val many:String,val genitiveOne:String) {
     FILE("файл","файла","файлов","файла"),
+    OBJECT("объект","объекта","объектов","объекта"),
     TRACK("трек","трека","треков","трека"),
     PHOTO("фото","фото","фото","фото"),
     GROUP("группа","группы","групп","группы"),

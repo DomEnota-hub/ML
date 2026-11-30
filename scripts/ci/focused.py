@@ -34,7 +34,8 @@ PROFILES['media'] = ' '.join(dict.fromkeys(
     ' '.join(PROFILES[name] for name in ('privacy', 'storage', 'library', 'playback', 'navigation')).split()
     + ['data.download.DownloadQueueTest', 'data.editor.EditorExportNotificationsTest',
        'data.share.InstagramAutoShareRetryTest', 'data.share.InstagramAutoShareSelectionTest',
-       'ui.components.DuplicateScanScopeDialogTest']))
+       'ui.components.DuplicateScanScopeDialogTest', 'core.diagnostics.FullDiagnosticInputTest',
+       'ui.components.DeleteConfirmationTest', 'ui.model.ExclusiveFilterClickTest']))
 RISK_LINT = {'archive', 'privacy', 'storage', 'media'}
 GUARDED_PROFILES = {'archive', 'privacy', 'storage', 'library', 'navigation', 'playback', 'collections', 'media'}
 DEVICE_COMPILE_PROFILES = {'archive', 'privacy', 'storage', 'editors', 'media'}

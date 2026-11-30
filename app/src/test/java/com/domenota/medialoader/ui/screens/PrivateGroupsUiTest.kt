@@ -75,7 +75,7 @@ class PrivateGroupsUiTest {
         show(4, locked = true)
         compose.onNodeWithContentDescription("Действия с группой").assertDoesNotExist()
         compose.onNodeWithContentDescription("Показать сеткой").assertDoesNotExist()
-        compose.onNodeWithText("Публикация · 4 файлов").assertDoesNotExist()
+        compose.onNodeWithText("Публикация · 4 файла").assertDoesNotExist()
         compose.onNodeWithText("secret-1.jpg", useUnmergedTree = true).assertDoesNotExist()
     }
     @Test fun collapsedPrivateGroupDeleteWarnsWithWholeGroupCount() {

@@ -1,5 +1,7 @@
 package com.domenota.medialoader.ui.screens.music
 
+import com.domenota.medialoader.core.model.RussianQuantity
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -95,7 +97,7 @@ internal fun FrequentListeningScreen(selection: ListeningSelection, rows: Map<St
                                 Icon(Icons.Rounded.GraphicEq,null,Modifier.size(40.dp),tint=musicPlaybackAccent)
                             }
                             Column(Modifier.weight(1f)) {
-                                Text("${ids.size} треков, ${period.label}",style=MaterialTheme.typography.bodyMedium)
+                                Text("${RussianQuantity.TRACK.count(ids.size)}, ${period.label}",style=MaterialTheme.typography.bodyMedium)
                             }
                         }
                         Row(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically) {

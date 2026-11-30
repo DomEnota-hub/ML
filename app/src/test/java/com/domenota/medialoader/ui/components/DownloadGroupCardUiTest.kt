@@ -43,7 +43,7 @@ class DownloadGroupCardUiTest {
         var expanded = 0
         compose.setContent { MaterialTheme { DownloadGroupCard(group, false,
             { expanded++ }, {}, onDelete = {}) } }
-        compose.onNodeWithText("Публикация · 3 файлов").performClick()
+        compose.onNodeWithText("Публикация · 3 файла").performClick()
         assertEquals(1, expanded)
         compose.onNodeWithText("Сохранено 3 из 3").assertIsDisplayed()
     }

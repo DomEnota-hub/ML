@@ -324,7 +324,7 @@ private fun InstagramProfileResults(job: InstagramProfileJob?, posts: List<Insta
                             onPreview = { preview = post })
                         Column(Modifier.padding(8.dp)) {
                             Text(if (post.post.video) "Видео" else "Публикация")
-                            Text("${post.post.mediaCount} файл(ов) · ${post.post.epochSecond.asDate()}",
+                            Text("${RussianQuantity.FILE.count(post.post.mediaCount)} · ${post.post.epochSecond.asDate()}",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                             if (post.taskIds.isNotEmpty()) Text("В истории загрузок",
                                 style = MaterialTheme.typography.bodySmall)
@@ -365,7 +365,7 @@ private fun InstagramProfilePreview(post: InstagramStoredPost, onDismiss: () -> 
         com.domenota.medialoader.ui.theme.TransparentWindowNavigation()
         Surface(shape = MaterialTheme.shapes.large) {
             Column(Modifier.padding(12.dp)) {
-                Text("Публикация · ${if (visuals.isEmpty()) post.post.mediaCount else visuals.size} файл(ов)",
+                Text("Публикация · ${RussianQuantity.FILE.count(if (visuals.isEmpty()) post.post.mediaCount else visuals.size)}",
                     style = MaterialTheme.typography.titleMedium)
                 if (loading) Box(Modifier.fillMaxWidth().height(320.dp), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
