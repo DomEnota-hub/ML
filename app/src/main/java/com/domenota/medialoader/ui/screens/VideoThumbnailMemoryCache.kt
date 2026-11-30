@@ -11,9 +11,15 @@ import com.domenota.medialoader.data.editor.VideoSpecialFxType
 
 /** Bounded, shared thumbnail cache. Invoke from a background dispatcher only. */
 internal object VideoThumbnailMemoryCache {
-    private val cache = object : LruCache<String, Bitmap>(8 * 1024 * 1024) {
-        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
+    private const val CACHE_BYTES=8*1024*1024
+    private val cache = object : LruCache<String, Bitmap>(CACHE_BYTES) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
     }
+    internal fun resizeMemory(divisor:Int,allowGrowth:Boolean) {
+        val target=CACHE_BYTES/divisor
+        cache.resize(if(allowGrowth)target else minOf(target,cache.maxSize()))
+    }
+    internal fun memoryLimitBytes():Int=cache.maxSize()
 
     internal fun sourceKey(clip: VideoClipDraft): String =
         "${clip.sourceUri}|${clip.mediaKind}|${clip.inMs}|${clip.outMs}|${clip.sourceDurationMs}"

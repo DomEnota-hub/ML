@@ -52,9 +52,15 @@ import androidx.compose.runtime.collectAsState
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-private val thumbnailMemory = object : LruCache<String, Bitmap>(12 * 1024 * 1024) {
+private const val THUMBNAIL_MEMORY_BYTES=12*1024*1024
+private val thumbnailMemory = object : LruCache<String, Bitmap>(THUMBNAIL_MEMORY_BYTES) {
     override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
 }
+internal fun resizeLocalThumbnailMemory(divisor:Int,allowGrowth:Boolean) {
+    val target=THUMBNAIL_MEMORY_BYTES/divisor
+    thumbnailMemory.resize(if(allowGrowth)target else minOf(target,thumbnailMemory.maxSize()))
+}
+internal fun localThumbnailMemoryLimitBytes():Int=thumbnailMemory.maxSize()
 private val thumbnailGate = Semaphore(2)
 private val sourceThumbnailGate = Semaphore(2)
 // Fixed stripes bound synchronization state across arbitrarily large libraries.

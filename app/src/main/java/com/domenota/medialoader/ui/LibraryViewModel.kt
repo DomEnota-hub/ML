@@ -1246,10 +1246,11 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                     }
                 }
                 } else null
-                val snapshot = phone.scanSnapshot(mode, previous, keys.filterTo(mutableSetOf()) { it.startsWith("file-stat:") }, onProgress = progress)
+                var scanMetrics=com.domenota.medialoader.data.library.PhoneScanMetrics()
+                val snapshot = phone.scanSnapshotMeasured(mode, previous, keys.filterTo(mutableSetOf()) { it.startsWith("file-stat:") }, progress) { scanMetrics=it }
                 com.domenota.medialoader.core.logging.DetailedPerformance.end(com.domenota.medialoader.core.logging.PerfWork.PHONE_SCAN,scanTiming)
                 com.domenota.medialoader.core.logging.DetailedPerformance.end(com.domenota.medialoader.core.logging.PerfWork.PHONE_SCAN_RECOVERY,recoveryTiming)
-                com.domenota.medialoader.core.logging.AppLog.i("Library", "Phone scan finished · owner=phone · mode=$mode · reason=$scanReason · generation=$scanGeneration · accessEpoch=$accessEpoch · count=${snapshot.items.size} · ms=${android.os.SystemClock.elapsedRealtime() - startedAt}")
+                com.domenota.medialoader.core.logging.AppLog.i("Library", "Phone scan finished · owner=phone · mode=$mode · reason=$scanReason · generation=$scanGeneration · accessEpoch=$accessEpoch · count=${snapshot.items.size} · ms=${android.os.SystemClock.elapsedRealtime() - startedAt} · ${scanMetrics.logFields()}")
                 val after = phone.storeStamp()
                 if (!stillAllowed()) { refresh(mode, force = true, invalidate = true, reason = PhoneScanReason.ACCESS_CHANGED); return@launch }
                 if (stamp.versions != null && after.versions != stamp.versions)

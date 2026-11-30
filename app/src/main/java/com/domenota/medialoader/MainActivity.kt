@@ -145,12 +145,18 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        com.domenota.medialoader.ui.components.SharedMediaThumbnailBudget.foreground()
         com.domenota.medialoader.core.logging.PerformanceLog.start()
     }
     override fun onStop() {
         com.domenota.medialoader.core.logging.PerformanceLog.stop()
         wasForeground = false
+        if(!isChangingConfigurations)com.domenota.medialoader.ui.components.SharedMediaThumbnailBudget.background()
         super.onStop()
+    }
+    override fun onTrimMemory(level:Int) {
+        super.onTrimMemory(level)
+        com.domenota.medialoader.ui.components.SharedMediaThumbnailBudget.trim(level)
     }
 
     override fun onResume() { super.onResume(); wasForeground = true }

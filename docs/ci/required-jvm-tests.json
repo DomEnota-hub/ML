@@ -5586,6 +5586,10 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.data.library.PhoneMediaLibraryTest#measuredScanPreservesRowsAndReportsIdentityReuse": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.data.library.PhoneMediaLibraryTest#partialAndRevokedPermissionsGateEachCollection": {
     "skipped": false,
     "failed": false
@@ -9007,6 +9011,10 @@
     "failed": false
   },
   "com.domenota.medialoader.ui.components.RemoteMediaPreviewUiTest#videoCheckSelectsWhileCardOpensStreamAndFailureCanBeClosed": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.components.SharedMediaThumbnailBudgetTest#foregroundBackgroundAndPressureResizeActualCacheLimitsWithoutRegrowingInBackground": {
     "skipped": false,
     "failed": false
   },

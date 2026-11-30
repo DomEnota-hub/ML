@@ -102,6 +102,27 @@ class PhoneMediaLibraryTest {
         assertEquals(0, provider.fileOpens)
     }
 
+    @Test fun measuredScanPreservesRowsAndReportsIdentityReuse() = runBlocking {
+        val app=RuntimeEnvironment.getApplication()
+        val provider=RecordingProvider(rowCount=257)
+        ShadowContentResolver.registerProviderInternal("media",provider)
+        shadowOf(app).grantPermissions(Manifest.permission.READ_MEDIA_IMAGES)
+        shadowOf(app).denyPermissions(Manifest.permission.READ_MEDIA_VIDEO,Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+        val library=PhoneMediaLibrary(app)
+        var firstMetrics=PhoneScanMetrics()
+        var secondMetrics=PhoneScanMetrics()
+        val first=library.scanSnapshotMeasured(AppMode.GALLERY,null,emptySet(),null){firstMetrics=it}
+        val second=library.scanSnapshotMeasured(AppMode.GALLERY,first,emptySet(),null){secondMetrics=it}
+        assertEquals(first,second)
+        assertEquals(257,firstMetrics.rows)
+        assertEquals(0,firstMetrics.identityReused)
+        assertEquals(257,secondMetrics.identityReused)
+        assertEquals(0,secondMetrics.identityFallbacks)
+        assertEquals(2,provider.queries.size)
+        assertEquals(0,provider.fileOpens)
+        assertTrue(listOf(secondMetrics.queryMs,secondMetrics.identityMs,secondMetrics.progressMs).all{it>=0})
+    }
+
     @Test fun firstScanPublishesFirstPageWithoutOpeningEveryFileEvenWhenPathsAreUnavailable() = runBlocking {
         val app = RuntimeEnvironment.getApplication()
         val provider = RecordingProvider(rowCount = 257)
