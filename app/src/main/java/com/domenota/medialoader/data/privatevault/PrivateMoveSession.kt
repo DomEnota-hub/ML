@@ -75,8 +75,13 @@ class PrivateMoveSession(private val scope: CoroutineScope,
                 try { onFinished(PrivateMoveMetrics(status.total, status.processed, status.failed,
                     PrivateMovePhase.entries.associateWith { timings[it.ordinal] / 1_000_000 })) }
                 catch (_: Exception) { /* Diagnostics must not strand a completed private operation. */ }
-                mutableState.value = mutableState.value.copy(busy = false)
             }
+        }.invokeOnCompletion {
+            // Completion also runs when a cancelled owner prevents the body
+            // from ever starting, or when diagnostic setup/finalization fails.
+            // Keep the reservation until completion so no later run can be
+            // cleared by an earlier job's completion callback.
+            mutableState.update { it.copy(busy = false) }
         }
         return true
     }

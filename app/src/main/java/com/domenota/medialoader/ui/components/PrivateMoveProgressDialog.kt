@@ -20,6 +20,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.domenota.medialoader.core.logging.AppLog
 import com.domenota.medialoader.data.privatevault.PrivateMovePhase
 import com.domenota.medialoader.data.privatevault.PrivateMoveProgress
 import kotlinx.coroutines.delay
@@ -33,6 +34,10 @@ internal fun PrivateMoveProgressDialog(progress: StateFlow<PrivateMoveProgress>)
     var details by remember(status.run) { mutableStateOf(false) }
     LaunchedEffect(status.run) { delay(300); visible = true }
     val showProgress = visible && status.total > 0 && status.processed < status.total
+    DisposableEffect(Unit) {
+        AppLog.d("Navigation", "PRIVATE_MOVE_SHIELD mounted=true")
+        onDispose { AppLog.d("Navigation", "PRIVATE_MOVE_SHIELD mounted=false") }
+    }
     Dialog(onDismissRequest = {}, properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false)) {
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
         DisposableEffect(window, showProgress) {

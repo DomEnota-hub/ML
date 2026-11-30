@@ -112,5 +112,15 @@ class PrivateMoveSessionTest {
         assertFalse(session.state.value.busy)
         assertNull(session.state.value.result)
         assertEquals(0, session.progress.value.processed)
+
+        val closedOwner = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        closedOwner.cancel()
+        val cancelledBeforeStart = PrivateMoveSession(closedOwner) { _, _ ->
+            error("Cancelled scope must not move files")
+        }
+        assertTrue(cancelledBeforeStart.start(listOf("not-started")))
+        assertFalse(cancelledBeforeStart.state.value.busy)
+        assertNull(cancelledBeforeStart.state.value.result)
+        assertEquals(0, cancelledBeforeStart.progress.value.processed)
     }
 }
