@@ -23,11 +23,26 @@ internal object MusicFolderRules {
         return kept + unique.filterNot { it in seen }
     }
 
-    /** A repeated explicit shuffle must differ whenever two or more tracks are available. */
+    /** Choose among bounded random permutations; never leave the first track in place.
+     * Remaining fixed positions are minimized, not forbidden, to retain variety. */
     fun shuffledOrder(current: List<String>, random: kotlin.random.Random = kotlin.random.Random.Default): List<String> {
         if (current.size < 2) return current.toList()
-        val next = current.shuffled(random)
-        return if (next == current) next.drop(1) + next.first() else next
+        var best = current
+        var bestMatches = current.size
+        repeat(3) {
+            val next = current.shuffled(random).toMutableList()
+            if (next.first() == current.first()) {
+                val other = random.nextInt(1, next.size)
+                next[0] = next[other].also { next[other] = next[0] }
+            }
+            val matches = next.indices.count { next[it] == current[it] }
+            if (matches == 0) return next
+            if (matches < bestMatches) {
+                best = next
+                bestMatches = matches
+            }
+        }
+        return best
     }
 
     fun sortedKeys(keys: Collection<String>, counts: Map<String, Int>, sort: MusicFolderSort): List<String> {

@@ -206,8 +206,9 @@ internal fun MusicModeScreen(
     // Session-local ordering only; changing the library access guard discards old identities.
     val localSourceOrders=remember(browseAccess){mutableStateMapOf<String,List<String>>()}
     val sourceOrders=retainedSourceOrders?:localSourceOrders
-    suspend fun changeSourceOrder(source:String,original:List<String>,visible:List<String>,shuffle:Boolean){
-        val order=if(shuffle)MusicFolderRules.shuffledOrder(visible)else original
+    suspend fun changeSourceOrder(source:String,original:List<String>,shuffle:Boolean){
+        // Read the latest accepted order, not a possibly stale composed list after a fast tap.
+        val order=if(shuffle)MusicFolderRules.shuffledOrder(MusicFolderRules.visibleOrder(original,sourceOrders[source]))else original
         if(order.isEmpty())return
         if(onSourceOrderChange?.invoke(source,order)!=false){
             if(shuffle)sourceOrders[source]=order else sourceOrders.remove(source)
@@ -599,7 +600,7 @@ internal fun MusicModeScreen(
         val action=onPlaylistPlay
         if(shuffle){
             playlistPlayBusy=true
-            scope.launch{try{changeSourceOrder(source,playlistOriginalIds,playlistPlayIds,true)}finally{playlistPlayBusy=false}}
+            scope.launch{try{changeSourceOrder(source,playlistOriginalIds,true)}finally{playlistPlayBusy=false}}
         }else if(action==null){
             if(onPreviewFromPlaylist!=null)onPreviewFromPlaylist(playlistPlayIds.first(),playlistPlayIds,id)
             else (onPreview?:onOpen)(playlistPlayIds.first(),playlistPlayIds)
@@ -612,7 +613,7 @@ internal fun MusicModeScreen(
         val source=playlistSource?:return
         if(playlistPlayBusy||!browse.usable||!browseRows.usable)return
         playlistPlayBusy=true
-        scope.launch{try{changeSourceOrder(source,playlistOriginalIds,playlistPlayIds,false)}finally{playlistPlayBusy=false}}
+        scope.launch{try{changeSourceOrder(source,playlistOriginalIds,false)}finally{playlistPlayBusy=false}}
     }
     fun preview(id: String) {
         if (playlist != null && onPreviewFromPlaylist != null) onPreviewFromPlaylist(id,queue,playlist.id)
@@ -656,7 +657,7 @@ internal fun MusicModeScreen(
             if(shuffle){
                 folderPlayBusy=true
                 folderPlayScope.launch{
-                    try{changeSourceOrder(folderSource,originalFolderTracks.map{it.id},folderIds,true)}
+                    try{changeSourceOrder(folderSource,originalFolderTracks.map{it.id},true)}
                     finally{folderPlayBusy=false}
                 }
             }else{
@@ -674,7 +675,7 @@ internal fun MusicModeScreen(
             if(folderPlayBusy||!folderView.usable)return
             folderPlayBusy=true
             folderPlayScope.launch{
-                try{changeSourceOrder(folderSource,originalFolderTracks.map{it.id},folderIds,false)}
+                try{changeSourceOrder(folderSource,originalFolderTracks.map{it.id},false)}
                 finally{folderPlayBusy=false}
             }
         }

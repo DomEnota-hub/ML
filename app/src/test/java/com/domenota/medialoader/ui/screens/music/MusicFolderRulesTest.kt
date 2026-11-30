@@ -35,12 +35,30 @@ class MusicFolderRulesTest {
         repeat(40){
             val next=MusicFolderRules.shuffledOrder(current,kotlin.random.Random(it))
             assertNotEquals(current,next)
+            assertNotEquals(current.first(),next.first())
             assertEquals(original.toSet(),next.toSet())
             assertEquals(original.size,next.size)
             current=next
         }
         assertEquals(listOf("a"),MusicFolderRules.shuffledOrder(listOf("a")))
         assertTrue(MusicFolderRules.shuffledOrder(emptyList()).isEmpty())
+        for (size in listOf(2, 3, 665)) {
+            val ids = List(size) { "id-$it" }
+            var order = ids
+            val firsts = mutableSetOf<String>()
+            val distinctOrders = mutableSetOf<List<String>>()
+            repeat(80) { seed ->
+                val next = MusicFolderRules.shuffledOrder(order, kotlin.random.Random(seed))
+                assertNotEquals(order.first(), next.first())
+                assertEquals(ids.size, next.size)
+                assertEquals(ids.toSet(), next.toSet())
+                firsts += next.first()
+                distinctOrders += next
+                order = next
+            }
+            assertEquals(if (size == 2) 2 else 3, minOf(3, firsts.size))
+            if (size == 665) assertTrue(distinctOrders.size > 70)
+        }
         val large=(0 until 665).map{"track-$it" to "content://media/external/audio/media/$it"}
         var queue=large
         repeat(24){seed->
