@@ -27,9 +27,15 @@ PROFILES = {
     'storage': 'data.storage. data.privatevault. data.archive. data.catalog. data.library. data.playback. data.PermanentMediaDeletion ui.components.MediaDeletion ui.components.Private ui.components.LibraryMediaDelete ui.screens.Private ui.screens.GridViewerUiTest ui.screens.Archive ui.FolderVisibility ui.Library ui.Collection data.MusicDurationBackfillTest',
     'diagnostics': 'core.diagnostics. core.logging. data.diagnostics. ui.navigation.JournalAccess ui.components.PrivateAccessGate ui.screens.AppLogViewerTest',
 }
-RISK_LINT = {'archive', 'privacy', 'storage'}
-GUARDED_PROFILES = {'archive', 'privacy', 'storage', 'library', 'navigation', 'playback', 'collections'}
-DEVICE_COMPILE_PROFILES = {'archive', 'privacy', 'storage', 'editors'}
+# Label-compatible union for shared library/playback/navigation/storage changes.
+# Keep the original selectors and deduplicate them; the inventory and gate
+# remain the source of exact test IDs, including isolated workers.
+PROFILES['media'] = ' '.join(dict.fromkeys(
+    ' '.join(PROFILES[name] for name in ('privacy', 'storage', 'library', 'playback', 'navigation')).split()
+    + ['data.download.DownloadQueueTest']))
+RISK_LINT = {'archive', 'privacy', 'storage', 'media'}
+GUARDED_PROFILES = {'archive', 'privacy', 'storage', 'library', 'navigation', 'playback', 'collections', 'media'}
+DEVICE_COMPILE_PROFILES = {'archive', 'privacy', 'storage', 'editors', 'media'}
 CI_LABELS = {'ci:verify', 'ci:qualify'} | {prefix + p for prefix in ('ci:quick-', 'ci:qa-') for p in PROFILES}
 
 def load(name, path):

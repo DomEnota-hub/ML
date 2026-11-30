@@ -30,7 +30,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ml-ci-${{ github.head_ref || github.ref_name }}-${{ inputs.fault || 'none' }}-${{ github.event.action == 'labeled' && !contains(fromJSON('["ci:qualify","ci:verify","ci:quick-baseline","ci:qa-baseline","ci:quick-chrome","ci:qa-chrome","ci:quick-collections","ci:qa-collections","ci:quick-archive","ci:qa-archive","ci:quick-privacy","ci:qa-privacy","ci:quick-navigation","ci:qa-navigation","ci:quick-library","ci:qa-library","ci:quick-playback","ci:qa-playback","ci:quick-editors","ci:qa-editors","ci:quick-download","ci:qa-download","ci:quick-storage","ci:qa-storage","ci:quick-diagnostics","ci:qa-diagnostics"]'), github.event.label.name) && github.run_id || 'active' }}
+  group: ml-ci-${{ github.head_ref || github.ref_name }}-${{ inputs.fault || 'none' }}-${{ github.event.action == 'labeled' && !contains(fromJSON('["ci:qualify","ci:verify","ci:quick-baseline","ci:qa-baseline","ci:quick-chrome","ci:qa-chrome","ci:quick-collections","ci:qa-collections","ci:quick-archive","ci:qa-archive","ci:quick-privacy","ci:qa-privacy","ci:quick-navigation","ci:qa-navigation","ci:quick-library","ci:qa-library","ci:quick-playback","ci:qa-playback","ci:quick-editors","ci:qa-editors","ci:quick-download","ci:qa-download","ci:quick-storage","ci:qa-storage","ci:quick-diagnostics","ci:qa-diagnostics","ci:quick-media","ci:qa-media"]'), github.event.label.name) && github.run_id || 'active' }}
   cancel-in-progress: false
 env:
   ML_MODE: ${{ inputs.mode || (github.event.label.name == 'ci:verify' && 'verify') || (github.event.label.name == 'ci:qualify' && 'qualify') || (startsWith(github.event.label.name, 'ci:qa-') && 'qa') || 'quick' }}
@@ -44,7 +44,7 @@ env:
   ML_MODE_CONFLICT: ${{ contains(github.event.pull_request.labels.*.name, 'ci:audit') || (contains(github.event.pull_request.labels.*.name, 'ci:verify') && contains(github.event.pull_request.labels.*.name, 'ci:qualify')) }}
 jobs:
   quick:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && contains(fromJSON('["ci:qualify","ci:verify","ci:quick-baseline","ci:qa-baseline","ci:quick-chrome","ci:qa-chrome","ci:quick-collections","ci:qa-collections","ci:quick-archive","ci:qa-archive","ci:quick-privacy","ci:qa-privacy","ci:quick-navigation","ci:qa-navigation","ci:quick-library","ci:qa-library","ci:quick-playback","ci:qa-playback","ci:quick-editors","ci:qa-editors","ci:quick-download","ci:qa-download","ci:quick-storage","ci:qa-storage","ci:quick-diagnostics","ci:qa-diagnostics"]'), github.event.label.name))
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && contains(fromJSON('["ci:qualify","ci:verify","ci:quick-baseline","ci:qa-baseline","ci:quick-chrome","ci:qa-chrome","ci:quick-collections","ci:qa-collections","ci:quick-archive","ci:qa-archive","ci:quick-privacy","ci:qa-privacy","ci:quick-navigation","ci:qa-navigation","ci:quick-library","ci:qa-library","ci:quick-playback","ci:qa-playback","ci:quick-editors","ci:qa-editors","ci:quick-download","ci:qa-download","ci:quick-storage","ci:qa-storage","ci:quick-diagnostics","ci:qa-diagnostics","ci:quick-media","ci:qa-media"]'), github.event.label.name))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
