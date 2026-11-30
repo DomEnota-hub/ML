@@ -6890,6 +6890,10 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.data.privatevault.PrivateMediaDiagnosticsTest#technicalDiagnosticsIdentifyFailureWithoutChangingCommitAndRetry": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.data.privatevault.PrivateMediaOperationsTest#configuredLockedAppendSucceedsWithoutUnlockingAndPreservesGroup": {
     "skipped": false,
     "failed": false
@@ -6927,10 +6931,6 @@
     "failed": false
   },
   "com.domenota.medialoader.data.privatevault.PrivateMediaOperationsTest#restoreUsesActualPublishedSizeAndKeepsOriginalIdentityAndDate": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.data.privatevault.PrivateMediaOperationsTest#technicalDiagnosticsIdentifyFailureWithoutChangingCommitAndRetry": {
     "skipped": false,
     "failed": false
   },

@@ -8,6 +8,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collect
 import com.domenota.medialoader.data.privatevault.PrivateAccessManager
 import com.domenota.medialoader.data.privatevault.PrivateDiagnosticEvent
 import com.domenota.medialoader.data.privatevault.privateDiagnosticSession

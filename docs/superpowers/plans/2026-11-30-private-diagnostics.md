@@ -14,3 +14,9 @@
 База249d948e, CI348 completed/success; выделенный detached worktree. Локального Gradle/SDK/Kotlin compiler нет; ./gradlew --version не может скачать Gradle (Network is unreachable). Kotlin проверки выполняются штатным CI v2, без альтернативного сборочного маршрута. Не выдавать добавленный тест за выполненный RED/GREEN до результата CI.
 
 Tests written first; local RED cannot run: no Kotlin/Gradle distribution and network download unavailable. No claim of executed RED. Runtime verification deferred to the required CI v2 privacy lane.
+
+## Проверка до CI
+- Независимый review: исправлены quoted/JSON/URI credential redaction, экспорт после блокирующего provider open и синхронный window revoke с live state. Добавлены регрессионные проверки.
+- Локальные CI helper36/36, source guards и diff-checkPASS.
+- Публикация29501cd7 имеет то же полное дерево e24dbdf1, что локальный a55a03f6. Git push без авторизации; опубликовано через GitHub connection.
+- CI349 получил старый249d948e из события PR. Не засчитывать новым изменениям. Не менять remote HEAD до terminal349; послеterminal опубликовать подготовленный явный flow.collect import, затем проверить livePRHEAD до метки.
