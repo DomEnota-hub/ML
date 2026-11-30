@@ -15,6 +15,14 @@ class TrackLyricsTest {
         assertNull(lyrics.seek(2,0,3000))
     }
     @Test fun plainAndInvalidInputAreDistinct() {
+        val anchors=com.domenota.medialoader.ui.screens.music.LyricsPanelAnchors
+        val full=800f
+        assertEquals(520f,anchors.normal(full),.01f)
+        assertEquals(com.domenota.medialoader.ui.screens.music.LyricsPanelPosition.HIDDEN,anchors.target(200f,full))
+        assertEquals(com.domenota.medialoader.ui.screens.music.LyricsPanelPosition.NORMAL,anchors.target(520f,full))
+        assertEquals(com.domenota.medialoader.ui.screens.music.LyricsPanelPosition.FULL,anchors.target(720f,full))
+        assertEquals(0f,anchors.height(com.domenota.medialoader.ui.screens.music.LyricsPanelPosition.HIDDEN,full),.01f)
+        assertEquals(full,anchors.height(com.domenota.medialoader.ui.screens.music.LyricsPanelPosition.FULL,full),.01f)
         assertEquals("Invented test words",LyricsParser.parse("Invented test words",LyricsOrigin.IMPORTED)?.plain)
         assertTrue(LyricsParser.parse("Invented test words",LyricsOrigin.IMPORTED)!!.timed.isEmpty())
         assertNull(LyricsParser.parse("[ti:Metadata]",LyricsOrigin.IMPORTED))

@@ -3,7 +3,24 @@ package com.domenota.medialoader.ui.screens.music
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -15,6 +32,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -25,7 +43,7 @@ import com.domenota.medialoader.data.library.DuplicatePrivacyGuard
 import com.domenota.medialoader.data.library.LibraryMediaRef
 import com.domenota.medialoader.data.playback.*
 import com.domenota.medialoader.data.storage.HistoricalRecoverySignals
-import com.domenota.medialoader.ui.components.NoticeSheet
+import com.domenota.medialoader.ui.components.InAppNoticeHost
 import com.domenota.medialoader.ui.theme.musicPlaybackAccent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -34,6 +52,85 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
+
+
+internal enum class LyricsPanelPosition { HIDDEN, NORMAL, FULL }
+
+/** Height measured upwards from the safe bottom edge; gesture release is position-based. */
+internal object LyricsPanelAnchors {
+    fun normal(full:Float)=full*.65f
+    fun target(height:Float,full:Float):LyricsPanelPosition {
+        val ordinary=normal(full)
+        return when {
+            height<ordinary*.5f->LyricsPanelPosition.HIDDEN
+            height>=ordinary+(full-ordinary)*.5f->LyricsPanelPosition.FULL
+            else->LyricsPanelPosition.NORMAL
+        }
+    }
+    fun height(position:LyricsPanelPosition,full:Float)=when(position){
+        LyricsPanelPosition.HIDDEN->0f
+        LyricsPanelPosition.NORMAL->normal(full)
+        LyricsPanelPosition.FULL->full
+    }
+}
+
+@Composable
+private fun LyricsExpandablePanel(onDismissRequest:()->Unit,content:@Composable (Dp)->Unit) {
+    val latestDismiss by rememberUpdatedState(onDismissRequest)
+    val scope=rememberCoroutineScope()
+    var settled by rememberSaveable{mutableStateOf(LyricsPanelPosition.NORMAL.name)}
+    Dialog(onDismissRequest=onDismissRequest,properties=DialogProperties(
+        dismissOnBackPress=true,dismissOnClickOutside=false,usePlatformDefaultWidth=false,decorFitsSystemWindows=false)) {
+        com.domenota.medialoader.ui.theme.TransparentWindowNavigation()
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.scrim.copy(alpha=.24f))){
+            BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding()){
+                val density=LocalDensity.current
+                val full=with(density){maxHeight.toPx()}.coerceAtLeast(1f)
+                var height by remember(full){mutableFloatStateOf(LyricsPanelAnchors.height(LyricsPanelPosition.valueOf(settled),full))}
+                var animation by remember(full){mutableStateOf<Job?>(null)}
+                DisposableEffect(full){onDispose{animation?.cancel()}}
+                fun settle(target:LyricsPanelPosition) {
+                    animation?.cancel()
+                    if(target!=LyricsPanelPosition.HIDDEN)settled=target.name
+                    animation=scope.launch {
+                        animate(initialValue=height,targetValue=LyricsPanelAnchors.height(target,full),animationSpec=tween(220)){value,_->height=value}
+                        if(target==LyricsPanelPosition.HIDDEN)latestDismiss()
+                    }
+                }
+                val drag=rememberDraggableState{delta->height=(height-delta).coerceIn(0f,full)}
+                val panelHeight=with(density){height.coerceIn(0f,full).toDp()}.coerceAtMost(maxHeight)
+                Column(Modifier.fillMaxSize()) {
+                    Spacer(Modifier.fillMaxWidth().weight(1f).clickable(
+                        interactionSource=remember{MutableInteractionSource()},indication=null,onClick=onDismissRequest)
+                        .semantics{contentDescription="Закрыть текст песни"})
+                    Surface(Modifier.fillMaxWidth().height(panelHeight),
+                        shape=RoundedCornerShape(topStart=24.dp,topEnd=24.dp),
+                        color=MaterialTheme.colorScheme.surfaceContainerHigh) {
+                        Column(Modifier.fillMaxSize()){
+                            Box(Modifier.fillMaxWidth().height(40.dp).draggable(
+                                state=drag,orientation=Orientation.Vertical,
+                                onDragStarted={animation?.cancel()},
+                                onDragStopped={settle(LyricsPanelAnchors.target(height,full))}
+                            ).semantics{
+                                contentDescription="Высота текста песни"
+                                customActions=listOf(
+                                    CustomAccessibilityAction("Развернуть"){settle(LyricsPanelPosition.FULL);true},
+                                    CustomAccessibilityAction("Свернуть"){settle(LyricsPanelPosition.NORMAL);true},
+                                    CustomAccessibilityAction("Закрыть"){settle(LyricsPanelPosition.HIDDEN);true})
+                            },contentAlignment=Alignment.Center){
+                                Box(Modifier.width(32.dp).height(4.dp).background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha=.7f),RoundedCornerShape(4.dp)))
+                            }
+                            Box(Modifier.fillMaxWidth().weight(1f).clipToBounds()){
+                                content((panelHeight-40.dp).coerceAtLeast(0.dp))
+                                InAppNoticeHost(Modifier.align(Alignment.BottomCenter),bottomPadding=20.dp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -160,6 +257,7 @@ internal fun TrackLyricsSheet(
     val data=lyrics?.takeIf{ready}
     val plainLines=remember(data){data?.plain?.lines().orEmpty()}
     val listState=rememberLazyListState()
+    val plainListState=rememberLazyListState()
     val active=data?.active(positionMs,correction) ?: -1
     LaunchedEffect(data,active,follow) {
         if(follow && active>=0)listState.animateScrollToItem(active)
@@ -177,8 +275,8 @@ internal fun TrackLyricsSheet(
             catch(_:Exception){if(key===latestKey)message="Позиция недоступна"}
         }
     }
-    NoticeSheet(onDismissRequest=onDismiss) {
-        com.domenota.medialoader.ui.theme.TransparentWindowNavigation()
+    LyricsExpandablePanel(onDismissRequest=onDismiss) { availableHeight->
+        val lyricsMax=(availableHeight-76.dp).coerceAtLeast(120.dp)
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=20.dp).padding(bottom=20.dp),
             verticalArrangement=Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
@@ -195,7 +293,7 @@ internal fun TrackLyricsSheet(
                         Text("Автопрокрутка",style=MaterialTheme.typography.bodyMedium)
                         Switch(checked=follow,onCheckedChange={follow=it})
                     }
-                    LazyColumn(state=listState,modifier=Modifier.fillMaxWidth().heightIn(min=120.dp,max=360.dp),
+                    LazyColumn(state=listState,modifier=Modifier.fillMaxWidth().heightIn(min=120.dp,max=lyricsMax),
                         verticalArrangement=Arrangement.spacedBy(4.dp)) {
                         itemsIndexed(data.timed){index,line->
                             Text(line.text,
@@ -214,7 +312,7 @@ internal fun TrackLyricsSheet(
                         TextButton(onClick={correction=(correction+250).coerceAtMost(60000)}){Text("+ 0,25 с")}
                     }
                     }
-                } else LazyColumn(Modifier.fillMaxWidth().heightIn(max=360.dp)) {
+                } else LazyColumn(state=plainListState,modifier=Modifier.fillMaxWidth().heightIn(max=lyricsMax)) {
                     itemsIndexed(plainLines){_,line->Text(line,Modifier.padding(vertical=3.dp),style=MaterialTheme.typography.bodyLarge)}
                 }
             } else if(!loading && !busy && candidates.isEmpty() && message==null) Text(if(ready)"Текст песни не найден" else "Нет подтверждённого доступа к треку.",
