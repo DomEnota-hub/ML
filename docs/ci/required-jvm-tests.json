@@ -5562,6 +5562,10 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.data.library.PhoneLibraryCacheTest#streamedCheckpointRetainsExactPublicMetadataAndExcludesPrivateHiddenRows": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.data.library.PhoneLibraryChronologyTest#alreadyMigratedDownloadsRecoverChronologyInsideMixedPhoneGallery": {
     "skipped": false,
     "failed": false
