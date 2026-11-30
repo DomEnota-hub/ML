@@ -9,6 +9,14 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+
+internal enum class LyricsPresence { NONE, PLAIN, TIMED }
 
 /** Version-bound local/imported and downloaded lyrics, no writes to media or sidecars. */
 internal class LocalTrackLyrics(private val context:Context) {
@@ -58,6 +66,28 @@ internal class LocalTrackLyrics(private val context:Context) {
         else sibling.inputStream().use(LyricsParser::read)?.let{LyricsParser.parse(it,LyricsOrigin.SIDECAR)}
     }.getOrNull()
     fun read(access:AudioBookmarkAdmission,allowed:()->Boolean):TrackLyrics? = readInternal(access,false,allowed)
+    /** Visible rows only: no network or experimental alignment; bounded IO and version-bound result. */
+    suspend fun presence(access:AudioBookmarkAdmission,accessEpoch:Long,scanEpoch:Int,allowed:()->Boolean):LyricsPresence? =
+        withContext(Dispatchers.IO) {
+            presenceSlots.withPermit {
+                if(!admitted(access,allowed))return@withPermit null
+                val uri=source(access)
+                val version=key(uri) ?: return@withPermit null
+                val address=PresenceKey(version,access.privacyEpoch,accessEpoch,scanEpoch)
+                val revision=presenceRevision.value
+                val cached=synchronized(presenceLock){presenceCache[address]}
+                if(cached!=null) return@withPermit cached.takeIf{
+                    admitted(access,allowed)&&revision==presenceRevision.value&&key(uri)==version&&readable(uri)
+                }
+                val lyrics=read(access,allowed)
+                if(!admitted(access,allowed)||key(uri)!=version||!readable(uri))return@withPermit null
+                val value=when{lyrics==null->LyricsPresence.NONE;lyrics.timed.isNotEmpty()->LyricsPresence.TIMED;else->LyricsPresence.PLAIN}
+                synchronized(presenceLock) {
+                    if(revision==presenceRevision.value)presenceCache[address]=value
+                }
+                value.takeIf{revision==presenceRevision.value&&admitted(access,allowed)}
+            }
+        }
     /** Research-only overlay access; normal playback never applies experimental timing. */
     internal fun readWithExperimentalAlignment(access:AudioBookmarkAdmission,allowed:()->Boolean):TrackLyrics? =
         readInternal(access,true,allowed)
@@ -201,9 +231,22 @@ internal class LocalTrackLyrics(private val context:Context) {
                 true
             }.getOrDefault(false)
         }
+        if(stored)invalidatePresence(version)
         return lyrics.takeIf { stored && admitted(access,allowed) && key(uri)==version && readable(uri) }
     }
     companion object {
+        private data class PresenceKey(val version:String,val privacy:Long,val access:Long,val scan:Int)
+        private val presenceLock=Any()
+        private val presenceSlots=Semaphore(2)
+        private val presenceCache=object:LinkedHashMap<PresenceKey,LyricsPresence>(128,.75f,true){
+            override fun removeEldestEntry(eldest:MutableMap.MutableEntry<PresenceKey,LyricsPresence>?):Boolean=size>1024
+        }
+        private val presenceRevision=MutableStateFlow(0L)
+        val presenceChanges=presenceRevision.asStateFlow()
+        private fun invalidatePresence(version:String?=null)=synchronized(presenceLock){
+            if(version==null)presenceCache.clear() else presenceCache.keys.removeAll{it.version==version}
+            presenceRevision.value++
+        }
         private fun directory(context:Context)=File(context.noBackupFilesDir,"track-lyrics-v1")
         private val aliasHashPattern = Regex("[0-9a-f]{64}")
         private val recordNamePattern = Regex("[0-9a-f]{64}\\.json")
@@ -230,6 +273,7 @@ internal class LocalTrackLyrics(private val context:Context) {
         /** Called under the same privacy lock as public persistence. Old/corrupt
          * records cannot prove that they are unrelated, and are discarded. */
         fun clearForPrivacy(context:Context,id:String,identities:Set<String>) {
+            invalidatePresence()
             val revoked=(identities+id).mapTo(hashSetOf(),::hash)
             val root=directory(context)
             val names=root.listFiles().orEmpty().map{it.name.removeSuffix(".bak").removeSuffix(".new")}.toSet()

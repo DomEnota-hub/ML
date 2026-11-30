@@ -4026,8 +4026,17 @@ fun MediaLoaderApp(
             onExit = if (appMode != AppMode.DOWNLOADER && currentRoute == AppDestination.Home.route)
                 ({ changeAppMode(AppMode.DOWNLOADER) }) else null,
         ) {
+        val lyricsBadgeScope=remember(libraryRefsByAlias,publicLibraryRefs,collectionBlocked,collectionPrivacyGeneration,musicAccessEpoch,fileScanEpoch,
+            organizationUsable,publicIndexAllowed,recoveryRunning,collectionReadAccess) {
+            if(organizationUsable&&publicIndexAllowed&&!recoveryRunning&&collectionReadAccess!=null)
+                com.domenota.medialoader.ui.screens.music.LyricsBadgeScope(libraryRefsByAlias+publicLibraryRefs.associateBy{it.item.id},
+                    collectionBlocked,collectionPrivacyGeneration,musicAccessEpoch,fileScanEpoch,
+                    com.domenota.medialoader.data.archive.SimpleArchiveStore.revision())
+            else null
+        }
         CompositionLocalProvider(com.domenota.medialoader.ui.screens.LocalJournalViewerState provides journalViewerState,
-            com.domenota.medialoader.ui.screens.LocalTaskJournalSession provides taskJournalSession) {
+            com.domenota.medialoader.ui.screens.LocalTaskJournalSession provides taskJournalSession,
+            com.domenota.medialoader.ui.screens.music.LocalLyricsBadgeScope provides lyricsBadgeScope) {
         StableLibraryNavHost(
             navController = navController,
             startDestination = AppDestination.Home.route,

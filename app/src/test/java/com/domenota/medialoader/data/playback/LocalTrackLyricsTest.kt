@@ -43,7 +43,7 @@ class LocalTrackLyricsTest {
         val item=DownloadEntity(id,"device","Track",MediaType.AUDIO,DownloadState.COMPLETED,uri,null,0).copy(isPrivate=private)
         return AudioBookmarkAdmission(LibraryMediaRef(id,PublicMediaIdentity.uriKeys(uri),item,id),DuplicatePrivacyGuard.generation(context))
     }
-    @Test fun importedDocumentIsVersionScopedAndPrivacyRemovalIsTargeted() {
+    @Test fun importedDocumentIsVersionScopedAndPrivacyRemovalIsTargeted()=kotlinx.coroutines.runBlocking {
         val a=File.createTempFile("lyrics-import-a-",".mp3",context.cacheDir).apply{writeBytes(byteArrayOf(1,2,3))}
         val b=File.createTempFile("lyrics-import-b-",".mp3",context.cacheDir).apply{writeBytes(byteArrayOf(4,5,6))}
         val doc=Uri.parse("content://test.lyrics/document/1")
@@ -57,14 +57,19 @@ class LocalTrackLyricsTest {
             assertEquals(LyricsOrigin.IMPORTED,store.importDocument(first,doc){true}?.origin)
             assertEquals(LyricsOrigin.IMPORTED,store.importDocument(second,doc){true}?.origin)
             assertEquals("Test phrase",LocalTrackLyrics(context).read(first){true}?.plain)
+            assertEquals(LyricsPresence.TIMED,store.presence(first,0,0){true})
+            assertNull(store.presence(first,0,0){false})
             assertNull(store.importDocument(first,doc){false})
             synchronized(DuplicatePrivacyGuard.lock) {
                 LocalTrackLyrics.clearForPrivacy(context,first.ref.key,first.ref.aliases)
             }
             assertNull(store.read(first){true})
+            assertEquals(LyricsPresence.NONE,store.presence(first,0,0){true})
+            assertEquals(LyricsPresence.TIMED,store.presence(second,0,0){true})
             assertEquals("Test phrase",store.read(second){true}?.plain)
             b.appendBytes(byteArrayOf(7))
             assertNull(store.read(second){true})
+            assertEquals(LyricsPresence.NONE,store.presence(second,0,0){true})
         } finally {
             synchronized(DuplicatePrivacyGuard.lock) {
                 val first=access(a);val second=access(b)
@@ -148,7 +153,7 @@ class LocalTrackLyricsTest {
         } finally { audio.delete() }
     }
 
-    @Test fun alignmentPreservesOriginalAndInvalidatesOnReplacementAndSourceChange() {
+    @Test fun alignmentPreservesOriginalAndInvalidatesOnReplacementAndSourceChange()=kotlinx.coroutines.runBlocking {
         val audio=File.createTempFile("lyrics-align-",".mp3",context.cacheDir).apply{writeBytes(byteArrayOf(1,2,3))}
         val doc=Uri.parse("content://test.lyrics/alignment")
         var text="Первая\nВторая"
@@ -160,6 +165,7 @@ class LocalTrackLyricsTest {
             assertNull(store.saveAlignment(a,version,base,timed){false})
             assertEquals(base.copy(timed=timed),store.saveAlignment(a,version,base,timed){true})
             assertEquals(base,LocalTrackLyrics(context).read(a){true})
+            assertEquals(LyricsPresence.PLAIN,store.presence(a,0,0){true})
             assertEquals(base.copy(timed=timed),LocalTrackLyrics(context).readWithExperimentalAlignment(a){true})
             assertArrayEquals(byteArrayOf(1,2,3),audio.readBytes())
             text="Другой текст";store.importDocument(a,doc){true}
