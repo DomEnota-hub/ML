@@ -457,21 +457,21 @@ internal fun GalleryModeScreen(
                 }
             }
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(2.dp)){
-                GallerySelectionAction("Поделиться","Поделиться",Modifier.weight(1f).testTag("gallery-selected-share"),batchReady&&onShareSelected!=null,
+                BulkSelectionAction("Поделиться","Поделиться",Modifier.weight(1f).testTag("gallery-selected-share"),batchReady&&onShareSelected!=null,
                     {onShareSelected?.invoke(selectedBatch,selection.takeIf{detailOpen&&it.startsWith("folder:")})}){Icon(Icons.Rounded.Share,null,Modifier.size(22.dp))}
-                GallerySelectionAction(if(allFavorite)"Не избранное" else "Избранное",if(allFavorite)"Убрать из избранного" else "В избранное",
+                BulkSelectionAction(if(allFavorite)"Не избранное" else "Избранное",if(allFavorite)"Убрать из избранного" else "В избранное",
                     Modifier.weight(1f),batchReady,{mutate{selectedBatch.forEach{onFavorite(it,!allFavorite)}}}){Icon(if(allFavorite)Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,null,Modifier.size(22.dp))}
-                GallerySelectionAction("Альбом","Переместить выбранные в альбом",Modifier.weight(1f),batchReady,
+                BulkSelectionAction("Альбом","Переместить выбранные в альбом",Modifier.weight(1f),batchReady,
                     {moveSnapshot=orderedDisplayed.filter{it.id in selectedSet}}){Icon(Icons.Rounded.DriveFileMove,null,Modifier.size(22.dp))}
-                GallerySelectionAction("Коллекция","Добавить в коллекцию",Modifier.weight(1f),batchReady&&onAddCollection!=null,
+                BulkSelectionAction("Коллекция","Добавить в коллекцию",Modifier.weight(1f),batchReady&&onAddCollection!=null,
                     {onAddCollection?.invoke(selectedBatch)}){Icon(Icons.Rounded.CollectionsBookmark,null,Modifier.size(22.dp))}
             }
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(2.dp)){
-                GallerySelectionAction("В архив","В архив",Modifier.weight(1f).testTag("gallery-selected-archive"),batchReady&&onSimpleArchive!=null,
+                BulkSelectionAction("В архив","В архив",Modifier.weight(1f).testTag("gallery-selected-archive"),batchReady&&onSimpleArchive!=null,
                     {onSimpleArchive?.invoke(selectedBatch)}){ArchiveActionIcon(null,tint=MaterialTheme.colorScheme.primary)}
-                GallerySelectionAction("Личное","Переместить в личное",Modifier.weight(1f),privateBatchReady&&onPrivateSelected!=null,
+                BulkSelectionAction("Личное","Переместить в личное",Modifier.weight(1f),privateBatchReady&&onPrivateSelected!=null,
                     {onPrivateSelected?.invoke(selectedBatch)}){Icon(Icons.Rounded.Lock,null,Modifier.size(22.dp))}
-                GallerySelectionAction("Удалить","Удалить выбранное",Modifier.weight(1f),batchReady&&onDeleteSelected!=null,
+                BulkSelectionAction("Удалить","Удалить выбранное",Modifier.weight(1f),batchReady&&onDeleteSelected!=null,
                     {onDeleteSelected?.invoke(selectedBatch)},danger=true){Icon(Icons.Rounded.Delete,null,Modifier.size(22.dp))}
                 Spacer(Modifier.weight(1f))
             }
@@ -1035,18 +1035,6 @@ private fun GalleryAlbumCell(
 @Composable
 private fun GallerySectionTitle(text: String) { Text(text, Modifier.padding(horizontal = 17.dp, vertical = 15.dp), fontSize = 18.sp, fontWeight = FontWeight.SemiBold) }
 
-@Composable
-private fun GallerySelectionAction(label:String,description:String,modifier:Modifier,enabled:Boolean,onClick:()->Unit,
-    danger:Boolean=false,icon:@Composable ()->Unit) {
-    val tint=if(danger)MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
-    Column(modifier.heightIn(min=48.dp).clip(RoundedCornerShape(10.dp))
-        .semantics{contentDescription=description}.clickable(enabled=enabled,onClick=onClick)
-        .alpha(if(enabled)1f else .38f).padding(vertical=4.dp),
-        horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(3.dp)){
-        CompositionLocalProvider(LocalContentColor provides tint){icon()}
-        Text(label,color=tint,fontSize=10.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
-    }
-}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable

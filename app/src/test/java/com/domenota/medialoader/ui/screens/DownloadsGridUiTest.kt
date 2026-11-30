@@ -50,18 +50,20 @@ class DownloadsGridUiTest {
             onShareDownload={},onHideDownload={},onRetryDownload={},onReanalyzeMissing={},onRenameDownload={_,_->}) } }
         compose.onNodeWithContentDescription("Показать сеткой").performScrollTo().performClick()
         compose.onNodeWithText("Выбрать").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Удалить выбранное").assertIsNotEnabled()
         val first=compose.onNodeWithContentDescription("Фото 1")
         first.performScrollTo()
         val a=first.fetchSemanticsNode().boundsInRoot
         val b=compose.onNodeWithContentDescription("Фото 4").fetchSemanticsNode().boundsInRoot
         assertEquals(a.top,b.top,1f);assertTrue(b.left>a.left)
         compose.onNodeWithContentDescription("Выбрать Фото 1").performClick()
+        compose.onNodeWithContentDescription("Удалить выбранное").assertIsEnabled()
         compose.onNodeWithText("Выбрано: 1").assertExists()
         first.performTouchInput { click(bottomRight-androidx.compose.ui.geometry.Offset(5f,5f)) }
         assertEquals("1",opened)
         compose.onNodeWithText("Выбрано: 1").assertExists()
         compose.onNodeWithContentDescription("Выбрать Фото 1").assertIsOn()
-        compose.onNodeWithText("Отмена").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Отменить выбор").performScrollTo().performClick()
         compose.onNodeWithContentDescription("Показать списком").assertExists()
     }
 }

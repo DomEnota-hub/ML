@@ -940,32 +940,21 @@ internal fun MusicModeScreen(
                 Column(Modifier.fillMaxWidth().padding(horizontal=12.dp, vertical=4.dp)) {
                     Row(verticalAlignment=Alignment.CenterVertically) {
                         Text("Выбрано: ${selectedPublicIds.size}", Modifier.weight(1f),fontWeight=FontWeight.SemiBold)
+                        TextButton({selectedTrackIds=if(selectedPublicIds==selectableIds)emptySet() else selectableIds}){
+                            Text(if(selectedPublicIds==selectableIds)"Снять всё" else "Выбрать всё")
+                        }
                         IconButton({selectedTrackIds=emptySet()}) { Icon(Icons.Rounded.Close,"Отменить выбор") }
                     }
-                    Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically,
-                        horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick={
-                        // No stale ID or hidden row can reach the collection picker.
-                        val confirmed=selectedTrackIds.intersect(selectableIds).toList()
-                        if(confirmed.isNotEmpty() && onAddCollection!=null) {
-                            onAddCollection(confirmed)
-                            selectedTrackIds=emptySet()
-                        }
-                    },enabled=onAddCollection!=null,
-                        modifier=Modifier.testTag("music-selected-collection")) {
-                        Icon(Icons.Rounded.CollectionsBookmark,null,Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Коллекция")
-                    }
-                    if(onShareSelected!=null) IconButton({onShareSelected(selectedPublicIds.toList())},
-                        modifier=Modifier.testTag("music-selected-share")) {
-                        Icon(Icons.Rounded.Share,"Поделиться выбранными")
-                    }
-                    if (onSimpleArchive != null) TextButton({ onSimpleArchive(selectedPublicIds.toList()) },
-                        modifier=Modifier.testTag("music-selected-archive")) {
-                        com.domenota.medialoader.ui.components.ArchiveActionIcon(null)
-                        Spacer(Modifier.width(6.dp)); Text("В архив")
-                    }
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(2.dp)) {
+                        BulkSelectionAction("Коллекция","Добавить в коллекцию",Modifier.weight(1f).testTag("music-selected-collection"),onAddCollection!=null,{
+                            val confirmed=selectedTrackIds.intersect(selectableIds).toList()
+                            if(confirmed.isNotEmpty()&&onAddCollection!=null){onAddCollection(confirmed);selectedTrackIds=emptySet()}
+                        }){Icon(Icons.Rounded.CollectionsBookmark,null,Modifier.size(22.dp))}
+                        if(onShareSelected!=null)BulkSelectionAction("Поделиться","Поделиться выбранными",Modifier.weight(1f).testTag("music-selected-share"),true,
+                            {onShareSelected(selectedPublicIds.toList())}){Icon(Icons.Rounded.Share,null,Modifier.size(22.dp))}
+                        if(onSimpleArchive!=null)BulkSelectionAction("В архив","В архив",Modifier.weight(1f).testTag("music-selected-archive"),true,
+                            {onSimpleArchive(selectedPublicIds.toList())}){ArchiveActionIcon(null,tint=MaterialTheme.colorScheme.primary)}
+                        Spacer(Modifier.weight(1f))
                     }
                 }
             }

@@ -10,6 +10,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.DriveFileMove
+import androidx.compose.material.icons.rounded.CollectionsBookmark
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.SelectAll
+import com.domenota.medialoader.ui.components.BulkSelectionAction
+import com.domenota.medialoader.ui.components.ArchiveActionIcon
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -601,16 +608,21 @@ fun DownloadsScreen(
             else -> folderNames[selectedCatalog.removePrefix("folder:")] ?: "История"
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(if (selectionMode) "Выбрано: ${selectedHistoryIds.size}" else catalogLabel,
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.weight(1f), maxLines = 1,
-                overflow = TextOverflow.Ellipsis)
             if (selectionMode) {
-                TextButton(onClick = {
-                    selectionMode = false
-                    selectedHistoryIds = emptySet()
-                }) { Text("Отмена") }
+                IconButton(onClick = { selectionMode = false; selectedHistoryIds = emptySet() }) {
+                    Icon(Icons.Rounded.Close,"Отменить выбор")
+                }
+                Text("Выбрано: ${selectedHistoryIds.size}",Modifier.weight(1f),
+                    style=MaterialTheme.typography.titleMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
+                TextButton(enabled=selectableIds.isNotEmpty(),onClick={
+                    selectedHistoryIds=if(selectedHistoryIds==selectableIds)emptySet() else selectableIds
+                }) {
+                    Icon(Icons.Rounded.SelectAll,null,Modifier.size(18.dp))
+                    Text(if(selectedHistoryIds==selectableIds&&selectableIds.isNotEmpty())"Снять всё" else "Выбрать всё")
+                }
             } else {
+                Text(catalogLabel,style=MaterialTheme.typography.titleMedium,
+                    modifier=Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis)
                 TextButton(
                     enabled = selectableHistoryItems.isNotEmpty(),
                     onClick = { selectionMode = true; selectedHistoryIds = emptySet() }
@@ -628,35 +640,33 @@ fun DownloadsScreen(
             }
         }
         if (selectionMode) {
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                TextButton(onClick = {
-                    selectedHistoryIds = if (selectedHistoryIds.size == selectableIds.size) {
-                        emptySet()
-                    } else selectableIds
-                }) { Text(if (selectedHistoryIds.size == selectableIds.size) "Снять всё" else "Выбрать всё") }
-                TextButton(enabled = selectedHistoryIds.isNotEmpty(), onClick = {
-                    val ids = selectedHistoryIds.toList()
-                    groupAction(ids) { id -> onSetFavorite(id, true) }
-                    selectionMode = false
-                    selectedHistoryIds = emptySet()
-                }) { Text("Избранное") }
-                TextButton(enabled = selectedHistoryIds.isNotEmpty(), onClick = {
-                    folderGroupTargets = selectedHistoryIds.toList()
-                    folderTargetId = folderGroupTargets.firstOrNull()
-                    folderSheetOpen = true
-                }) { Text("В папку") }
-                if(onAddCollection!=null)TextButton(enabled=selectedHistoryIds.isNotEmpty(),onClick={onAddCollection(selectedHistoryIds.toList())}){Text("В коллекцию")}
-                if (onSimpleArchive != null) TextButton(enabled = selectedHistoryIds.isNotEmpty(),
-                    onClick = { onSimpleArchive(selectedHistoryIds.toList()) }) { Text("В архив") }
-                TextButton(enabled = selectedHistoryIds.isNotEmpty(), onClick = {
-                    onMoveGroupToPrivate(selectedHistoryIds.toList())
-                    selectionMode = false
-                    selectedHistoryIds = emptySet()
-                }) { Text("В личное") }
-                TextButton(enabled = selectedHistoryIds.isNotEmpty(), onClick = {
-                    deleteGroupTargets = selectedHistoryIds.toList()
-                }) { Text("Удалить", color = MaterialTheme.colorScheme.error) }
+            val confirmed=selectedHistoryIds.intersect(selectableIds)
+            val ready=confirmed.isNotEmpty()&&!groupBusy
+            Column(Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(2.dp)) {
+                    BulkSelectionAction("Избранное","В избранное",Modifier.weight(1f),ready,{
+                        groupAction(confirmed.toList()){id->onSetFavorite(id,true)}
+                        selectionMode=false;selectedHistoryIds=emptySet()
+                    }){Icon(Icons.Rounded.FavoriteBorder,null,Modifier.size(22.dp))}
+                    BulkSelectionAction("В папку","Переместить выбранные в папку",Modifier.weight(1f),ready,{
+                        folderGroupTargets=confirmed.toList()
+                        folderTargetId=folderGroupTargets.firstOrNull();folderSheetOpen=true
+                    }){Icon(Icons.Rounded.DriveFileMove,null,Modifier.size(22.dp))}
+                    if(onAddCollection!=null)BulkSelectionAction("Коллекция","Добавить в коллекцию",Modifier.weight(1f),ready,
+                        {onAddCollection(confirmed.toList())}){Icon(Icons.Rounded.CollectionsBookmark,null,Modifier.size(22.dp))}
+                    else Spacer(Modifier.weight(1f))
+                    if(onSimpleArchive!=null)BulkSelectionAction("В архив","В архив",Modifier.weight(1f),ready,
+                        {onSimpleArchive(confirmed.toList())}){ArchiveActionIcon(null,tint=MaterialTheme.colorScheme.primary)}
+                    else Spacer(Modifier.weight(1f))
+                }
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(2.dp)) {
+                    BulkSelectionAction("Личное","Переместить в личное",Modifier.weight(1f),ready,{
+                        onMoveGroupToPrivate(confirmed.toList());selectionMode=false;selectedHistoryIds=emptySet()
+                    }){Icon(Icons.Rounded.Lock,null,Modifier.size(22.dp))}
+                    BulkSelectionAction("Удалить","Удалить выбранное",Modifier.weight(1f),ready,
+                        {deleteGroupTargets=confirmed.toList()},danger=true){Icon(Icons.Rounded.Delete,null,Modifier.size(22.dp))}
+                    repeat(2){Spacer(Modifier.weight(1f))}
+                }
             }
         }
         Spacer(Modifier.height(12.dp))
@@ -928,19 +938,23 @@ private fun SourceChip(label: String, source: String?, active: Boolean, onClick:
 private fun HistorySelectionCard(file: DownloadUiItem, checked: Boolean, onToggle: () -> Unit,
     onPreview: () -> Unit, grid: Boolean, modifier: Modifier = Modifier) {
     val shownName = displayFileName(file.title, file.kind)
+    val accent=if(com.domenota.medialoader.ui.theme.isDarkPalette)com.domenota.medialoader.ui.theme.AppGold else com.domenota.medialoader.ui.theme.LightAppAccent
     val marker: @Composable () -> Unit = {
-        Box(Modifier.size(42.dp).semantics { contentDescription = "Выбрать $shownName" }
-            .toggleable(checked, role = Role.Checkbox, onValueChange = { onToggle() }), contentAlignment = Alignment.Center) {
-            val color = if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-            Box(Modifier.size(24.dp).background(if (checked) color else Color.Black.copy(alpha=.25f), CircleShape)
-                .border(2.dp,color,CircleShape),contentAlignment=Alignment.Center) {
-                if (checked) Icon(Icons.Rounded.Check,null,Modifier.size(17.dp),tint=MaterialTheme.colorScheme.onPrimary)
+        Box(Modifier.size(40.dp).semantics { contentDescription = "Выбрать $shownName" }
+            .toggleable(checked, role = Role.Checkbox, onValueChange = { onToggle() }),
+            contentAlignment=if(grid)Alignment.TopStart else Alignment.Center) {
+            Box(Modifier.then(if(grid)Modifier.padding(4.dp) else Modifier).size(22.dp)
+                .background(if(checked)accent else Color.Black.copy(alpha=.48f),CircleShape)
+                .border(1.5.dp,if(checked)accent else Color.White,CircleShape),contentAlignment=Alignment.Center) {
+                if(checked)Icon(Icons.Rounded.Check,null,Modifier.size(16.dp),
+                    tint=if(com.domenota.medialoader.ui.theme.isDarkPalette)Color.Black else Color.White)
             }
         }
     }
     if (grid) Box(modifier.aspectRatio(1f).clip(RoundedCornerShape(10.dp))
         .semantics { contentDescription = shownName }.clickable(onClick=onPreview)) {
         DownloadThumbnail(file.savedUri,file.previewUrl,file.kind,Modifier.fillMaxSize())
+        if(checked)Box(Modifier.matchParentSize().border(2.dp,accent,RoundedCornerShape(10.dp)))
         Box(Modifier.align(Alignment.TopStart)) { marker() }
     } else Row(modifier.background(MaterialTheme.colorScheme.surfaceVariant,RoundedCornerShape(15.dp))
         .padding(10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {

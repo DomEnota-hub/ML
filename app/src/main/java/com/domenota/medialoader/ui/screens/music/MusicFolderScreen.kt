@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.domenota.medialoader.core.database.DownloadEntity
 import com.domenota.medialoader.ui.screens.audioTitle
+import com.domenota.medialoader.ui.components.BulkSelectionAction
 
 @Composable
 internal fun MusicFolderScreen(title:String,tracks:List<DownloadEntity>,excluded:Boolean,currentId:String?,playing:Boolean,
@@ -98,26 +99,19 @@ internal fun MusicFolderScreen(title:String,tracks:List<DownloadEntity>,excluded
                 Column(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=4.dp)) {
                     Row(verticalAlignment=Alignment.CenterVertically) {
                         Text("Выбрано: ${selected.size}",Modifier.weight(1f))
+                        TextButton({chosenIds=if(selected==eligible)emptySet() else eligible}){
+                            Text(if(selected==eligible)"Снять всё" else "Выбрать всё")
+                        }
                         IconButton({chosenIds=emptySet()}) { Icon(Icons.Rounded.Close,"Отменить выбор") }
                     }
-                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
-                        horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick={
-                        val confirmed=chosenIds.intersect(eligible).toList()
-                        if(confirmed.isNotEmpty()&&onAddCollection!=null) {
-                            onAddCollection(confirmed);chosenIds=emptySet()
-                        }
-                    },enabled=onAddCollection!=null,
-                        modifier=Modifier.testTag("music-folder-selected-collection")) {
-                        Icon(Icons.Rounded.CollectionsBookmark,null,Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Коллекция")
-                    }
-                    if (onSimpleArchive != null) TextButton({ onSimpleArchive(selected.toList()) },
-                        modifier=Modifier.testTag("music-folder-selected-archive")) {
-                        com.domenota.medialoader.ui.components.ArchiveActionIcon(null)
-                        Spacer(Modifier.width(6.dp)); Text("В архив")
-                    }
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(2.dp)) {
+                        BulkSelectionAction("Коллекция","Добавить в коллекцию",Modifier.weight(1f).testTag("music-folder-selected-collection"),onAddCollection!=null,{
+                            val confirmed=chosenIds.intersect(eligible).toList()
+                            if(confirmed.isNotEmpty()&&onAddCollection!=null){onAddCollection(confirmed);chosenIds=emptySet()}
+                        }){Icon(Icons.Rounded.CollectionsBookmark,null,Modifier.size(22.dp))}
+                        if(onSimpleArchive!=null)BulkSelectionAction("В архив","В архив",Modifier.weight(1f).testTag("music-folder-selected-archive"),true,
+                            {onSimpleArchive(selected.toList())}){com.domenota.medialoader.ui.components.ArchiveActionIcon(null,tint=MaterialTheme.colorScheme.primary)}
+                        repeat(2){Spacer(Modifier.weight(1f))}
                     }
                 }
             }
