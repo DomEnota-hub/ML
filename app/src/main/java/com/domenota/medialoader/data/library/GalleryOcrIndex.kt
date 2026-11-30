@@ -245,6 +245,7 @@ internal class GalleryOcrIndex(context: Context, name: String = FILE) {
         }
     companion object {
         private const val FILE = "gallery-ocr-v1.db"
+        private val identityHashPattern = Regex("[0-9a-f]{64}")
         private val privacyInvalidations = MutableStateFlow(0L)
         val invalidations = privacyInvalidations.asStateFlow()
         /** Called before a private move, under the same lock as every OCR writer.
@@ -272,7 +273,7 @@ internal class GalleryOcrIndex(context: Context, name: String = FILE) {
                                             val values = record.getJSONArray(name)
                                             require(values.length() in 1..256)
                                             return (0 until values.length()).mapTo(hashSetOf()) { values.getString(it) }
-                                                .also { require(it.all { key -> key.matches(Regex("[0-9a-f]{64}")) }) }
+                                                .also { require(it.all { key -> identityHashPattern.matches(key) }) }
                                         }
                                         hashes("aliases").none(revoked::contains) &&
                                             hashes("physical").none(physical::contains)
@@ -280,7 +281,12 @@ internal class GalleryOcrIndex(context: Context, name: String = FILE) {
                                     if (!keep) remove += cursor.getString(0)
                                 }
                             }
-                            remove.forEach { db.delete("image_ocr", "k=?", arrayOf(it)) }
+                            if (remove.isNotEmpty()) db.compileStatement("DELETE FROM image_ocr WHERE k=?").use { statement ->
+                                for (key in remove) {
+                                    statement.bindString(1, key)
+                                    statement.executeUpdateDelete()
+                                }
+                            }
                             db.setTransactionSuccessful()
                         } finally { db.endTransaction() }
                     }

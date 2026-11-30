@@ -43,6 +43,17 @@ class PrivateFileStoreTest {
         assertEquals(listOf("record-1.mp4"), store.file(uri).parentFile!!.list()!!.toList())
     }
 
+    @Test fun verifiedCopyPreservesBytesAcrossBufferBoundaries() = runBlocking<Unit> {
+        for (length in listOf(0, 65_535, 65_536, 65_537, 1_048_579)) {
+            val bytes = ByteArray(length) { (it % 251).toByte() }
+            val source = File(context.cacheDir, "boundary-$length.bin").apply { writeBytes(bytes) }
+            val uri = store.importFile("boundary-$length.bin", source)
+            assertArrayEquals(bytes, store.file(uri).readBytes())
+            assertArrayEquals(bytes, source.readBytes())
+            assertEquals(length.toLong(), store.byteCount(uri))
+        }
+    }
+
     @Test fun verificationStageDetectsTamperingAndPreservesThePublicSource() = runBlocking<Unit> {
         val source = File(context.cacheDir, "verified-stage.mp4").apply { writeText("original bytes") }
         val phases = mutableListOf<PrivateMovePhase>()

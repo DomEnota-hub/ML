@@ -6846,6 +6846,10 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.data.privatevault.PrivateFileStoreTest#verifiedCopyPreservesBytesAcrossBufferBoundaries": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.data.privatevault.PrivateFileStoreTest#verifiedImportPreservesSourceAndExtension": {
     "skipped": false,
     "failed": false

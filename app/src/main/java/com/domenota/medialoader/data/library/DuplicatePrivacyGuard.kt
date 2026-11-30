@@ -42,13 +42,23 @@ internal object DuplicatePrivacyGuard {
     fun accepts(context: Context, generation: Long, id: String, identities: Set<String> = emptySet()): Boolean =
         (published ?: synchronized(lock) { state(context); requireNotNull(published) }).accepts(generation,id,identities)
     suspend fun revoke(context: Context, id: String, identities: Set<String> = emptySet()) = withContext(Dispatchers.IO + NonCancellable) {
+        val started = android.os.SystemClock.elapsedRealtime()
+        var proofMs = 0L
+        var epochMs = 0L
+        var cacheMs = 0L
+        var ocrMs = 0L
+        var lyricsMs = 0L
+        var reportMs = 0L
         synchronized(lock) {
+            val acquired = android.os.SystemClock.elapsedRealtime()
             val state = state(context)
             // Full invalidation remains the default. Only a verified, idle,
             // unrelated move can keep completed and partial search reports.
             // This proof runs under the shared persistence lock, so no report
             // writer can change the material being classified.
             val keepUnrelatedReports = DuplicatePrivacyRetention.provenUnrelated(context,id,identities)
+            val proofDone = android.os.SystemClock.elapsedRealtime()
+            proofMs = proofDone - acquired
             if (keepUnrelatedReports) state.revokeUnrelated(id,identities)
             else state.revoke(id,identities)
             // Publish the block before any file I/O or expensive cache removal.
@@ -64,26 +74,39 @@ internal object DuplicatePrivacyGuard {
                 try { stream.write(state.generation.toString().toByteArray()); target.finishWrite(stream) }
                 catch (error: Throwable) { target.failWrite(stream); throw error }
             }
+            val epochDone = android.os.SystemClock.elapsedRealtime()
+            epochMs = epochDone - proofDone
             // Computed caches may contain arbitrary media references even when
             // the saved results do not. Always clear them; never retain PCM.
             MusicComparisonFrames.clearForPrivacy(context)
             MusicPairResultCache.clearForPrivacy(context)
             MusicDuplicateScanner.clearForPrivacy(context)
             VisualDuplicateScanner.clearForPrivacy(context)
+            val cachesDone = android.os.SystemClock.elapsedRealtime()
+            cacheMs = cachesDone - epochDone
             GalleryOcrIndex.clearForPrivacy(context,id,identities)
+            val ocrDone = android.os.SystemClock.elapsedRealtime()
+            ocrMs = ocrDone - cachesDone
             com.domenota.medialoader.data.recognition.TrackRecognitionCache.clearForPrivacy(context)
             com.domenota.medialoader.data.playback.LocalTrackLyrics.clearForPrivacy(context,id,identities)
+            val lyricsDone = android.os.SystemClock.elapsedRealtime()
+            lyricsMs = lyricsDone - ocrDone
             if (!keepUnrelatedReports) {
                 MusicDuplicateSessionStore.clearForPrivacy(context)
                 DuplicateBackgroundScan.invalidateForPrivacy()
                 VisualDuplicateSessionStore.clearForPrivacy(context)
                 VisualDuplicateBackgroundScan.invalidateForPrivacy()
             }
+            reportMs = android.os.SystemClock.elapsedRealtime() - lyricsDone
         }
+        val projectionsStarted = android.os.SystemClock.elapsedRealtime()
         PersistentProjectionCache.clearAll(context)
         com.domenota.medialoader.data.playback.ListeningHistoryStore.get(context).clearDerivedProjections()
         context.stopService(Intent(context,MusicDuplicateScanService::class.java))
         context.stopService(Intent(context,VisualDuplicateScanService::class.java))
+        val finished = android.os.SystemClock.elapsedRealtime()
+        com.domenota.medialoader.core.logging.AppLog.i("DuplicatePrivacy",
+            "PRIVATE_MOVE · timings proofMs=$proofMs epochMs=$epochMs cacheMs=$cacheMs ocrMs=$ocrMs lyricsMs=$lyricsMs reportMs=$reportMs projectionMs=${finished-projectionsStarted} totalMs=${finished-started}")
     }
     fun restored(context: Context, id: String) = synchronized(lock) {
         val current = state(context)

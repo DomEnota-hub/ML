@@ -70,7 +70,7 @@ class PrivateFileStore(context: Context) {
             var length = 0L
             open().use { input ->
                 FileOutputStream(temporary).use { output ->
-                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                    val buffer = ByteArray(COPY_BUFFER_BYTES)
                     while (true) {
                         currentCoroutineContext().ensureActive()
                         val count = input.read(buffer)
@@ -191,7 +191,7 @@ class PrivateFileStore(context: Context) {
     private fun hash(file: File, coroutineContext: CoroutineContext): ByteArray {
         val digest = MessageDigest.getInstance("SHA-256")
         file.inputStream().use { input ->
-            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            val buffer = ByteArray(COPY_BUFFER_BYTES)
             while (true) {
                 coroutineContext.ensureActive()
                 val count = input.read(buffer)
@@ -203,6 +203,8 @@ class PrivateFileStore(context: Context) {
     }
 
     private companion object {
+        // Keep bounded streaming and cancellation checks, while reducing read/write calls.
+        const val COPY_BUFFER_BYTES = 64 * 1024
         val BASENAME = Regex("[A-Za-z0-9_-]{1,100}(\\.[A-Za-z0-9]{1,10})?")
         val publicationLock = Any()
     }

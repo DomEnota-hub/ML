@@ -205,8 +205,18 @@ internal class LocalTrackLyrics(private val context:Context) {
     }
     companion object {
         private fun directory(context:Context)=File(context.noBackupFilesDir,"track-lyrics-v1")
-        private fun hash(value:String):String=MessageDigest.getInstance("SHA-256")
-            .digest(value.toByteArray(Charsets.UTF_8)).joinToString(""){ "%02x".format(it.toInt() and 255) }
+        private val aliasHashPattern = Regex("[0-9a-f]{64}")
+        private val recordNamePattern = Regex("[0-9a-f]{64}\\.json")
+        private fun hash(value:String):String {
+            val bytes=MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
+            return buildString(64) {
+                val hex="0123456789abcdef"
+                for (byte in bytes) {
+                    val n=byte.toInt() and 255
+                    append(hex[n ushr 4]); append(hex[n and 15])
+                }
+            }
+        }
         private fun readRecord(f:File):JSONObject?=runCatching {
             if(!f.isFile || f.length() !in 1..2L*LyricsParser.MAX_BYTES) null
             else JSONObject(AtomicFile(f).readFully().toString(Charsets.UTF_8))
@@ -215,7 +225,7 @@ internal class LocalTrackLyrics(private val context:Context) {
             val a=o.getJSONArray("aliases")
             require(a.length() in 1..256)
             return (0 until a.length()).mapTo(linkedSetOf()){a.getString(it)}
-                .also{ require(it.all { key->key.matches(Regex("[0-9a-f]{64}")) }) }
+                .also{ require(it.all { key->aliasHashPattern.matches(key) }) }
         }
         /** Called under the same privacy lock as public persistence. Old/corrupt
          * records cannot prove that they are unrelated, and are discarded. */
@@ -224,7 +234,7 @@ internal class LocalTrackLyrics(private val context:Context) {
             val root=directory(context)
             val names=root.listFiles().orEmpty().map{it.name.removeSuffix(".bak").removeSuffix(".new")}.toSet()
             for(name in names) {
-                if(!name.matches(Regex("[0-9a-f]{64}\\.json"))) continue
+                if(!recordNamePattern.matches(name)) continue
                 val target=File(root,name)
                 val keep=runCatching {
                     val o=readRecord(target) ?: return@runCatching false
