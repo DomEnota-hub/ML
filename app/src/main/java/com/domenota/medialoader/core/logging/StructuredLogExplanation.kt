@@ -12,7 +12,7 @@ internal object StructuredLogExplanation {
     private val inlineTags = setOf("Perf", "OCR", "Settings", "VideoPlayer", "GallerySearch",
         "MediaNotes", "DuplicateScanMetrics", "DuplicateUI", "FolderVisibility", "NOMEDIA_SAF",
         "VideoEditorNav", "MusicCompare", "MusicDuplicates", "PhotoOCR", "PhotoCutout", "AiOrtPerf",
-        "AudioWaveform", "App", "Navigation")
+        "AudioWaveform", "App", "Navigation", "Privacy")
     private class Fields(entry: DisplayLogEntry) {
         private val values = mutableMapOf<String, String>()
         private val ambiguous = mutableSetOf<String>()
@@ -69,7 +69,7 @@ internal object StructuredLogExplanation {
         "Perf" to "Производительность", "Library" to "Медиатека", "OCR" to "Распознавание текста",
         "GallerySearch" to "Поиск в галерее", "PhotoOCR" to "Распознавание текста",
         "ProcessExit" to "Система", "Audio" to "Музыка", "AudioRoute" to "Музыка",
-        "PrivateMove" to "Личное", "Navigation" to "Навигация",
+        "PrivateMove" to "Личное", "Privacy" to "Защита данных", "Navigation" to "Навигация",
         "AudioWaveform" to "Звуковые волны", "AudioReplace" to "Музыка",
         "MusicCompare" to "Дубликаты музыки", "MusicDuplicates" to "Дубликаты музыки",
         "DuplicateScanMetrics" to "Поиск дубликатов", "DuplicateUI" to "Поиск дубликатов",
@@ -232,6 +232,11 @@ internal object StructuredLogExplanation {
                     f.bool("open", "Открыта", "Закрыта"))
                 else -> null
             }
+            "Privacy" -> if (key == "CAPTURE_POLICY") join("Проверка условий захвата экрана в Личном",
+                f.bool("allowed", "Захват разрешён политикой", "Захват запрещён политикой"),
+                f.bool("secure", "Защита основного окна включена", "Защита основного окна выключена"),
+                f.bool("dialogFocus", "Диалог в фокусе", "Диалог вне фокуса"),
+                f.bool("locked", "Экран заблокирован", "Экран не заблокирован")) else null
             "PrivateMove" -> if (key == "BATCH") "Завершён пакетный перенос файлов в «Личное»." else null
             "AudioRoute" -> if (event == "Preview route") join("Подготовлен способ предварительного воспроизведения", metric("embedded", "Встроенных"), metric("separate", "Отдельных")) else null
             "AudioReplace" -> if (event.startsWith("MediaStore metadata not confirmed;")) "Метаданные Android не подтверждены; проверенные данные распознавания и история сохранены." else null
