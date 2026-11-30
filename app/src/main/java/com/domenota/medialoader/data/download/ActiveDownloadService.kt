@@ -101,8 +101,8 @@ class ActiveDownloadService : Service() {
         val title=buildList{if(downloads>0)add("Загрузка файлов");if(recognition>0)add("Распознавание музыки");if(bulkActive)add("Массовая загрузка")}.joinToString(" · ").ifBlank{"Подготовка загрузки"}
         val description=buildList {
             if(downloads>0)add(when{
-                waiting==downloads->"Ожидают сеть: $waiting"
-                waiting>0->"Активных: ${downloads-waiting} · ожидают сеть: $waiting"
+                waiting==downloads->"Ожидание сети: $waiting"
+                waiting>0->"Активных: ${downloads-waiting} · ожидание сети: $waiting"
                 else->RussianQuantity.FILE.action(downloads,"Загружается","Загружается")
             })
             if(recognition>0)add(RussianQuantity.TRACK.action(recognition,"Распознаётся","Распознаётся"))

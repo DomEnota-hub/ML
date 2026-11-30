@@ -1,5 +1,7 @@
 package com.domenota.medialoader.ui.screens.gallery
 
+import com.domenota.medialoader.core.model.RussianQuantity
+
 import com.domenota.medialoader.ui.model.displayFileName
 import com.domenota.medialoader.ui.components.GalleryScanProgress
 import androidx.compose.foundation.layout.*
@@ -348,7 +350,7 @@ internal fun VisualDuplicatesScreen(catalog:VisualDuplicateCatalog,ready:Boolean
                                     Row(Modifier.fillMaxWidth().heightIn(min=48.dp)
                                         .clickable{expanded=!expanded},
                                         verticalAlignment=Alignment.CenterVertically){
-                                        Text("Точные копии: ${group.files.size} файлов",Modifier.weight(1f))
+                                        Text("Точные копии: ${RussianQuantity.FILE.count(group.files.size)}",Modifier.weight(1f))
                                         Icon(if(expanded)Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,if(expanded)"Свернуть" else "Развернуть")
                                     }
                                     if(expanded) group.files.forEach{f->
@@ -493,7 +495,7 @@ internal fun VisualDuplicatesScreen(catalog:VisualDuplicateCatalog,ready:Boolean
         if(status.running)return@Column
         if(shown==null){
             val pending=(status.session?:session)?.takeIf{it.result.privacyEpoch==privacyEpoch}
-            Text(if(pending!=null)"Результаты сохранены: ${pending.result.groups.size} групп. Проверяю доступность файлов…"
+            Text(if(pending!=null)"Результаты сохранены: ${RussianQuantity.GROUP.count(pending.result.groups.size)}. Проверка доступности файлов…"
                 else if(interrupted)"Продолжи поиск или выбери новую область."
                 else "Запусти поиск точных и похожих файлов.")
             return@Column
@@ -508,7 +510,7 @@ internal fun VisualDuplicatesScreen(catalog:VisualDuplicateCatalog,ready:Boolean
             Text(visualResultGroupCount(shown.result.groups.size),
                 style=MaterialTheme.typography.titleLarge,color=MaterialTheme.colorScheme.primary)
             shown.result.coverage?.let{
-                Text("Проверено ${it.checked} файлов",style=MaterialTheme.typography.bodySmall,
+                Text(RussianQuantity.FILE.action(it.checked,"Проверен","Проверено"),style=MaterialTheme.typography.bodySmall,
                     color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }

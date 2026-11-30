@@ -8,29 +8,7 @@ internal enum class TaskSection(val label:String, val kinds:List<TaskKind>) {
     MODELS("AI-модели",listOf(TaskKind.MODEL))
 }
 
-/** Russian UI counts, shared by presentation and notifications without Android context. */
-internal enum class RussianQuantity(val one:String,val few:String,val many:String,val genitiveOne:String) {
-    FILE("файл","файла","файлов","файла"),
-    TRACK("трек","трека","треков","трека"),
-    PHOTO("фото","фото","фото","фото"),
-    GROUP("группа","группы","групп","группы"),
-    ERROR("ошибка","ошибки","ошибок","ошибки"),
-    CATEGORY("категория","категории","категорий","категории"),
-    TYPE("тип","типа","типов","типа"),
-    TASK("задача","задачи","задач","задачи"),
-    DAY("день","дня","дней","дня");
-    fun form(n:Long):String=when{
-        n%100 in 11L..14L->many
-        n%10==1L->one
-        n%10 in 2L..4L->few
-        else->many
-    }
-    fun singular(n:Long)=n%10==1L&&n%100!=11L
-    fun count(n:Long)="$n ${form(n)}"
-    fun count(n:Int)=count(n.toLong())
-    fun ratio(done:Long,total:Long)="$done из $total ${if(singular(total))genitiveOne else many}"
-    fun action(n:Int,singularVerb:String,pluralVerb:String)="${if(singular(n.toLong()))singularVerb else pluralVerb} ${count(n)}"
-}
+internal typealias RussianQuantity = com.domenota.medialoader.core.model.RussianQuantity
 
 internal object TaskNoticeText {
     fun downloadTitle(active:Boolean,onlyWaiting:Boolean,failed:Int,cancelled:Int,completed:Int):String=when{
@@ -48,7 +26,7 @@ internal object TaskNoticeText {
                 else "$pluralVerb: ${RussianQuantity.FILE.ratio(saved.toLong(),total.toLong())}")
             if(failed>0)add("Ошибок: $failed")
             if(cancelled>0)add("Отменено: $cancelled")
-            if(waiting>0)add("Ожидают: $waiting")
+            if(waiting>0)add("В ожидании: $waiting")
         }.joinToString(" · ").ifBlank{empty}
     fun duplicates(groups:Int,files:Int):String=if(groups==0&&files==0)"Дубликаты не найдены" else
         buildList {

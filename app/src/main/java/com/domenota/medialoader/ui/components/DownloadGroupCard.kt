@@ -1,5 +1,7 @@
 package com.domenota.medialoader.ui.components
 
+import com.domenota.medialoader.core.model.RussianQuantity
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -51,7 +53,7 @@ fun DownloadGroupCard(
                     Modifier.size(44.dp).clickable(enabled = actionsEnabled && cover.state == DownloadUiState.COMPLETED,
                         onClick = { onOpen(cover.id) }))
                 Column(Modifier.weight(1f)) {
-                    Text(if (community) "VK · ${group.size} изображений" else "Публикация · ${group.size} файлов",
+                    Text(if (community) "VK · ${RussianQuantity.IMAGE.count(group.size)}" else "Публикация · ${RussianQuantity.FILE.count(group.size)}",
                         style = MaterialTheme.typography.titleMedium)
                     Text("Сохранено $completed из ${group.size}$failures$absent$unavailable$waitingLabel",
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

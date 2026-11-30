@@ -25,7 +25,26 @@ class TaskNotificationsTest {
         assertEquals("Отменено: 2",TaskNoticeText.result(0,2,cancelled=2))
         assertEquals("Нет обработанных файлов",TaskNoticeText.result(0,0))
         val expected=mapOf(0 to "файлов",1 to "файл",2 to "файла",4 to "файла",5 to "файлов",10 to "файлов",11 to "файлов",12 to "файлов",14 to "файлов",15 to "файлов",20 to "файлов",21 to "файл",22 to "файла",24 to "файла",25 to "файлов",100 to "файлов",101 to "файл",111 to "файлов",112 to "файлов",114 to "файлов",121 to "файл")
-        expected.forEach{(n,form)->assertEquals("$n $form",RussianQuantity.FILE.count(n))}
+        expected.forEach{(n,form)->
+            assertEquals("$n $form",RussianQuantity.FILE.count(n))
+            assertEquals("$n $form",com.domenota.medialoader.core.model.RussianCounts.files(n))
+        }
+        assertEquals("Обработана 21 ссылка",RussianQuantity.LINK.action(21,"Обработана","Обработано"))
+        assertEquals("Обработано 111 ссылок",RussianQuantity.LINK.action(111,"Обработана","Обработано"))
+        assertEquals("1 из 21 папки",RussianQuantity.FOLDER.ratio(1,21))
+        assertEquals("1 из 22 папок",RussianQuantity.FOLDER.ratio(1,22))
+        assertEquals("21 публикации",RussianQuantity.PUBLICATION.genitive(21))
+        assertEquals("111 публикаций",RussianQuantity.PUBLICATION.genitive(111))
+        assertEquals("Найдена 1 группа",RussianQuantity.GROUP.action(1,"Найдена","Найдено"))
+        assertEquals("Разрешена 21 категория",RussianQuantity.CATEGORY.action(21,"Разрешена","Разрешено"))
+        assertEquals("Нет треков для обработки",TaskNotifications.message(row(TaskStatus.COMPLETE).copy(
+            files=countProgress(0,0),details=TaskDetails(outcomes=TaskOutcomes()))).text)
+        assertFalse(TaskNotifications.message(row(TaskStatus.CANCELLED).copy(files=countProgress(0,0))).text.contains("0 треков"))
+        val lyrics=TaskNotifications.message(row(TaskStatus.COMPLETE).copy(kind=TaskKind.LYRICS,
+            files=countProgress(3,3),details=TaskDetails(outcomes=TaskOutcomes(1,2,0,0))))
+        assertTrue(lyrics.text.contains("Уже доступны: 1"))
+        assertTrue(lyrics.text.contains("Получено: 2"))
+        assertFalse(lyrics.text.contains("Из кеша"))
         assertEquals("Скачан 21 файл",TaskNoticeText.result(21,21))
         assertEquals("1 из 21 файла",RussianQuantity.FILE.ratio(1,21))
         assertEquals("Дубликаты не найдены",TaskNoticeText.duplicates(0,0))

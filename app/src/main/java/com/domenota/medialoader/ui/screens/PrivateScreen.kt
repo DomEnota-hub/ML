@@ -1,5 +1,7 @@
 package com.domenota.medialoader.ui.screens
 
+import com.domenota.medialoader.core.model.RussianQuantity
+
 import com.domenota.medialoader.ui.components.AppNotice
 import com.domenota.medialoader.ui.components.PrivateCaptureDialogWindow
 import androidx.activity.compose.BackHandler
@@ -302,7 +304,7 @@ fun PrivateScreen(
                             verticalAlignment=Alignment.CenterVertically,
                             horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                             Icon(Icons.Rounded.CheckCircle,null,tint=MaterialTheme.colorScheme.primary)
-                            Text("${selectedIds.size} файлов",Modifier.weight(1f))
+                            Text(RussianQuantity.FILE.count(selectedIds.size),Modifier.weight(1f))
                             Button(onClick={restoreFiles(selectedIds.intersect(latestVisibleIds).toList())},
                                 enabled=selectedIds.isNotEmpty() && !busy && !externalBusy) {
                                 Icon(Icons.Rounded.Restore,null)

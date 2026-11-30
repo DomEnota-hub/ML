@@ -610,7 +610,7 @@ internal fun ReviewScreen(entries:List<MediaReviewEntity>,refs:List<LibraryMedia
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                         Column(Modifier.weight(1f)){
                             Text(rows.first().second.item.providerId,style=MaterialTheme.typography.titleMedium)
-                            Text("${date(rows.first().first.completedAt)}, ${rows.size} файлов",style=MaterialTheme.typography.bodySmall)
+                            Text("${date(rows.first().first.completedAt)}, ${RussianCounts.files(rows.size)}",style=MaterialTheme.typography.bodySmall)
                         }
                         if(rows.size>1)TextButton({mutate{repository.setReviewed(rows.map{it.first.downloadId})}},enabled=!busy){Text("Готово")}
                     }

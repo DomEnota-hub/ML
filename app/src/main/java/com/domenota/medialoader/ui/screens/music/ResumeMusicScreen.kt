@@ -1,5 +1,7 @@
 package com.domenota.medialoader.ui.screens.music
 
+import com.domenota.medialoader.core.model.RussianQuantity
+
 import com.domenota.medialoader.ui.model.displayAudioTitle
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -73,7 +75,7 @@ internal fun ResumeMusicScreen(sessions:List<ResolvedResumeQueue>,rows:Map<Strin
             Column(Modifier.weight(1f)){
                 Text(if(editingId==null)"Продолжить слушать" else "Состав очереди",style=MaterialTheme.typography.titleLarge)
                 editing?.let{saved->
-                    Text("${saved.session.entries.size} треков · "+Instant.ofEpochMilli(saved.session.updatedAt).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("dd.MM HH:mm")),
+                    Text("${RussianQuantity.TRACK.count(saved.session.entries.size)} · "+Instant.ofEpochMilli(saved.session.updatedAt).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("dd.MM HH:mm")),
                         style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }

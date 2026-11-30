@@ -1,5 +1,7 @@
 package com.domenota.medialoader.ui.screens
 
+import com.domenota.medialoader.core.model.RussianQuantity
+
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
@@ -437,7 +439,7 @@ private fun InstagramPostTile(post: InstagramStoredPost, modifier: Modifier = Mo
 
 private fun phaseLabel(job: InstagramProfileJob) = when (job.phase) {
     InstagramProfilePhase.SCANNING -> "Идёт поиск"
-    InstagramProfilePhase.READY -> if (job.scanComplete) "Поиск завершён" else "Пауза после ${job.batchLimit} публикаций"
+    InstagramProfilePhase.READY -> if (job.scanComplete) "Поиск завершён" else "Пауза после ${RussianQuantity.PUBLICATION.genitive(job.batchLimit)}"
     InstagramProfilePhase.DOWNLOADING -> "Добавление в загрузки"
     InstagramProfilePhase.FINISHED -> "Добавлено в загрузки"
     InstagramProfilePhase.ERROR -> "Проверка остановлена"

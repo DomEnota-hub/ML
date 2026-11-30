@@ -1,5 +1,7 @@
 package com.domenota.medialoader.ui.components
 
+import com.domenota.medialoader.core.model.RussianQuantity
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -310,7 +312,7 @@ internal fun DuplicateScanScopeScreen(
                         TextButton({focusedKey=null;filter=""}){Text("Все папки")}
                     }
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(if(filter.isBlank()&&focusedKey==null)"Папки: $folderCount" else "Найдено: $matchedFolderCount из $folderCount папок",
+                        Text(if(filter.isBlank()&&focusedKey==null)"Папки: $folderCount" else "Найдено: ${RussianQuantity.FOLDER.ratio(matchedFolderCount.toLong(),folderCount.toLong())}",
                             modifier = Modifier.weight(1f).testTag("scope-folder-count"),
                             style = MaterialTheme.typography.bodySmall)
                         if(focusedKey==null)TextButton({

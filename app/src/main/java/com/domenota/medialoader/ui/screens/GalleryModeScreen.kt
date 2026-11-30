@@ -1,5 +1,7 @@
 package com.domenota.medialoader.ui.screens
 
+import com.domenota.medialoader.core.model.RussianQuantity
+
 import com.domenota.medialoader.ui.model.displayFileName
 import com.domenota.medialoader.ui.components.AppNotice
 import androidx.compose.foundation.border
@@ -783,7 +785,7 @@ internal fun GalleryModeScreen(
                                 Column(Modifier.weight(1f)) {
                                     Text(when(date) { today -> "Сегодня"; today.minusDays(1) -> "Вчера"; else -> date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)) },
                                         fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                    Text(if (selectedInDay > 0) "${selectedInDay}/${rows.size} выбрано" else "${rows.size} файлов",
+                                    Text(if (selectedInDay > 0) "${selectedInDay}/${rows.size} выбрано" else RussianQuantity.FILE.count(rows.size),
                                         fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 TextButton(
@@ -887,9 +889,9 @@ internal fun GalleryModeScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(if (includeContents)
-                        "В альбоме «${album.name}» ${albumRows.size} файлов. Они будут перемещены в корзину и смогут быть восстановлены."
+                        "В альбоме «${album.name}» ${RussianQuantity.FILE.count(albumRows.size)}. Содержимое будет перемещено в корзину с возможностью восстановления."
                     else if (appFolder) "Альбом «${album.name}» будет удалён из MediaLoader. Файлы сохранятся в «Медиа»."
-                    else "Чтобы убрать альбом «${album.name}», перемести его ${albumRows.size} файлов в другую папку телефона. Папку можно выбрать следующим шагом.")
+                    else "Чтобы убрать альбом «${album.name}», перемести его ${RussianQuantity.FILE.count(albumRows.size)} в другую папку телефона. Папку можно выбрать следующим шагом.")
                     if (albumRows.isNotEmpty() && (if (appFolder) onTrashFolderContents != null else onTrashDeviceAlbum != null)) {
                         val mark = if (includeContents) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(includeContents, role = Role.Checkbox, onValueChange = { includeContents = it }),
@@ -1025,7 +1027,7 @@ private fun GalleryAlbumCell(
         }
         Text(album.name, Modifier.padding(top = 8.dp), fontSize = 13.sp,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(if (visibilityPending) "Перенос не завершён" else "${album.count} файлов", fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        Text(if (visibilityPending) "Перенос не завершён" else RussianQuantity.FILE.count(album.count), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(album.origin, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
             color = MaterialTheme.colorScheme.onSurfaceVariant)

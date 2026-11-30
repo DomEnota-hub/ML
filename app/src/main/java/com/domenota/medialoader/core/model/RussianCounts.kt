@@ -1,18 +1,47 @@
 package com.domenota.medialoader.core.model
 
-/** Shared Russian count labels, including 11–14 regardless of the last digit. */
-object RussianCounts {
-    private fun count(n:Int,one:String,few:String,many:String):String {
+/** The single Russian quantity policy for UI and notification text. */
+internal enum class RussianQuantity(val one:String,val few:String,val many:String,val genitiveOne:String) {
+    FILE("файл","файла","файлов","файла"),
+    TRACK("трек","трека","треков","трека"),
+    PHOTO("фото","фото","фото","фото"),
+    GROUP("группа","группы","групп","группы"),
+    ERROR("ошибка","ошибки","ошибок","ошибки"),
+    CATEGORY("категория","категории","категорий","категории"),
+    TYPE("тип","типа","типов","типа"),
+    TASK("задача","задачи","задач","задачи"),
+    DAY("день","дня","дней","дня"),
+    IMAGE("изображение","изображения","изображений","изображения"),
+    FOLDER("папка","папки","папок","папки"),
+    LINK("ссылка","ссылки","ссылок","ссылки"),
+    PUBLICATION("публикация","публикации","публикаций","публикации");
+    fun form(n:Long):String {
         require(n>=0)
-        val noun=when {
-            n%100 in 11..14 -> many
-            n%10==1 -> one
-            n%10 in 2..4 -> few
-            else -> many
+        return when {
+            n%100 in 11L..14L->many
+            n%10==1L->one
+            n%10 in 2L..4L->few
+            else->many
         }
-        return "$n $noun"
     }
-    fun files(n:Int)=count(n,"файл","файла","файлов")
-    fun tracks(n:Int)=count(n,"трек","трека","треков")
-    fun links(n:Int)=count(n,"ссылка","ссылки","ссылок")
+    fun singular(n:Long):Boolean {
+        require(n>=0)
+        return n%10==1L&&n%100!=11L
+    }
+    fun count(n:Long)="$n ${form(n)}"
+    fun count(n:Int)=count(n.toLong())
+    fun genitive(n:Long)="$n ${if(singular(n))genitiveOne else many}"
+    fun genitive(n:Int)=genitive(n.toLong())
+    fun ratio(done:Long,total:Long)="$done из ${genitive(total)}"
+    fun ratio(done:Int,total:Int)=ratio(done.toLong(),total.toLong())
+    fun action(n:Long,singularVerb:String,pluralVerb:String)="${if(singular(n))singularVerb else pluralVerb} ${count(n)}"
+    fun action(n:Int,singularVerb:String,pluralVerb:String)=action(n.toLong(),singularVerb,pluralVerb)
+}
+
+/** Existing public count-label API delegates to the same rules as task notifications. */
+object RussianCounts {
+    fun files(n:Int)=RussianQuantity.FILE.count(n)
+    fun files(n:Long)=RussianQuantity.FILE.count(n)
+    fun tracks(n:Int)=RussianQuantity.TRACK.count(n)
+    fun links(n:Int)=RussianQuantity.LINK.count(n)
 }

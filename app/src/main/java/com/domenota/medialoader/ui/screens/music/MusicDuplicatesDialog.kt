@@ -551,7 +551,7 @@ internal fun MusicDuplicatesDialog(rows: List<DownloadEntity>, linkedIds: Set<St
                             color=MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(visualMusicGroupLabel(groups.size),style=MaterialTheme.typography.titleLarge,
                             color=musicPlaybackAccent)
-                        Text("$fileCount файлов",style=MaterialTheme.typography.bodySmall,
+                        Text(RussianCounts.files(fileCount),style=MaterialTheme.typography.bodySmall,
                             color=MaterialTheme.colorScheme.onSurfaceVariant)
                     }else{
                         Text("Область поиска: ${partial?.scopeLabel ?: DuplicateFolderScope.label(selectedScope)}",

@@ -1,5 +1,7 @@
 package com.domenota.medialoader.ui.screens
 
+import com.domenota.medialoader.core.model.RussianQuantity
+
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
@@ -271,7 +273,7 @@ internal fun VaultScreen(access:PrivateAccessManager,onBack:()->Unit,recoveryOnl
     if(state.unlocked && pendingSelection!=null) AlertDialog(
         onDismissRequest={pendingSelection=null},
         title={Text("Добавить в Сейф?")},
-        text={Text("Выбрано ${pendingSelection!!.size} файлов. Сначала ML создаст защищённые копии. Для полного скрытия понадобится отдельно подтвердить удаление публичных оригиналов.")},
+        text={Text("${RussianQuantity.FILE.action(pendingSelection!!.size,"Выбран","Выбрано")}. Сначала ML создаст защищённые копии. Для полного скрытия понадобится отдельно подтвердить удаление публичных оригиналов.")},
         confirmButton={TextButton(onClick={
             val selected=pendingSelection.orEmpty()
             pendingSelection=null

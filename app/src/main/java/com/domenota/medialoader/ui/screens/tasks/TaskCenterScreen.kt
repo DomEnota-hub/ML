@@ -221,7 +221,7 @@ internal fun TaskCenterContent(tasks:List<TaskSnapshot>,live:List<TaskSnapshot>,
                     val unknown=section.kinds.any{TaskCenterPresentation.owner(it) !in known && liveKinds[it].isNullOrEmpty()}
                     val summary=buildList {
                         if(running>0)add("$running в работе")
-                        if(pending>0)add("$pending ожидает")
+                        if(pending>0)add("$pending в ожидании")
                         if(sleeping>0)add("$sleeping на паузе")
                     }.joinToString(", ").ifBlank{if(unknown)"Состояние неизвестно" else "Нет задач"}
                     val color=sectionColor(section)
@@ -234,7 +234,7 @@ internal fun TaskCenterContent(tasks:List<TaskSnapshot>,live:List<TaskSnapshot>,
                                 Column(Modifier.weight(1f)){
                                     Text(section.label,style=MaterialTheme.typography.titleMedium)
                                     Text(summary,style=MaterialTheme.typography.labelSmall,color=when{running>0->statusColor(TaskStatus.RUNNING);pending>0->statusColor(TaskStatus.WAITING);else->MaterialTheme.colorScheme.onSurfaceVariant})
-                                    if(!opened&&section==TaskSection.MUSIC)TaskCenterPresentation.latestConfirmed(tasks,TaskKind.WAVEFORM)?.details?.outcomes?.let{last->Text("Последний проход: "+last.checked+" проверено · "+last.cached+" в кэше · "+last.skipped+" пропущено · "+last.failed+" ошибок",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
+                                    if(!opened&&section==TaskSection.MUSIC)TaskCenterPresentation.latestConfirmed(tasks,TaskKind.WAVEFORM)?.details?.outcomes?.let{last->Text("Последний проход: "+last.checked+" проверено · "+last.cached+" в кэше · "+last.skipped+" пропущено · "+RussianQuantity.ERROR.count(last.failed),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
                                 }
                                 Icon(if(opened)Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,if(opened)"Свернуть" else "Развернуть",tint=MaterialTheme.colorScheme.onSurfaceVariant)
                             }

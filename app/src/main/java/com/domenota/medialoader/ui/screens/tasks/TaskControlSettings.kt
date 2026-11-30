@@ -138,7 +138,7 @@ private val serviceChannels=listOf(
                         ControlLink("Фоновые процессы","Звуковые волны: ${waveform.mode.label}",Icons.Rounded.Tune){go(ControlPage.PROCESSES)}
                         HorizontalDivider()
                         val count=enabledCount(PushTopic.entries)
-                        ControlLink("Уведомления телефона",when{!allowed->"Запрещено Android";!push.enabled->"Необязательные уведомления отключены";else->if(count==0)"Нет разрешённых категорий" else "Разрешено ${RussianQuantity.CATEGORY.count(count)}"},Icons.Rounded.Notifications){go(ControlPage.PUSH)}
+                        ControlLink("Уведомления телефона",when{!allowed->"Запрещено Android";!push.enabled->"Необязательные уведомления отключены";else->if(count==0)"Нет разрешённых категорий" else RussianQuantity.CATEGORY.action(count,"Разрешена","Разрешено")},Icons.Rounded.Notifications){go(ControlPage.PUSH)}
                     } }
                     item { ControlGroup("История") {
                         Box {
