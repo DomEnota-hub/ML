@@ -55,7 +55,7 @@ class LibraryReturnNavigationTest {
                     Column{
                         Text("Вкладка: $tab")
                         Button({tab++}){Text("Сменить вкладку")}
-                        Button({openDrawerDownloads(nav)}){Text("Загрузки")}
+                        Button({navigateBottomTab(nav,AppDestination.Downloads,false,{})}){Text("Загрузки")}
                     }
                 }
                 composable(AppDestination.Downloads.route){
@@ -63,7 +63,15 @@ class LibraryReturnNavigationTest {
                     Column{
                         Text("Фильтр: $filter")
                         Button({filter++}){Text("Изменить фильтр")}
-                        Button({returnDrawerHome(nav)}){Text("Главная")}
+                        Button({navigateBottomTab(nav,AppDestination.Home,false,{})}){Text("Главная")}
+                        Button({nav.navigate(AppDestination.Settings.route)}){Text("Открыть журнал")}
+                    }
+                }
+                composable(AppDestination.Settings.route){
+                    Column{
+                        Text("Журнал")
+                        Button({navigateBottomTab(nav,AppDestination.Home,false,{})}){Text("Главная")}
+                        Button({navigateBottomTab(nav,AppDestination.Downloads,false,{})}){Text("Загрузки")}
                     }
                 }
             }
@@ -72,10 +80,16 @@ class LibraryReturnNavigationTest {
         compose.onNodeWithText("Загрузки").performClick()
         compose.onNodeWithText("Изменить фильтр").performClick()
         repeat(2){
+            compose.onNodeWithText("Открыть журнал").performClick()
+            compose.onNodeWithText("Журнал").assertExists()
             compose.onNodeWithText("Главная").performClick()
             compose.onNodeWithText("Вкладка: 1").assertExists()
             compose.onNodeWithText("Загрузки").performClick()
             compose.onNodeWithText("Фильтр: 1").assertExists()
+            compose.onNodeWithText("Журнал").assertDoesNotExist()
         }
+        compose.onNodeWithText("Открыть журнал").performClick()
+        compose.onNodeWithText("Загрузки").performClick()
+        compose.onNodeWithText("Фильтр: 1").assertExists()
     }
 }

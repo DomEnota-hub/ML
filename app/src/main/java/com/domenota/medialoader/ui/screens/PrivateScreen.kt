@@ -212,10 +212,6 @@ fun PrivateScreen(
                 }
             }
         }
-        if(diagnostic.active)Text(
-            if(diagnostic.screenshots&&android.os.Build.VERSION.SDK_INT>=33) "Диагностика · скриншоты разрешены после разблокировки"
-            else "Диагностика · скриншоты защищены",
-            Modifier.padding(horizontal=16.dp,vertical=2.dp),style=MaterialTheme.typography.bodySmall)
         when {
             externalBusy && state.mode != PrivateAccessMode.UNCONFIGURED -> Column(
                 Modifier.weight(1f).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,

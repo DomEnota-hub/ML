@@ -157,7 +157,6 @@ import com.domenota.medialoader.ui.model.toPreviewUi
 import com.domenota.medialoader.ui.model.toUi
 import com.domenota.medialoader.ui.navigation.ViewerQueueCache
 import com.domenota.medialoader.ui.navigation.AppDestination
-import com.domenota.medialoader.ui.navigation.BottomTabPolicy
 import com.domenota.medialoader.ui.navigation.BROWSER_ROUTE
 import com.domenota.medialoader.ui.navigation.PREVIEW_ROUTE
 import com.domenota.medialoader.ui.navigation.BULK_ROUTE
@@ -3924,17 +3923,18 @@ fun MediaLoaderApp(
                             NavigationBarItem(
                                 selected = currentRoute == destination.route,
                                 onClick = {
-                                    if (appMode != AppMode.DOWNLOADER && destination == AppDestination.Home) {
-                                        com.domenota.medialoader.ui.navigation.returnToLibrary(navController)
-                                    } else if (BottomTabPolicy.shouldScrollDownloadsToTop(
-                                            currentRoute, destination)) {
-                                        downloadsScrollToTopRequest++
+                                    val operation = AppLog.newOperationId("bottom-tab")
+                                    val before = navController.currentDestination?.route
+                                    AppLog.d("Navigation", "BOTTOM_TAB_REQUEST op=$operation from=$before target=${destination.route} mode=$appMode focused=$drawerWindowFocused privateMoveBusy=$privateMoveBusy")
+                                    com.domenota.medialoader.ui.navigation.navigateBottomTab(
+                                        navController, destination, appMode != AppMode.DOWNLOADER,
+                                        onDownloadsTop = { downloadsScrollToTopRequest++ },
+                                    )
+                                    val after = navController.currentDestination?.route
+                                    if (after != destination.route) {
+                                        AppLog.w("Navigation", "BOTTOM_TAB_MISMATCH op=$operation target=${destination.route} actual=$after")
                                     } else {
-                                        navController.navigate(destination.route) {
-                                            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                                            launchSingleTop = true
-                                            restoreState = true
-                                        }
+                                        AppLog.d("Navigation", "BOTTOM_TAB_RESULT op=$operation actual=$after")
                                     }
                                 },
                                 icon = { Icon(imageVector = destinationIcon, contentDescription = destinationLabel) },

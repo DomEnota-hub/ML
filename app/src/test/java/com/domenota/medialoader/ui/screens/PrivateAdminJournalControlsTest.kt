@@ -50,6 +50,8 @@ class PrivateAdminJournalControlsTest {
             compose.onNodeWithTag("private-admin-screenshots").assertIsOff().performClick()
             compose.runOnIdle{assertTrue(privateDiagnosticSession.state.value.screenshots)}
             compose.onNodeWithText("Автоматически отключать в фоне").assertDoesNotExist()
+            compose.onNodeWithText("До ручного отключения",substring=true).assertDoesNotExist()
+            compose.onNodeWithText("Скриншоты — только",substring=true).assertDoesNotExist()
             compose.runOnIdle{
                 assertTrue(privateDiagnosticSession.state.value.detailed)
                 privateDiagnosticSession.record(PrivateDiagnosticEvent.RESTORE,count=1,elapsedMs=20)

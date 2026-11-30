@@ -498,6 +498,7 @@ fun SettingsScreen(
         }
     }
     LaunchedEffect(logsDialog,developerVisible){
+        AppLog.d("Navigation","JOURNAL_SURFACE open=${logsDialog && developerVisible}")
         if(logsDialog && developerVisible)refreshAppLog()
     }
     // A former persisted switch is no longer a separate visibility gate.

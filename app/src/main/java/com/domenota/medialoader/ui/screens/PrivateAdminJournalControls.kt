@@ -109,10 +109,6 @@ internal fun PrivateAdminJournalControls(codeOpen:Boolean,onCloseCode:()->Unit) 
             if(expanded){
                 AdminSwitch("Расширенный журнал личного",state.detailed,privateDiagnosticSession::setDetailed,"private-admin-detail")
                 AdminSwitch("Скриншоты в личном",state.screenshots,privateDiagnosticSession::setScreenshots,"private-admin-screenshots")
-                Text("До ручного отключения или закрытия приложения. Журнал содержит имена и пути файлов.",style=MaterialTheme.typography.bodySmall)
-                Text(if(android.os.Build.VERSION.SDK_INT>=33)
-                    "Скриншоты — только в разблокированном личном. Недавние приложения защищены."
-                    else "Скриншоты личного требуют Android 13 или новее.",style=MaterialTheme.typography.bodySmall)
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                     Text("Событий: $count",Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
                     TextButton({preview=privateDiagnosticSession.export()},enabled=count>0){Text("Просмотр")}
