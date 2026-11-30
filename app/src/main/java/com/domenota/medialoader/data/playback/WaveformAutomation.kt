@@ -58,8 +58,10 @@ internal object WaveformAutomation {
         cancel(context)
         return true
     }
-    @Synchronized fun stopIfCurrent(context:Context,epoch:Long,request:String?,periodic:Boolean) {
-        if(read(context).allows(epoch,request,periodic))stop(context)
+    @Synchronized fun stopIfCurrent(context:Context,epoch:Long,request:String?,periodic:Boolean,taskId:String,operation:TaskCorrelation) {
+        if(read(context).allows(epoch,request,periodic)&&TaskCenter.registry.liveTasks.value.any{
+            it.id==taskId&&it.details?.correlation==operation&&!it.status.terminal&&TaskCommand.CANCEL in it.commands
+        })check(stop(context)){"Cannot persist waveform stop"}
     }
     private fun cancel(context:Context) {
         AudioWaveformPrecompute.cancelBulk(context)

@@ -117,7 +117,10 @@ internal object TaskNotifications {
             val manager=context.getSystemService(NotificationManager::class.java)
             manager.createNotificationChannel(NotificationChannel(CHANNEL,"Фоновые задачи",NotificationManager.IMPORTANCE_LOW))
             // Only our optional live namespace is reconciled; never touch FGS/MediaSession notices.
-            runCatching{manager.activeNotifications.filter{it.tag=="ml-task-live"}.forEach{manager.cancel(it.tag,it.id)}}
+            runCatching{manager.activeNotifications.filter{n->
+                n.notification.flags and android.app.Notification.FLAG_FOREGROUND_SERVICE==0 &&
+                    (n.tag=="ml-task-live"||n.tag?.let{it.startsWith("ml-push:")&&it.endsWith(":PROGRESS:live")}==true)
+            }.forEach{manager.cancel(it.tag,it.id)}}
             val policy=TaskPushPreferences.get(context)
             var shown=emptyMap<String,PushTopic>()
             combine(registry.liveTasks,policy.state){rows,settings->rows to settings}.sample(1000).collect{(rows,settings)->

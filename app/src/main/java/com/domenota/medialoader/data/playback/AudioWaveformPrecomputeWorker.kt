@@ -182,11 +182,12 @@ class AudioWaveformPrecomputeWorker(
             it in allowedSkips || it.substringBefore('|') in allowedRetries || it.substringBefore('|') in allowedFiles || it.substringBefore('|') in allowedHints
         }.associateByTo(hashMapOf()){it.substringBefore('|')}
         val entries=if(canResume)requireNotNull(restoredEntries) else allEntries.filter { track ->
-            WaveformRetryReceipt.eligible(manual!=null,retryOnly,periodicOrigin,
-                WaveformRetryReceipt.failed(track.key,receipts),track.alreadyPrepared(receipts))
+            val failed=WaveformRetryReceipt.failed(track.key,receipts)
+            WaveformRetryReceipt.eligible(manual!=null,retryOnly,periodicOrigin,failed,
+                manual==null&&!periodicOrigin&&!failed&&track.alreadyPrepared(receipts))
         }
         val plan=entries.mapTo(linkedSetOf()){it.key}
-        if(entries.isEmpty()&&!canResume){
+        if(entries.isEmpty()&&!canResume&&manual==null){
             if(originalReceipts!=receipts.values.toSet()&&!store.saveReceipts(receipts.values.toSet()))return Result.retry()
             if(restored!=null && !store.clear())return Result.retry()
             return if(WaveformAutomation.finish(app,epoch,manual))Result.success() else Result.retry()
@@ -201,7 +202,7 @@ class AudioWaveformPrecomputeWorker(
                 report.report(status,files=countProgress(sweep.cursor,sweep.total),errors=sweep.outcomes.failed,
                     wait=wait,stage=stage,details=sweep.details(recovered=resumed),
                     commands=if(status.terminal)emptySet() else setOf(TaskCommand.CANCEL),
-                    onCommand={command->if(command==TaskCommand.CANCEL)WaveformAutomation.stopIfCurrent(app,epoch,manual,periodicOrigin)})
+                    onCommand={command->if(command==TaskCommand.CANCEL)WaveformAutomation.stopIfCurrent(app,epoch,manual,periodicOrigin,report.taskId,sweep.token)})
             }
         }
         if(!permitted())return Result.success()

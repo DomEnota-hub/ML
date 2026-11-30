@@ -32,7 +32,8 @@ PROFILES = {
 # remain the source of exact test IDs, including isolated workers.
 PROFILES['media'] = ' '.join(dict.fromkeys(
     ' '.join(PROFILES[name] for name in ('privacy', 'storage', 'library', 'playback', 'navigation')).split()
-    + ['data.download.DownloadQueueTest']))
+    + ['data.download.DownloadQueueTest', 'data.editor.EditorExportNotificationsTest',
+       'data.share.InstagramAutoShareRetryTest', 'data.share.InstagramAutoShareSelectionTest']))
 RISK_LINT = {'archive', 'privacy', 'storage', 'media'}
 GUARDED_PROFILES = {'archive', 'privacy', 'storage', 'library', 'navigation', 'playback', 'collections', 'media'}
 DEVICE_COMPILE_PROFILES = {'archive', 'privacy', 'storage', 'editors', 'media'}
