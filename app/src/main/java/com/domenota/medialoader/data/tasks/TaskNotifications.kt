@@ -118,14 +118,16 @@ internal object TaskNotifications {
             manager.createNotificationChannel(NotificationChannel(CHANNEL,"Фоновые задачи",NotificationManager.IMPORTANCE_LOW))
             // Only our optional live namespace is reconciled; never touch FGS/MediaSession notices.
             runCatching{manager.activeNotifications.filter{it.tag=="ml-task-live"}.forEach{manager.cancel(it.tag,it.id)}}
-            var shown=emptySet<String>()
-            combine(registry.liveTasks,TaskHistoryStore.settings){rows,settings->rows to settings.notifications}.sample(1000).collect{(rows,enabled)->
-                val live=if(enabled&&canPost(context))rows.filter{it.kind in ownKinds&&!it.idle&&!it.status.terminal} else emptyList()
-                val ids=live.mapTo(hashSetOf()){it.id}
-                (shown-ids).forEach{manager.cancel("ml-task-live",it.hashCode())}
+            val policy=TaskPushPreferences.get(context)
+            var shown=emptyMap<String,PushTopic>()
+            combine(registry.liveTasks,policy.state){rows,settings->rows to settings}.sample(1000).collect{(rows,settings)->
+                val live=rows.filter{it.kind in ownKinds&&!it.idle&&!it.status.terminal&&settings.allows(PushTopic.from(it.kind),PushEvent.PROGRESS)}
+                val ids=live.associate{it.id to PushTopic.from(it.kind)}
+                shown.filterKeys{it !in ids}.forEach{(id,topic)->policy.cancel(topic,"live",id.hashCode())}
                 for(row in live)runCatching {
-                    manager.notify("ml-task-live",row.id.hashCode(),apply(context,NotificationCompat.Builder(context,CHANNEL),row)
-                        .setOngoing(row.active).setAutoCancel(!row.active).build())
+                    policy.post(PushTopic.from(row.kind),PushEvent.PROGRESS,"live",row.id.hashCode(),
+                        apply(context,NotificationCompat.Builder(context,CHANNEL),row)
+                            .setOngoing(row.active).setAutoCancel(!row.active).build())
                 }
                 shown=ids
             }

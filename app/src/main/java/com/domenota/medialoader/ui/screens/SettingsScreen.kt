@@ -340,6 +340,7 @@ fun SettingsScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 systemNotificationsAllowed = allowed()
+                notificationsEnabled = prefs.getBoolean("notifications", true)
                 mediaManagementGranted = MediaWriteAccess.ready(context)
                 instagramMediaVerified = MediaRepository.get(context).sessions.hasWorkingMediaSession()
                 onRefreshInstagramSession()
@@ -1046,7 +1047,7 @@ fun SettingsScreen(
             }
             GroupDivider()
             SettingRow(Icons.Rounded.Notifications, "Уведомления",
-                if (!systemNotificationsAllowed) "Разрешить в настройках Android" else "О завершении загрузок",
+                if (!systemNotificationsAllowed) "Разрешить в настройках Android" else "Необязательные уведомления приложения",
                 grouped = true, nested = true, iconTone = SettingIconTone.NOTIFICATIONS,
                 onClick = {
                     if (notificationsEnabled && systemNotificationsAllowed) {

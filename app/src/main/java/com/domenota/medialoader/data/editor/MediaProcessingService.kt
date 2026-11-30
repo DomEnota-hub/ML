@@ -104,13 +104,16 @@ class MediaProcessingService : Service() {
         stopForeground(STOP_FOREGROUND_REMOVE)
 
         if (state.completedItemId != null || state.message != null) {
-            val manager = getSystemService(NotificationManager::class.java)
-            runCatching {
-                manager.notify(
-                    NOTIFICATION_ID,
-                    completionNotification(state),
-                )
+            val topic=if(state.notificationTotal!=null)com.domenota.medialoader.data.tasks.PushTopic.BATCH_EDIT else com.domenota.medialoader.data.tasks.PushTopic.EXPORT
+            val event=when(state.notificationOutcome ?: if(state.completedItemId!=null)EditorExportOutcome.COMPLETE else EditorExportOutcome.FAILED){
+                EditorExportOutcome.COMPLETE->com.domenota.medialoader.data.tasks.PushEvent.SUCCESS
+                EditorExportOutcome.PARTIAL,EditorExportOutcome.FAILED->com.domenota.medialoader.data.tasks.PushEvent.ERROR
+                EditorExportOutcome.CANCELLED->com.domenota.medialoader.data.tasks.PushEvent.CANCEL
             }
+            val policy=com.domenota.medialoader.data.tasks.TaskPushPreferences.get(this)
+            val previous=if(topic==com.domenota.medialoader.data.tasks.PushTopic.EXPORT)com.domenota.medialoader.data.tasks.PushTopic.BATCH_EDIT else com.domenota.medialoader.data.tasks.PushTopic.EXPORT
+            policy.cancel(previous,"export",NOTIFICATION_ID)
+            policy.post(topic,event,"export",NOTIFICATION_ID,completionNotification(state))
         }
         stopSelf()
     }

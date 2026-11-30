@@ -240,7 +240,9 @@ class MusicDuplicateScanService : Service() {
     }
     private fun notifyAllowed(id: Int, notification: Notification) {
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this,Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
-        runCatching { manager.notify(id,notification) }
+        if(id==DONE_ID)com.domenota.medialoader.data.tasks.TaskPushPreferences.get(this).post(
+            com.domenota.medialoader.data.tasks.PushTopic.AUDIO_DUPLICATES,com.domenota.medialoader.data.tasks.PushEvent.SUCCESS,"duplicate",id,notification)
+        else runCatching { manager.notify(id,notification) }
     }
     private fun notificationBase(): NotificationCompat.Builder {
         val launch = Intent(this,MainActivity::class.java).setAction(DuplicateBackgroundScan.OPEN_ACTION)

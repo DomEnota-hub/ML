@@ -1,17 +1,16 @@
 package com.domenota.medialoader.data.share
 
-import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import androidx.core.app.NotificationCompat
-import androidx.core.app.NotificationManagerCompat
-import androidx.core.content.ContextCompat
+import com.domenota.medialoader.data.tasks.PushEvent
+import com.domenota.medialoader.data.tasks.PushTopic
+import com.domenota.medialoader.data.tasks.TaskPushPreferences
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.NetworkType
@@ -56,14 +55,14 @@ class InstagramAutoShareWorker(context: Context, params: WorkerParameters) :
                 is AutomaticShareResolution.Ready -> resolution.value
                 is AutomaticShareResolution.Retry -> {
                     AppLog.w("Share", "Instagram analysis deferred · attempt=${runAttemptCount + 1}/5", resolution.error)
-                    notifications.show("Загрузка отложена",
+                    notifications.show(PushEvent.PROGRESS,"Загрузка отложена",
                         "Нет связи с Instagram. Повторим автоматически при доступной сети (попытка ${runAttemptCount + 2} из 5)")
                     return Result.retry()
                 }
             }
             val visuals = InstagramAutoShareSelection.visuals(resolved)
             if (visuals.isEmpty()) {
-                notifications.show("Не удалось загрузить", "В публикации не найдены доступные фото или видео")
+                notifications.show(PushEvent.ERROR,"Не удалось загрузить", "В публикации не найдены доступные фото или видео")
                 return Result.failure()
             }
 
@@ -73,7 +72,7 @@ class InstagramAutoShareWorker(context: Context, params: WorkerParameters) :
             }
             if (unseen.isEmpty()) {
                 AppLog.i("Share", "Instagram publication already saved; no queue created")
-                notifications.show("Файлы уже сохранены", "Новых фото и видео нет")
+                notifications.show(PushEvent.SUCCESS,"Файлы уже сохранены", "Новых фото и видео нет")
                 return Result.success()
             }
 
@@ -120,7 +119,7 @@ class InstagramAutoShareWorker(context: Context, params: WorkerParameters) :
                     "Не удалось соединиться с Instagram. Отправьте ссылку повторно после восстановления связи"
                 else "Проверь соединение, ссылку и доступ к папке"
             }
-            notifications.show("Не удалось загрузить", description)
+            notifications.show(PushEvent.ERROR,"Не удалось загрузить", description)
             return Result.failure()
         }
     }
@@ -163,7 +162,7 @@ class InstagramAutoShareWorker(context: Context, params: WorkerParameters) :
             val connectivity = context.getSystemService(ConnectivityManager::class.java)
             val capabilities = connectivity.getNetworkCapabilities(connectivity.activeNetwork)
             if (capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) != true) {
-                ShareNotifications(context).show("Ожидание сети",
+                ShareNotifications(context).show(PushEvent.PROGRESS,"Ожидание сети",
                     "Ссылка сохранена. Загрузка начнётся автоматически, когда появится подключение")
             }
             return operation
@@ -193,14 +192,7 @@ private class ShareNotifications(private val context: Context) {
             .build()
     }
 
-    fun show(title: String, description: String) {
-        // Ordinary alerts follow the user's existing notification preference.
-        if (!context.getSharedPreferences("ui", Context.MODE_PRIVATE)
-                .getBoolean("notifications", true)) return
-        if (Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
-            PackageManager.PERMISSION_GRANTED) return
-        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
-        manager.notify(18_212, build(title, description, ongoing = false))
+    fun show(event:PushEvent,title: String, description: String) {
+        TaskPushPreferences.get(context).post(PushTopic.IG_SHARE,event,"share",18_212,build(title,description,ongoing=false))
     }
 }

@@ -104,14 +104,14 @@ internal object TaskHistoryStore {
         return indexingWait(s,localChargeOnly,charging,powerSave)
     }
     private fun notifyCompletion(context: Context,row:TaskSnapshot) {
-        if(!settings.value.notifications || !TaskNotifications.completionOwned(row.kind,row.status))return
+        if(!TaskNotifications.completionOwned(row.kind,row.status))return
         if(Build.VERSION.SDK_INT>=33 && context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)return
         runCatching {
             val manager=context.getSystemService(NotificationManager::class.java)
             val channel="task-center-completion"
             manager.createNotificationChannel(NotificationChannel(channel,"Завершение задач",NotificationManager.IMPORTANCE_DEFAULT))
             val (tag,id)=TaskNotifications.completionAddress(row)
-            manager.notify(tag,id,TaskNotifications.apply(context,
+            TaskPushPreferences.get(context).post(PushTopic.from(row.kind),PushEvent.from(row.status),tag,id,TaskNotifications.apply(context,
                 androidx.core.app.NotificationCompat.Builder(context,channel),row,actions=false)
                 .setAutoCancel(true).build())
         }

@@ -3,22 +3,22 @@ package com.domenota.medialoader.data.download
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
-import com.domenota.medialoader.MainActivity
 import com.domenota.medialoader.core.database.DownloadEntity
 import com.domenota.medialoader.core.model.DownloadState
+import com.domenota.medialoader.data.tasks.*
 
 /** One quiet progress notification per queue batch, independent of file names. */
 class DownloadNotifier(private val context: Context) {
     fun update(batchId: String, items: List<DownloadEntity>) {
-        if (items.isEmpty() || !context.getSharedPreferences("ui", 0).getBoolean("notifications", true)) return
+        val topic=PushTopic.fromBatch(batchId)
+        val policy=TaskPushPreferences.get(context)
+        if (items.isEmpty()) { policy.cancel(topic,"batch",batchId.hashCode());return }
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context,
                 Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         val manager = NotificationManagerCompat.from(context)
@@ -33,7 +33,7 @@ class DownloadNotifier(private val context: Context) {
             (it.state == DownloadState.QUEUED && it.networkWait == null) }
         // The foreground owner already shows active queue progress. Keep only the distinct terminal batch result.
         if(active && ForegroundServiceObservation.isForegroundObserved()){
-            manager.cancel(batchId.hashCode());return
+            policy.cancel(topic,"batch",batchId.hashCode());return
         }
         val failed=items.count{it.state==DownloadState.FAILED}
         val cancelled=items.count{it.state==DownloadState.CANCELLED}
@@ -53,7 +53,8 @@ class DownloadNotifier(private val context: Context) {
             .setOnlyAlertOnce(true).setOngoing(active).setAutoCancel(!active)
             .setContentIntent(com.domenota.medialoader.data.tasks.TaskNotifications.open(context,row?.id))
         val notice=builder.build()
-        runCatching { manager.notify(batchId.hashCode(), notice) }
+        val event=when{active->PushEvent.PROGRESS;failed>0->PushEvent.ERROR;cancelled>0&&completed==0->PushEvent.CANCEL;cancelled>0->PushEvent.ERROR;else->PushEvent.SUCCESS}
+        policy.post(topic,event,"batch",batchId.hashCode(),notice)
     }
 
     private companion object { const val CHANNEL = "download_batches" }
