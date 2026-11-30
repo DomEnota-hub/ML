@@ -69,6 +69,7 @@ internal object StructuredLogExplanation {
         "Perf" to "Производительность", "Library" to "Медиатека", "OCR" to "Распознавание текста",
         "GallerySearch" to "Поиск в галерее", "PhotoOCR" to "Распознавание текста",
         "ProcessExit" to "Система", "Audio" to "Музыка", "AudioRoute" to "Музыка",
+        "PrivateMove" to "Личное",
         "AudioWaveform" to "Звуковые волны", "AudioReplace" to "Музыка",
         "MusicCompare" to "Дубликаты музыки", "MusicDuplicates" to "Дубликаты музыки",
         "DuplicateScanMetrics" to "Поиск дубликатов", "DuplicateUI" to "Поиск дубликатов",
@@ -206,9 +207,19 @@ internal object StructuredLogExplanation {
                 "PLAYER_RELEASE_FINISHED" -> join("Завершена операция освобождения видеоплеера", f.bool("success", "Успешно", "Не подтверждено"), metric("durationMs", "Длительность", " мс"))
                 else -> null
             }
-            "Viewer" -> exact("Opened" to "Открыт просмотр медиафайла.", "Closed" to "Просмотр медиафайла закрыт.")
+            "Viewer" -> exact(
+                "Opened" to "Открыт просмотр медиафайла.",
+                "Closed" to "Просмотр медиафайла закрыт.",
+                "OPEN_REJECTED" to "Открытие медиафайла отклонено: файл недоступен или не подтверждён.",
+            )
             "FloatingVideo" -> exact("Floating window closed" to "Плавающее окно видео закрыто.")
-            "Audio" -> exact("Playback failed" to "Не удалось воспроизвести аудиозапись.")
+            "Audio" -> exact(
+                "Playback failed" to "Не удалось воспроизвести аудиозапись.",
+                "PLAYLIST_START" to "Начато воспроизведение состава плейлиста.",
+                "PLAYLIST_QUEUE" to "Состав плейлиста передан в очередь воспроизведения.",
+                "Manual skip" to "Выполнен ручной переход между композициями.",
+            )
+            "PrivateMove" -> if (key == "BATCH") "Завершён пакетный перенос файлов в «Личное»." else null
             "AudioRoute" -> if (event == "Preview route") join("Подготовлен способ предварительного воспроизведения", metric("embedded", "Встроенных"), metric("separate", "Отдельных")) else null
             "AudioReplace" -> if (event.startsWith("MediaStore metadata not confirmed;")) "Метаданные Android не подтверждены; проверенные данные распознавания и история сохранены." else null
             "Editor" -> exact("Audio edit failed" to "Обработка аудио в редакторе не выполнена.")
