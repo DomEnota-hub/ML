@@ -6,6 +6,8 @@ import android.content.Intent
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -41,8 +43,8 @@ import kotlinx.coroutines.withContext
 
 internal enum class ControlPage(val label:String) {
     ROOT("Настройки Центра задач"), PROCESSES("Фоновые процессы"), WAVE("Звуковые волны"),
-    RECOGNITION("Распознавание музыки"), PUSH("Уведомления телефона"), CHANNELS("Служебные уведомления"), PREVIEW("Предпросмотр шторки");
-    fun parent()=when(this){WAVE,RECOGNITION->PROCESSES;CHANNELS,PREVIEW->PUSH;else->ROOT}
+    RECOGNITION("Распознавание музыки"), PUSH("Уведомления телефона"), CHANNELS("Служебные уведомления");
+    fun parent()=when(this){WAVE,RECOGNITION->PROCESSES;CHANNELS->PUSH;else->ROOT}
 }
 private fun recognitionLabel(mode:MusicRecognitionMode)=when(mode){MusicRecognitionMode.AUTO->"Автоматически";MusicRecognitionMode.MANUAL->"Только вручную";MusicRecognitionMode.OFF->"Выключено"}
 private fun systemAllowed(context:Context)=TaskNotifications.canPost(context)&&NotificationManagerCompat.from(context).areNotificationsEnabled()
@@ -82,7 +84,7 @@ private val serviceChannels=listOf(
     val loudness=remember(app){MusicLoudnessPreferences.get(app)}
     val loudnessEnabled by loudness.enabled.collectAsStateWithLifecycle()
     var pageName by rememberSaveable{mutableStateOf(initialPage.name)}
-    val page=ControlPage.valueOf(pageName)
+    val page=ControlPage.entries.firstOrNull{it.name==pageName}?:ControlPage.PUSH
     fun go(next:ControlPage){pageName=next.name}
     fun back(){if(page==ControlPage.ROOT)onClose() else go(page.parent())}
     BackHandler(enabled=page!=ControlPage.ROOT){back()}
@@ -110,6 +112,12 @@ private val serviceChannels=listOf(
         owner.lifecycle.addObserver(observer)
         onDispose{owner.lifecycle.removeObserver(observer)}
     }
+    val blockedChannels=remember(context,channelRevision) {
+        val manager=context.getSystemService(NotificationManager::class.java)
+        manager.notificationChannels.filter{it.importance==NotificationManager.IMPORTANCE_NONE}.map{it.id}.toSet()
+    }
+    fun available(topic:PushTopic,event:PushEvent)=push.available(topic,event,allowed,blockedChannels)
+    fun enabledCount(topics:List<PushTopic>)=topics.count{topic->PushEvent.entries.any{available(topic,it)}}
     var openGroups by rememberSaveable{mutableStateOf(arrayListOf(TaskSection.MUSIC.name))}
     var openTopics by rememberSaveable{mutableStateOf(arrayListOf(PushTopic.WAVEFORM.name))}
     var confirm by remember{mutableStateOf(false)}
@@ -129,12 +137,8 @@ private val serviceChannels=listOf(
                     item { ControlGroup("Управление задачами") {
                         ControlLink("Фоновые процессы","Звуковые волны: ${waveform.mode.label}",Icons.Rounded.Tune){go(ControlPage.PROCESSES)}
                         HorizontalDivider()
-                        val count=PushTopic.entries.count{topic->PushEvent.entries.any{push.configured(topic,it)}}
-                        ControlLink("Уведомления телефона",when{!allowed->"Запрещено Android";!push.enabled->"Необязательные уведомления отключены";else->"Разрешено категорий: $count"},Icons.Rounded.Notifications){go(ControlPage.PUSH)}
-                    } }
-                    item { ControlGroup("Текущие параметры") {
-                        if(ocr!=null){ControlSwitch("OCR только при зарядке","Условие фоновой индексации",value.charging||ocr.chargeOnly,enabled=!value.charging,onChange=ocr::updateChargeOnly);HorizontalDivider()}
-                        ControlSwitch("Учитывать энергосбережение","Для автоматических задач",value.batterySaver){TaskHistoryStore.update(value.copy(batterySaver=it))}
+                        val count=enabledCount(PushTopic.entries)
+                        ControlLink("Уведомления телефона",when{!allowed->"Запрещено Android";!push.enabled->"Необязательные уведомления отключены";else->if(count==0)"Нет разрешённых категорий" else "Разрешено ${RussianQuantity.CATEGORY.count(count)}"},Icons.Rounded.Notifications){go(ControlPage.PUSH)}
                     } }
                     item { ControlGroup("История") {
                         Box {
@@ -144,35 +148,33 @@ private val serviceChannels=listOf(
                             }
                         }
                         HorizontalDivider()
-                        TextButton({confirm=true}){Text("Очистить историю задач",color=MaterialTheme.colorScheme.error)}
+                        Row(Modifier.fillMaxWidth().clickable(role=Role.Button){confirm=true}.heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){Text("Очистить историю задач",color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.labelLarge)}
                     } }
                 }
                 ControlPage.PROCESSES->{
                     item { ControlGroup("Музыка") {
                         ControlLink("Генерация звуковых волн",waveform.mode.label,Icons.Rounded.GraphicEq){go(ControlPage.WAVE)}
-                        HorizontalDivider();ControlSwitch("Выравнивание громкости","Текущий и следующий трек",loudnessEnabled,onChange=loudness::setEnabled)
-                        HorizontalDivider();ControlLink("Распознавание музыки (Shazam)",recognitionLabel(recognitionMode)){go(ControlPage.RECOGNITION)}
-                        HorizontalDivider();ControlText("Дубликаты музыки и тексты песен","По твоей команде")
+                        HorizontalDivider();ControlSwitch("Выравнивание громкости","Текущий и следующий трек",loudnessEnabled,icon=Icons.Rounded.VolumeUp,onChange=loudness::setEnabled)
+                        HorizontalDivider();ControlLink("Распознавание музыки (Shazam)",recognitionLabel(recognitionMode),Icons.Rounded.MusicNote){go(ControlPage.RECOGNITION)}
                     } }
-                    item { ControlGroup("Медиатека") {
-                        if(ocr!=null){
-                            ControlSwitch("Фоновое распознавание текста","Сохранённый индекс остаётся доступен",ocr.enabled){if(it!=ocr.enabled)ocr.toggle()}
-                            HorizontalDivider();ControlSwitch("OCR только при зарядке","Для фонового распознавания",value.charging||ocr.chargeOnly,enabled=!value.charging,onChange=ocr::updateChargeOnly)
-                            HorizontalDivider()
-                        }else ControlText("Распознавание текста","Недоступно в текущем состоянии")
-                        ControlText("Дубликаты фото и видео","По твоей команде")
+                    if(ocr!=null)item { ControlGroup("Медиатека") {
+                        ControlSwitch("Фоновое распознавание текста","Сохранённый индекс доступен",ocr.enabled,icon=Icons.Rounded.TextFields){if(it!=ocr.enabled)ocr.toggle()}
                     } }
                     item { ControlGroup("Условия фоновой работы") {
-                        ControlSwitch("Только при зарядке","OCR и автоматические звуковые волны",value.charging){TaskHistoryStore.update(value.copy(charging=it))}
-                        HorizontalDivider();ControlSwitch("Учитывать энергосбережение","Автоматические задачи ожидают условий",value.batterySaver){TaskHistoryStore.update(value.copy(batterySaver=it))}
+                        if(ocr!=null){
+                            ControlSwitch("OCR только при зарядке","",ocr.chargeOnly,icon=Icons.Rounded.BatteryChargingFull,onChange=ocr::updateChargeOnly)
+                            HorizontalDivider()
+                        }
+                        ControlSwitch("Звуковые волны только при зарядке","Автоматическая обработка",value.charging,icon=Icons.Rounded.BatteryChargingFull){TaskHistoryStore.update(value.copy(charging=it))}
+                        HorizontalDivider();ControlSwitch("Учитывать энергосбережение","Автоматические задачи",value.batterySaver,icon=Icons.Rounded.BatterySaver){TaskHistoryStore.update(value.copy(batterySaver=it))}
                     } }
-                    item { ControlHint("Обновление каталога, проверки доступа и сохранности файлов не блокируются.") }
+                    item { ControlHint("Проверки доступа, сохранности и обновление каталога не ограничиваются.") }
                 }
                 ControlPage.WAVE->{
                     item { ControlGroup("Автоматический запуск") {
                         WaveformMode.entries.forEachIndexed{index,mode->
                             if(index>0)HorizontalDivider()
-                            ControlChoice(mode.label,when(mode){WaveformMode.MANUAL->"Без запуска при открытии приложения, изменениях каталога и по таймеру";WaveformMode.CHANGED->"Только файлы без актуальной волны";WaveformMode.PERIODIC->"Проверка библиотеки каждые 6 часов"},waveform.mode==mode,!waveBusy){waveAction{WaveformAutomation.change(app,mode)}}
+                            ControlChoice(mode.label,when(mode){WaveformMode.MANUAL->"Без автоматического запуска";WaveformMode.CHANGED->"Только файлы без актуальной волны";WaveformMode.PERIODIC->"Проверка библиотеки каждые 6 часов"},waveform.mode==mode,!waveBusy){waveAction{WaveformAutomation.change(app,mode)}}
                         }
                     } }
                     item { ControlHint("Сохранённые волны остаются доступны. В открытом плеере и редакторе волна строится при необходимости.") }
@@ -194,19 +196,19 @@ private val serviceChannels=listOf(
                             if((last?.details?.outcomes?.failed?:0)>0)OutlinedButton(onClick={waveAction{WaveformAutomation.begin(app,true)}},enabled=!waveBusy,modifier=Modifier.fillMaxWidth()){Text("Повторить ошибки")}
                         }
                     } }
-                    item { ControlHint("Неизменившиеся проблемные файлы повторно обрабатываются только по твоей команде.") }
+                    item { ControlHint("Повтор неизменившихся проблемных файлов — вручную.") }
                 }
                 ControlPage.RECOGNITION->{
                     item { ControlGroup("Режим Shazam") {
                         listOf(MusicRecognitionMode.MANUAL,MusicRecognitionMode.AUTO,MusicRecognitionMode.OFF).forEachIndexed{index,mode->
                             if(index>0)HorizontalDivider()
-                            ControlChoice(recognitionLabel(mode),when(mode){MusicRecognitionMode.MANUAL->"Распознавать после твоей команды";MusicRecognitionMode.AUTO->"После загрузки определить трек и записать метаданные";MusicRecognitionMode.OFF->"Не обращаться к сервису распознавания"},recognitionMode==mode){onRecognitionModeChange(mode)}
+                            ControlChoice(recognitionLabel(mode),when(mode){MusicRecognitionMode.MANUAL->"Ручной запуск";MusicRecognitionMode.AUTO->"Распознавание после загрузки";MusicRecognitionMode.OFF->"Без запросов к сервису"},recognitionMode==mode){onRecognitionModeChange(mode)}
                         }
                     } }
                 }
                 ControlPage.PUSH->{
                     item { ControlGroup(null) {
-                        ControlSwitch("Уведомления приложения",if(push.enabled)"Необязательные push разрешены" else "Необязательные push отключены",push.enabled,onChange=policy::setEnabled)
+                        ControlSwitch("Уведомления приложения",if(push.enabled)"Необязательные уведомления разрешены" else "Необязательные уведомления отключены",push.enabled,onChange=policy::setEnabled)
                         HorizontalDivider();ControlLink("Разрешение Android",if(allowed)"Уведомления разрешены" else "Запрещено системой"){openChannels(context)}
                     } }
                     item { Text("Категории",style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -215,18 +217,20 @@ private val serviceChannels=listOf(
                             val topics=PushTopic.entries.filter{(it.section?.name?:"OTHER")==group}
                             val expanded=group in openGroups
                             ControlGroup(null) {
-                                ControlExpand(title,"${topics.count{topic->PushEvent.entries.any{push.configured(topic,it)}}} из ${topics.size} типов разрешено",expanded,TaskSection.entries.firstOrNull{it.name==group}){openGroups=ArrayList(if(expanded)openGroups-group else openGroups+group)}
+                                ControlExpand(title,when{!allowed->"Запрещено Android";!push.enabled->"Уведомления отключены";else->"Разрешено: ${RussianQuantity.TYPE.ratio(enabledCount(topics).toLong(),topics.size.toLong())}"},expanded,TaskSection.entries.firstOrNull{it.name==group}){openGroups=ArrayList(if(expanded)openGroups-group else openGroups+group)}
                                 if(expanded) {
                                     topics.forEach{topic->
                                         HorizontalDivider()
                                         val opened=topic.name in openTopics
-                                        val enabled=PushEvent.entries.filter{push.configured(topic,it)}
-                                        ControlExpand(topic.label,if(!push.enabled||!allowed)"Отключены общим разрешением" else if(enabled.isEmpty())"Запрещены" else enabled.joinToString(" · "){when(it){PushEvent.PROGRESS->"Ход";PushEvent.SUCCESS->"Готово";PushEvent.ERROR->"Ошибки";PushEvent.CANCEL->"Отмена"}},opened){openTopics=ArrayList(if(opened)openTopics-topic.name else openTopics+topic.name)}
+                                        val enabled=PushEvent.entries.filter{available(topic,it)}
+                                        val channelBlocked=PushEvent.entries.any{event->push.configured(topic,event)&&topic.channels(event).any{it in blockedChannels}}
+                                        ControlExpand(topic.label,if(!allowed)"Запрещено Android" else if(!push.enabled)"Уведомления отключены" else if(enabled.isEmpty())if(channelBlocked)"Запрещено каналом" else "Отключены" else enabled.joinToString(" · "){when(it){PushEvent.PROGRESS->"Ход";PushEvent.SUCCESS->"Готово";PushEvent.ERROR->"Ошибки";PushEvent.CANCEL->"Отмена"}},opened){openTopics=ArrayList(if(opened)openTopics-topic.name else openTopics+topic.name)}
                                         if(opened)Column(Modifier.padding(start=12.dp)){
-                                            PushTopicControls(topic,push,push.enabled&&allowed,{event,on->policy.set(topic,event,on)}){go(ControlPage.CHANNELS)}
+                                            PushTopicControls(topic,push,push.enabled&&allowed,{event,on->policy.set(topic,event,on)},blockedChannels=blockedChannels){go(ControlPage.CHANNELS)}
+                                            if(channelBlocked)ControlHint("Часть уведомлений ограничена Android.")
                                         }
                                     }
-                                    if(group==TaskSection.MUSIC.name){HorizontalDivider();ControlLink("Распознавание музыки (Shazam)","Служебное уведомление Android"){openChannels(context,"active_download_service")}}
+                                    if(group==TaskSection.MUSIC.name){HorizontalDivider();ControlLink("Shazam и загрузки","Общий системный канал"){openChannels(context,"active_download_service")}}
                                     if(group=="OTHER"){HorizontalDivider();ControlLink("Проверка избранного VK","Служебное уведомление Android"){openChannels(context,"vk-favorite-check")}}
                                 }
                             }
@@ -234,12 +238,11 @@ private val serviceChannels=listOf(
                     }
                     item { ControlGroup("Дополнительно") {
                         ControlLink("Служебные уведомления","Активные сервисы и плеер"){go(ControlPage.CHANNELS)}
-                        HorizontalDivider();ControlLink("Предпросмотр шторки","Примеры выбранных разрешений"){go(ControlPage.PREVIEW)}
                     } }
                     item { ControlHint("Запрет уведомлений не влияет на задачи и их историю.") }
                 }
                 ControlPage.CHANNELS->{
-                    item { ControlHint("Android требует уведомление для работающего foreground-сервиса. Управляй его системным каналом; ML не останавливает сервис ради скрытия уведомления.") }
+                    item { ControlHint("Служебные уведомления обязательны для активных сервисов. Управление — в Android.") }
                     item { ControlGroup(null) {
                         val manager=context.getSystemService(NotificationManager::class.java)
                         // Re-read channel state when returning from Android settings.
@@ -251,22 +254,33 @@ private val serviceChannels=listOf(
                         }
                     } }
                 }
-                ControlPage.PREVIEW->{
-                    item { ControlHint("Демонстрационные уведомления, не отправляются в телефон.") }
-                    val samples=listOf(Triple(PushTopic.DOWNLOAD,PushEvent.SUCCESS,"Видео сохранено"),Triple(PushTopic.WAVEFORM,PushEvent.ERROR,"Ошибки обработки: 4"),Triple(PushTopic.EXPORT,PushEvent.SUCCESS,"Файл сохранён"),Triple(PushTopic.OCR,PushEvent.PROGRESS,"468 из 10847 фото"),Triple(PushTopic.LOUDNESS,PushEvent.SUCCESS,"Завершено"))
-                    val visible=samples.filter{(topic,event,_)->allowed&&push.allows(topic,event)}
-                    if(visible.isEmpty())item { ControlHint("Нет разрешённых примеров уведомлений") }
-                    visible.forEach{(topic,event,body)->item("sample-${topic.name}"){ControlGroup(null){Text("MediaLoader · пример",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant);ControlText(topic.label+" · "+event.label,body)}}}
-                    item { OutlinedButton(onClick={go(ControlPage.PUSH)},modifier=Modifier.fillMaxWidth()){Text("Изменить разрешения")} }
-                }
+
             }
         }}
     }
 }
-@Composable internal fun PushTopicControls(topic:PushTopic,settings:PushSettings,enabled:Boolean,onChange:(PushEvent,Boolean)->Unit,onChannels:()->Unit){
+@Composable internal fun PushTopicControls(topic:PushTopic,settings:PushSettings,enabled:Boolean,onChange:(PushEvent,Boolean)->Unit,
+    blockedChannels:Set<String> = emptySet(),onChannels:()->Unit){
     PushEvent.entries.forEach{event->
-        if(topic.supports(event))ControlSwitch(event.label,"",settings.configured(topic,event),enabled){onChange(event,it)}
-        else ControlLink("Ход работы","Служебное уведомление Android",onClick=onChannels)
+        if(topic.supports(event))ControlSwitch(event.label,if(topic.channels(event).all{it in blockedChannels})"Запрещено каналом Android" else "",settings.configured(topic,event),enabled){onChange(event,it)}
+        else ControlLink("Во время обработки","Служебное уведомление Android",onClick=onChannels)
+    }
+    val previews=PushEvent.entries.filter{settings.available(topic,it,enabled,blockedChannels)}
+    Spacer(Modifier.height(6.dp))
+    if(previews.isEmpty())ControlHint("Необязательные уведомления отключены")
+    else {
+        Text("Примеры уведомлений",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        previews.forEach{event->
+            val sample=remember(topic,event){TaskNotifications.sample(topic,event)}
+            Surface(Modifier.fillMaxWidth().padding(vertical=4.dp),shape=RoundedCornerShape(14.dp),color=MaterialTheme.colorScheme.surfaceContainerHighest){
+                Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                    Text("ML · пример",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(sample.title,style=MaterialTheme.typography.titleSmall)
+                    Text(sample.text,style=MaterialTheme.typography.bodySmall)
+                    sample.percent?.let{LinearProgressIndicator(progress={it/100f},modifier=Modifier.fillMaxWidth())}
+                }
+            }
+        }
     }
 }
 @Composable private fun ControlGroup(title:String?,content:@Composable ColumnScope.()->Unit){
@@ -289,10 +303,11 @@ private val serviceChannels=listOf(
         Box(Modifier.weight(1f)){ControlText(title,subtitle)};Icon(if(expanded)Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,if(expanded)"Свернуть" else "Развернуть",tint=MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
-@Composable private fun ControlSwitch(title:String,subtitle:String,checked:Boolean,enabled:Boolean=true,onChange:(Boolean)->Unit){
-    Row(Modifier.fillMaxWidth().heightIn(min=52.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+@Composable private fun ControlSwitch(title:String,subtitle:String,checked:Boolean,enabled:Boolean=true,icon:ImageVector?=null,onChange:(Boolean)->Unit){
+    Row(Modifier.fillMaxWidth().toggleable(value=checked,enabled=enabled,role=Role.Switch,onValueChange=onChange).semantics{contentDescription=title}.heightIn(min=52.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+        icon?.let{CategoryIcon(it,MaterialTheme.colorScheme.primary)}
         Box(Modifier.weight(1f)){ControlText(title,subtitle)}
-        Switch(checked,onChange,modifier=Modifier.semantics{contentDescription=title},enabled=enabled,colors=SwitchDefaults.colors(uncheckedThumbColor=MaterialTheme.colorScheme.onSurfaceVariant,uncheckedTrackColor=MaterialTheme.colorScheme.surfaceVariant,uncheckedBorderColor=MaterialTheme.colorScheme.outline))
+        Switch(checked,onCheckedChange=null,enabled=enabled,colors=SwitchDefaults.colors(uncheckedThumbColor=MaterialTheme.colorScheme.onSurfaceVariant,uncheckedTrackColor=MaterialTheme.colorScheme.surfaceVariant,uncheckedBorderColor=MaterialTheme.colorScheme.outline))
     }
 }
 @Composable private fun ControlChoice(title:String,subtitle:String,selected:Boolean,enabled:Boolean=true,onClick:()->Unit){

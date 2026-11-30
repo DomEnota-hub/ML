@@ -23,7 +23,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.text.font.FontWeight
 import com.domenota.medialoader.ui.screens.gallery.GalleryOcrController
-import com.domenota.medialoader.ui.screens.gallery.OcrTaskChargeSetting
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -205,9 +204,6 @@ internal fun TaskCenterContent(tasks:List<TaskSnapshot>,live:List<TaskSnapshot>,
                         TaskCard(row,initialOcrFocus&&row.kind==TaskKind.OCR,command,onJournal,ocr=ocr)
                     }
                 }
-                if(initialOcrFocus && overviewTasks.none{it.kind==TaskKind.OCR&&!it.status.terminal} && ocr!=null) item("ocr-focus-setting"){
-                    OcrTaskChargeSetting(ocr,Modifier.padding(horizontal=8.dp))
-                }
                 item("process-header"){Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                     Text("Процессы приложения",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
                     TextButton({val all=effectiveOpened.size==TaskSection.entries.size;openSections=if(all)arrayListOf()else ArrayList(TaskSection.entries.map{it.name});closedSections=if(all)ArrayList(TaskSection.entries.map{it.name})else arrayListOf()}){Text(if(effectiveOpened.size==TaskSection.entries.size)"Свернуть" else "Развернуть")}
@@ -267,7 +263,6 @@ internal fun TaskCenterContent(tasks:List<TaskSnapshot>,live:List<TaskSnapshot>,
                                     }
                                     if(rows.size>2)TextButton({focus=null;filter=0;tab=1}){Text("Все задачи ("+rows.size+")")}
                                 }
-                                if(kind==TaskKind.OCR&&ocr!=null&&!initialOcrFocus&&overviewTasks.none{it.kind==TaskKind.OCR&&!it.status.terminal})OcrTaskChargeSetting(ocr)
                                 if(kind==TaskKind.WAVEFORM&&onControlPage!=null)TextButton({onControlPage(ControlPage.WAVE)}){Text("Управление анализом")}
                                 if(kind==TaskKind.WAVEFORM)TaskCenterPresentation.latestConfirmed(tasks,kind)?.let{last->
                                     val result=last.details?.outcomes
@@ -283,17 +278,6 @@ internal fun TaskCenterContent(tasks:List<TaskSnapshot>,live:List<TaskSnapshot>,
                 }
                     }
                     }
-                if(onControlPage!=null)item("control-shortcuts") {
-                    Surface(Modifier.fillMaxWidth(),shape=RoundedCornerShape(16.dp),color=MaterialTheme.colorScheme.surfaceContainerLow){
-                        Column(Modifier.padding(8.dp)){
-                            listOf(ControlPage.PROCESSES to Icons.Rounded.Tune,ControlPage.PUSH to Icons.Rounded.Notifications).forEach{(page,icon)->
-                                Row(Modifier.fillMaxWidth().clickable{onControlPage(page)}.heightIn(min=56.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
-                                    CategoryIcon(icon,MaterialTheme.colorScheme.primary);Text(page.label,Modifier.weight(1f));Icon(Icons.Rounded.ChevronRight,null)
-                                }
-                            }
-                        }
-                    }
-                }
             }else{
                 item("filters"){
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
@@ -349,7 +333,6 @@ internal fun TaskCenterContent(tasks:List<TaskSnapshot>,live:List<TaskSnapshot>,
                 if(canExpand)Icon(if(expanded)Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,if(expanded)"Свернуть" else "Развернуть")
             }
             TaskRowContent(row,timeline,command)
-            if(row.kind==TaskKind.OCR&&ocr!=null&&!timeline){HorizontalDivider();OcrTaskChargeSetting(ocr)}
             if(expanded&&canExpand){
                 TaskResultDetails(row,onJournal)
                 row.children.take(limit).forEachIndexed{index,child->

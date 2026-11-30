@@ -36,7 +36,7 @@ internal object TaskHistoryStore {
         app=context
         val prefs=context.getSharedPreferences("task-center-settings",Context.MODE_PRIVATE)
         mutable.value=TaskSettings(prefs.getInt("retention",7).takeIf{it in TaskSettings.RETENTION}?:7,
-            prefs.getBoolean("charging",false),prefs.getBoolean("batterySaver",true),prefs.getBoolean("notifications",false))
+            prefs.getBoolean("waveform_charging_v2",prefs.getBoolean("charging",false)),prefs.getBoolean("batterySaver",true),prefs.getBoolean("notifications",false))
         registry.configure(mutable.value.retention) { row -> scope.launch { notifyCompletion(context,row) } }
         TaskNotifications.observe(context,registry,scope)
         val file=AtomicFile(File(context.noBackupFilesDir,"task-center-history.json"))
@@ -76,7 +76,7 @@ internal object TaskHistoryStore {
         if(mutable.value==value)return
         val old=mutable.value
         context.getSharedPreferences("task-center-settings",Context.MODE_PRIVATE).edit()
-            .putInt("retention",value.retention).putBoolean("charging",value.charging)
+            .putInt("retention",value.retention).putBoolean("waveform_charging_v2",value.charging)
             .putBoolean("batterySaver",value.batterySaver).putBoolean("notifications",value.notifications).apply()
         mutable.value=value; TaskCenter.registry.configure(value.retention)
         com.domenota.medialoader.core.logging.AppLog.d("Settings","TASK_OPTIONS changed="+buildList{
@@ -87,15 +87,16 @@ internal object TaskHistoryStore {
         }.joinToString(","))
     }
     // Applies only to automatic background indexing, not user-requested operations.
-    internal fun indexingWait(settings:TaskSettings,localChargeOnly:Boolean,charging:Boolean,powerSave:Boolean):TaskWait? =
+    internal fun indexingWait(settings:TaskSettings,localChargeOnly:Boolean?,charging:Boolean,powerSave:Boolean):TaskWait? =
         when {
-            (settings.charging || localChargeOnly) && !charging -> TaskWait.CHARGING
+            (localChargeOnly ?: settings.charging) && !charging -> TaskWait.CHARGING
             settings.batterySaver && powerSave -> TaskWait.ENERGY_SAVER
             else -> null
         }
-    fun waitReason(context: Context,localChargeOnly:Boolean=false): TaskWait? {
+    // Null selects the waveform policy; an explicit OCR preference is independent.
+    fun waitReason(context: Context,localChargeOnly:Boolean?=null): TaskWait? {
         val s=mutable.value
-        val charging=if(s.charging || localChargeOnly) {
+        val charging=if(localChargeOnly ?: s.charging) {
             val battery=context.registerReceiver(null,IntentFilter(Intent.ACTION_BATTERY_CHANGED))
             val status=battery?.getIntExtra(BatteryManager.EXTRA_STATUS,-1)
             status==BatteryManager.BATTERY_STATUS_CHARGING || status==BatteryManager.BATTERY_STATUS_FULL

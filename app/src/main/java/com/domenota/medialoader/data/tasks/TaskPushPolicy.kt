@@ -9,7 +9,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 internal enum class PushEvent(val label:String) {
-    PROGRESS("Ход работы"), SUCCESS("Успешное завершение"), ERROR("Ошибки и частичное завершение"), CANCEL("Отмена");
+    PROGRESS("Во время обработки"), SUCCESS("При завершении"), ERROR("При ошибках"), CANCEL("При отмене");
     companion object {
         fun from(status:TaskStatus)=when(status){
             TaskStatus.COMPLETE->SUCCESS;TaskStatus.PARTIAL,TaskStatus.FAILED->ERROR;TaskStatus.CANCELLED->CANCEL;else->PROGRESS
@@ -38,6 +38,19 @@ internal enum class PushTopic(val label:String,val section:TaskSection?,val prog
         legacyDirect -> true
         else -> legacyTasks
     }
+    /** Existing optional senders only. Foreground service channels are separate. */
+    fun channels(event:PushEvent):Set<String> {
+        if(!supports(event))return emptySet()
+        return when(this) {
+            DOWNLOAD,BULK->setOf("download_batches")
+            PROFILE,COMMUNITY->if(event==PushEvent.PROGRESS)setOf("download_batches") else setOf("download_batches","task-center-completion")
+            IG_SHARE->if(event==PushEvent.CANCEL)setOf("download_batches") else setOf("instagram_automatic_share","download_batches")
+            AUDIO_DUPLICATES->if(event==PushEvent.SUCCESS)setOf("duplicate_scan") else setOf("task-center-completion")
+            VISUAL_DUPLICATES->if(event==PushEvent.SUCCESS)setOf("visual_duplicate_scan") else setOf("task-center-completion")
+            EXPORT,BATCH_EDIT->setOf("media_processing")
+            else->setOf(if(event==PushEvent.PROGRESS)"task-center-progress" else "task-center-completion")
+        }
+    }
     companion object {
         fun from(kind:TaskKind)=valueOf(kind.name)
         private val bulk=Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}:.+$")
@@ -54,6 +67,8 @@ internal data class PushSettings(val enabled:Boolean=true,val legacyTasks:Boolea
     fun configured(topic:PushTopic,event:PushEvent):Boolean=topic.supports(event)&&
         (overrides[key(topic,event)]?:topic.defaultAllowed(event,legacyTasks))
     fun allows(topic:PushTopic,event:PushEvent)=enabled&&configured(topic,event)
+    fun available(topic:PushTopic,event:PushEvent,systemAllowed:Boolean,blocked:Set<String>):Boolean =
+        systemAllowed&&allows(topic,event)&&topic.channels(event).any{it !in blocked}
     companion object { fun key(topic:PushTopic,event:PushEvent)="${topic.name}.${event.name}" }
 }
 /** The only optional notification sender. Never controls foreground lifetimes, MediaSession,

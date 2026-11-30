@@ -33,6 +33,14 @@ internal enum class RussianQuantity(val one:String,val few:String,val many:Strin
 }
 
 internal object TaskNoticeText {
+    fun downloadTitle(active:Boolean,onlyWaiting:Boolean,failed:Int,cancelled:Int,completed:Int):String=when{
+        onlyWaiting->"Загрузка · ожидание сети"
+        active->"Загрузка файлов"
+        failed>0&&completed==0->"Не удалось загрузить"
+        cancelled>0&&completed==0->"Загрузка отменена"
+        failed>0||cancelled>0->"Загрузка частично завершена"
+        else->"Загрузка завершена"
+    }
     fun result(saved:Int,total:Int,failed:Int=0,cancelled:Int=0,waiting:Int=0,
         singularVerb:String="Скачан",pluralVerb:String="Скачано",empty:String="Нет обработанных файлов"):String =
         buildList {

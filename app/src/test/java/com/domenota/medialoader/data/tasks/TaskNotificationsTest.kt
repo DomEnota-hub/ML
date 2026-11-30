@@ -59,6 +59,12 @@ class TaskNotificationsTest {
         assertFalse(changed.allows(PushTopic.WAVEFORM,PushEvent.SUCCESS))
         assertFalse(changed.allows(PushTopic.DOWNLOAD,PushEvent.SUCCESS))
         assertFalse(changed.copy(enabled=false).allows(PushTopic.WAVEFORM,PushEvent.ERROR))
+        assertTrue(changed.available(PushTopic.WAVEFORM,PushEvent.ERROR,true,emptySet()))
+        assertFalse(changed.available(PushTopic.WAVEFORM,PushEvent.ERROR,false,emptySet()))
+        assertFalse(changed.available(PushTopic.WAVEFORM,PushEvent.ERROR,true,setOf("task-center-completion")))
+        assertFalse(changed.copy(enabled=false).available(PushTopic.WAVEFORM,PushEvent.ERROR,true,emptySet()))
+        assertEquals(TaskNoticeText.result(10,10),TaskNotifications.sample(PushTopic.DOWNLOAD,PushEvent.SUCCESS).text)
+        PushTopic.entries.forEach{topic->PushEvent.entries.filter(topic::supports).forEach{event->assertTrue(TaskNotifications.sample(topic,event).title.isNotBlank())}}
         assertTrue(changed.copy(enabled=false).configured(PushTopic.WAVEFORM,PushEvent.ERROR))
         assertFalse(changed.allows(PushTopic.EXPORT,PushEvent.PROGRESS))
         assertEquals(PushEvent.ERROR,PushEvent.from(TaskStatus.PARTIAL))

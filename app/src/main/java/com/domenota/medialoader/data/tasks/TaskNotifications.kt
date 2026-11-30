@@ -60,6 +60,43 @@ internal object TaskNotifications {
         val percent=if(row.status.terminal)null else fraction?.let{(it*100).toInt().coerceIn(0,100)} ?: row.percent
         return TaskNotificationMessage(TaskCenterPresentation.title(row)+" · "+phase,text,percent)
     }
+
+    /** Synthetic, redacted inputs to the very same formatters used by real notifications. */
+    fun sample(topic:PushTopic,event:PushEvent):TaskNotificationMessage {
+        val status=when(event){
+            PushEvent.PROGRESS->TaskStatus.RUNNING
+            PushEvent.SUCCESS->TaskStatus.COMPLETE
+            PushEvent.ERROR->TaskStatus.PARTIAL
+            PushEvent.CANCEL->TaskStatus.CANCELLED
+        }
+        val count=when(event){PushEvent.PROGRESS->3;PushEvent.SUCCESS->10;PushEvent.ERROR->8;PushEvent.CANCEL->3}
+        val failed=if(event==PushEvent.ERROR)2 else 0
+        val cancelled=if(event==PushEvent.CANCEL)7 else 0
+        if(topic in setOf(PushTopic.DOWNLOAD,PushTopic.BULK,PushTopic.IG_SHARE)||(topic==PushTopic.PROFILE&&event==PushEvent.PROGRESS)){
+            val downloaded=if(event==PushEvent.CANCEL)0 else count
+            val cancelledFiles=if(event==PushEvent.CANCEL)10 else cancelled
+            return TaskNotificationMessage(TaskNoticeText.downloadTitle(event==PushEvent.PROGRESS,false,failed,cancelledFiles,downloaded),
+                TaskNoticeText.result(downloaded,10,failed,cancelledFiles),if(event==PushEvent.PROGRESS)30 else null)
+        }
+        if(topic in setOf(PushTopic.EXPORT,PushTopic.BATCH_EDIT)){
+            val outcome=when(event){
+                PushEvent.SUCCESS->com.domenota.medialoader.data.editor.EditorExportOutcome.COMPLETE
+                PushEvent.ERROR->com.domenota.medialoader.data.editor.EditorExportOutcome.PARTIAL
+                PushEvent.CANCEL->com.domenota.medialoader.data.editor.EditorExportOutcome.CANCELLED
+                PushEvent.PROGRESS->com.domenota.medialoader.data.editor.EditorExportOutcome.COMPLETE
+            }
+            val (title,body)=com.domenota.medialoader.data.editor.editorNotificationMessage(
+                com.domenota.medialoader.data.editor.EditorExportState(operation=topic.label,notificationOutcome=outcome,
+                    notificationTotal=10,notificationSaved=count,notificationFailed=failed))
+            return TaskNotificationMessage(title,body,null)
+        }
+        if(event==PushEvent.SUCCESS&&topic in setOf(PushTopic.AUDIO_DUPLICATES,PushTopic.VISUAL_DUPLICATES)){
+            return TaskNotificationMessage(if(topic==PushTopic.AUDIO_DUPLICATES)"Поиск дубликатов завершён" else "Поиск фото и видео завершён",
+                TaskNoticeText.duplicates(2,5),null)
+        }
+        val kind=TaskKind.valueOf(topic.name)
+        return message(TaskSnapshot("0".repeat(64),kind,status,files=TaskProgress(count.toLong(),10),errors=failed))
+    }
     fun icon(kind:TaskKind):Int=when(kind){
         TaskKind.DOWNLOAD->R.drawable.ic_task_download
         TaskKind.BULK->R.drawable.ic_task_bulk

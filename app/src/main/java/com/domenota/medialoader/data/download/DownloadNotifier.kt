@@ -39,14 +39,7 @@ class DownloadNotifier(private val context: Context) {
         val cancelled=items.count{it.state==DownloadState.CANCELLED}
         val rows=com.domenota.medialoader.data.tasks.DownloadTaskFeed.groups(items)
         val row=rows.singleOrNull()
-        val title=when{
-            onlyWaiting->"Загрузка · ожидание сети"
-            active->"Загрузка файлов"
-            failed>0&&completed==0->"Не удалось загрузить"
-            cancelled>0&&completed==0->"Загрузка отменена"
-            failed>0||cancelled>0->"Загрузка частично завершена"
-            else->"Загрузка завершена"
-        }
+        val title=TaskNoticeText.downloadTitle(active,onlyWaiting,failed,cancelled,completed)
         val text=TaskNoticeText.result(completed,items.size,failed,cancelled,waiting,empty=if(active)"Загрузка файлов" else "Нет скачанных файлов")
         val builder=com.domenota.medialoader.data.tasks.TaskNotifications.decorate(
             NotificationCompat.Builder(context,CHANNEL),com.domenota.medialoader.data.tasks.TaskKind.DOWNLOAD,title,text)

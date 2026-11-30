@@ -38,7 +38,9 @@ internal class GalleryOcrController(context: Context) {
     private val prefs = context.getSharedPreferences("gallery-ocr-settings-v1", Context.MODE_PRIVATE)
     var enabled by mutableStateOf(prefs.getBoolean("enabled", false))
         private set
-    var chargeOnly by mutableStateOf(prefs.getBoolean("charge_only", true))
+    // Keep the legacy global key read-only so a later waveform change cannot alter OCR migration.
+    var chargeOnly by mutableStateOf(prefs.getBoolean("charge_only_v2", prefs.getBoolean("charge_only", true) ||
+        context.getSharedPreferences("task-center-settings",Context.MODE_PRIVATE).getBoolean("charging",false)))
         private set
     var progress by mutableStateOf(GalleryOcrProgress())
         internal set
@@ -55,7 +57,7 @@ internal class GalleryOcrController(context: Context) {
     fun updateChargeOnly(value: Boolean) {
         if(chargeOnly==value)return
         chargeOnly = value
-        prefs.edit().putBoolean("charge_only", value).apply()
+        prefs.edit().putBoolean("charge_only_v2", value).apply()
         AppLog.d("Settings","OCR_CHARGE_ONLY value=$value")
     }
     fun retry() { revision++; if (!enabled) toggle() else retryNonce++ }
@@ -292,14 +294,13 @@ internal fun GalleryOcrNotice(controller: GalleryOcrController,modifier:Modifier
 }
 @Composable
 internal fun OcrTaskChargeSetting(controller:GalleryOcrController,modifier:Modifier=Modifier) {
-    val global by TaskHistoryStore.settings.collectAsState()
     Row(modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
         horizontalArrangement=Arrangement.spacedBy(8.dp)) {
         Column(Modifier.weight(1f)) {
             Text("OCR только при зарядке",style=MaterialTheme.typography.bodyMedium)
-            Text(if(global.charging)"Задано общим условием Центра задач" else "Условие фоновой индексации",
+            Text("Условие фоновой индексации",
                 style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Switch(checked=global.charging||controller.chargeOnly,enabled=!global.charging,onCheckedChange=controller::updateChargeOnly)
+        Switch(checked=controller.chargeOnly,onCheckedChange=controller::updateChargeOnly)
     }
 }
