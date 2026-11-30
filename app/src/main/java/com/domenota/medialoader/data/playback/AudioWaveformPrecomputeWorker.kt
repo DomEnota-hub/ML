@@ -68,7 +68,14 @@ class AudioWaveformPrecomputeWorker(
             AudioWaveformPrecompute.request(app,periodic=true)
             return@withContext Result.success()
         }
-        sweepMutex.withLock { processSweep(app) }
+        val manual=inputData.getString("manualRequest")
+        val epoch=inputData.getLong("policyGeneration",-1L)
+        val periodic=inputData.getBoolean("periodicOrigin",false)
+        if(!WaveformAutomation.read(app).allows(epoch,manual,periodic))return@withContext Result.success()
+        sweepMutex.withLock {
+            if(!WaveformAutomation.read(app).allows(epoch,manual,periodic))Result.success()
+            else processSweep(app,epoch,manual,periodic,inputData.getBoolean("retryOnly",false))
+        }
     }
 
     private data class Track(val source:String,val duration:Long,val version:WaveformSourceVersion,val files:List<File>,
@@ -80,7 +87,9 @@ class AudioWaveformPrecomputeWorker(
                 (duration<=0L && skipKey in receipts))
     }
 
-    private suspend fun processSweep(app:Context):Result {
+    private suspend fun processSweep(app:Context,epoch:Long,manual:String?,periodicOrigin:Boolean,retryOnly:Boolean):Result {
+        fun permitted()=WaveformAutomation.read(app).allows(epoch,manual,periodicOrigin)
+        fun checkPolicy(){if(isStopped||!permitted())throw java.util.concurrent.CancellationException("Sweep stopped")}
         val tracks = linkedMapOf<String, Long>()
         val versions=hashMapOf<String,WaveformSourceVersion>()
         val repo=MediaRepository.get(app)
@@ -89,6 +98,7 @@ class AudioWaveformPrecomputeWorker(
         // Never index the application's hidden or private audio history.
         try {
             admission.rows.forEach { row ->
+                checkPolicy()
                 if (row.state == DownloadState.COMPLETED && row.mediaType == MediaType.AUDIO &&
                     !row.hidden && !row.isPrivate && !row.savedUri.isNullOrBlank()
                 ) if(admission.allows(app,row.savedUri!!,row.id))tracks[row.savedUri!!] = row.durationMs ?: 0L
@@ -115,7 +125,7 @@ class AudioWaveformPrecomputeWorker(
                         val uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
                         val duration = if (durationCol >= 0 && !cursor.isNull(durationCol))
                             cursor.getLong(durationCol) else 0L
-                        if(isStopped)throw java.util.concurrent.CancellationException("Stopped")
+                        checkPolicy()
                         val physical=if(admission.requiresPhysicalProof && pathCol>=0&&!cursor.isNull(pathCol))PublicMediaIdentity.pathKeys(cursor.getString(pathCol)) else emptySet()
                         if(admission.allows(app,uri.toString(),"phone:audio:$id",physical)){
                             if(duration>0L)tracks[uri.toString()]=duration else tracks.putIfAbsent(uri.toString(),0L)
@@ -134,7 +144,7 @@ class AudioWaveformPrecomputeWorker(
             if(version.proven&&duration>0L)waveformDurations(duration,version.providerDuration,true)
                 .map{waveformCacheFileFor(app,source,it,version)} else emptyList()
         val allEntries=tracks.entries.sortedBy{it.key}.map { (source,knownDuration) ->
-            if(isStopped)throw java.util.concurrent.CancellationException("Stopped")
+            checkPolicy()
             val version=versions[source]?:readWaveformSourceVersion(app,Uri.parse(source))
             val declared=knownDuration.takeIf{it>0L}?:version.providerDuration
             val key=WaveformSweep.fingerprint(listOf(source,declared.toString(),version.size.toString(),
@@ -154,11 +164,15 @@ class AudioWaveformPrecomputeWorker(
         if(continuation!=null && continuation!=restored?.token?.value)return Result.success()
         val oldPlan=store.plan()
         val restoredEntries=oldPlan?.let{plan->allEntries.filter{it.key in plan}}
-        val canResume=restored!=null && restored.inventory==inventory && oldPlan!=null &&
+        val expectedTrigger=if(manual!=null)TaskTrigger.USER else if(periodicOrigin)TaskTrigger.PERIODIC else TaskTrigger.BACKGROUND
+        val canResume=restored!=null && store.generation()==epoch && restored.trigger==expectedTrigger &&
+            restored.inventory==inventory && oldPlan!=null &&
             restoredEntries?.size==restored.total && oldPlan.size==restored.total
         if(restored!=null && !canResume) {
             val abandoned=TaskReporter.create(TaskOwner.WAVEFORM,TaskKind.WAVEFORM,restored.token.value)
-            abandoned.report(TaskStatus.CANCELLED,files=countProgress(restored.cursor,restored.total),errors=restored.outcomes.failed,details=restored.details())
+            WaveformAutomation.publish(app,epoch,manual,periodicOrigin) {
+                abandoned.report(TaskStatus.CANCELLED,files=countProgress(restored.cursor,restored.total),errors=restored.outcomes.failed,details=restored.details())
+            }
         }
         val allowedFiles=allEntries.flatMap{it.files}.mapTo(hashSetOf()){it.name}
         val allowedSkips=allEntries.filter{it.version.proven&&it.duration<=0L}.mapTo(hashSetOf()){it.skipKey}
@@ -167,38 +181,44 @@ class AudioWaveformPrecomputeWorker(
         val receipts=originalReceipts.filter{
             it in allowedSkips || it.substringBefore('|') in allowedRetries || it.substringBefore('|') in allowedFiles || it.substringBefore('|') in allowedHints
         }.associateByTo(hashMapOf()){it.substringBefore('|')}
-        val periodic=inputData.getBoolean("periodicOrigin",false) || (!canResume&&restored?.trigger==TaskTrigger.PERIODIC)
-        val entries=if(canResume)requireNotNull(restoredEntries) else
-            allEntries.filterNot{WaveformRetryReceipt.deferred(it.key,receipts,System.currentTimeMillis()) ||
-                (!periodic && it.alreadyPrepared(receipts))}
+        val entries=if(canResume)requireNotNull(restoredEntries) else allEntries.filter { track ->
+            WaveformRetryReceipt.eligible(manual!=null,retryOnly,periodicOrigin,
+                WaveformRetryReceipt.failed(track.key,receipts),track.alreadyPrepared(receipts))
+        }
         val plan=entries.mapTo(linkedSetOf()){it.key}
-        if(restored==null && entries.isEmpty()){
+        if(entries.isEmpty()&&!canResume){
             if(originalReceipts!=receipts.values.toSet()&&!store.saveReceipts(receipts.values.toSet()))return Result.retry()
-            return Result.success()
+            if(restored!=null && !store.clear())return Result.retry()
+            return if(WaveformAutomation.finish(app,epoch,manual))Result.success() else Result.retry()
         }
         var sweep=if(canResume)requireNotNull(restored)
-            else WaveformSweep(TaskCorrelation.create(),inventory,entries.size,System.currentTimeMillis(),
-                if(periodic) TaskTrigger.PERIODIC else TaskTrigger.BACKGROUND)
+            else WaveformSweep(TaskCorrelation.create(),inventory,entries.size,System.currentTimeMillis(),expectedTrigger)
         val resumed=canResume
-        fun save()=store.save(sweep,plan,receipts.values.toSet())
+        fun save()=store.save(sweep,plan,receipts.values.toSet(),epoch)
         val report=TaskReporter.create(TaskOwner.WAVEFORM,TaskKind.WAVEFORM,sweep.token.value)
         fun publish(status:TaskStatus=TaskStatus.RUNNING,wait:TaskWait?=null,stage:TaskStage=TaskStage.SCANNING) {
-            report.report(status,files=countProgress(sweep.cursor,sweep.total),errors=sweep.outcomes.failed,
-                wait=wait,stage=stage,details=sweep.details(recovered=resumed))
+            WaveformAutomation.publish(app,epoch,manual,periodicOrigin) {
+                report.report(status,files=countProgress(sweep.cursor,sweep.total),errors=sweep.outcomes.failed,
+                    wait=wait,stage=stage,details=sweep.details(recovered=resumed),
+                    commands=if(status.terminal)emptySet() else setOf(TaskCommand.CANCEL),
+                    onCommand={command->if(command==TaskCommand.CANCEL)WaveformAutomation.stopIfCurrent(app,epoch,manual,periodicOrigin)})
+            }
         }
+        if(!permitted())return Result.success()
         if(!save()) { publish(TaskStatus.WAITING,TaskWait.STORAGE);return Result.retry() }
         if(sweep.finished) {
             publish(if(sweep.outcomes.failed>0||sweep.outcomes.skipped>0)TaskStatus.PARTIAL else TaskStatus.COMPLETE)
             if(!TaskHistoryStore.persistCurrent(TaskCenter.registry))return Result.retry()
-            return if(store.clear())Result.success() else Result.retry()
+            if(!store.clear())return Result.retry()
+            return if(WaveformAutomation.finish(app,epoch,manual))Result.success() else Result.retry()
         }
         publish()
         val stop=(sweep.cursor+200).coerceAtMost(entries.size)
         val batchStart=android.os.SystemClock.elapsedRealtime()
         try {
             for(index in sweep.cursor until stop) {
-                if(isStopped) throw java.util.concurrent.CancellationException("Stopped")
-                val wait=TaskHistoryStore.waitReason(app)
+                checkPolicy()
+                val wait=if(manual==null)TaskHistoryStore.waitReason(app) else null
                 if(wait!=null) {
                     if(!save()) { publish(TaskStatus.WAITING,TaskWait.STORAGE);return Result.retry() }
                     publish(TaskStatus.WAITING,wait);return Result.retry()
@@ -222,16 +242,18 @@ class AudioWaveformPrecomputeWorker(
                         val waiting=BackgroundMediaWork.isBusy()
                         if(waiting)publish(TaskStatus.WAITING,TaskWait.RESOURCE)
                         BackgroundMediaWork.awaitIdle()
+                        checkPolicy()
                         if(waiting)publish()
                         if(!admission.current(app,repo))throw java.util.concurrent.CancellationException("Visibility changed")
-                        preparePersistedAudioWaveform(app,uri,duration){isStopped||!admission.currentFast(app,repo,source)}
+                        preparePersistedAudioWaveform(app,uri,duration){isStopped||!permitted()||!admission.currentFast(app,repo,source)}
                     }
                 } catch(e:java.util.concurrent.CancellationException) { throw e }
                   catch(_:Exception) { WaveformPreparation(emptyList(),WaveformOutcome.FAILED,TaskFailure.IO) }
+                checkPolicy()
                 if(!admission.current(app,repo)){save();publish(TaskStatus.WAITING,TaskWait.RESOURCE);return Result.retry()}
                 // Only a validated persistent write/read can become an incremental hit.
-                // Failed outcomes are retried; unsupported durations are rechecked on the
-                // periodic pass or immediately when their known source version changes.
+                // A failed exact version waits for explicit retry or source change.
+                // Unsupported durations remain subject to the selected sweep policy.
                 val actualFiles=filesFor(source,resolvedDuration,track.version)
                 (track.files+actualFiles).forEach{file->receipts.remove(file.name)}
                 receipts.remove(track.skipKey)
@@ -255,18 +277,25 @@ class AudioWaveformPrecomputeWorker(
                     if(android.os.SystemClock.elapsedRealtime()-batchStart>=90_000L)break
                 }
             }
+            checkPolicy()
             if(sweep.finished)sweep=sweep.finishCheckpoint(System.currentTimeMillis())
             if(!save()) { publish(TaskStatus.WAITING,TaskWait.STORAGE);return Result.retry() }
             if(!sweep.finished) {
                 publish(TaskStatus.QUEUED,stage=TaskStage.ENQUEUE)
-                AudioWaveformPrecompute.continueRemaining(app,sweep.token.value)
+                AudioWaveformPrecompute.continueRemaining(app,sweep.token.value,epoch,manual,periodicOrigin,retryOnly)
             } else {
                 publish(if(sweep.outcomes.failed>0||sweep.outcomes.skipped>0)TaskStatus.PARTIAL else TaskStatus.COMPLETE)
                 if(!TaskHistoryStore.persistCurrent(TaskCenter.registry)||!store.clear())return Result.retry()
+                if(!WaveformAutomation.finish(app,epoch,manual))return Result.retry()
             }
             return Result.success()
         } catch(e:java.util.concurrent.CancellationException) {
             save()
+            if(!permitted()) {
+                store.clear()
+                if(isStopped)throw e
+                return Result.success()
+            }
             // A privacy generation change is a retry, not a cancelled WorkManager chain.
             publish(TaskStatus.WAITING,TaskWait.RESOURCE)
             if(isStopped)throw e
@@ -305,6 +334,11 @@ object AudioWaveformPrecompute {
             manager.cancelUniqueWork("waveform-idle-periodic-v2")
             prefs.edit().putBoolean("background_policy_v3", true).apply()
         }
+        val control=WaveformAutomation.read(context)
+        if(control.mode!=WaveformMode.PERIODIC)manager.cancelUniqueWork(PERIODIC)
+        if(control.manual!=null)enqueueManual(context,control,replace=false)
+        if(control.mode==WaveformMode.MANUAL && control.manual==null)manager.cancelUniqueWork(ONCE)
+        if(control.mode!=WaveformMode.PERIODIC){request(context);return}
         val constraints = WaveformWorkPolicy.bulkConstraints()
         manager.enqueueUniquePeriodicWork(
             PERIODIC, ExistingPeriodicWorkPolicy.UPDATE,
@@ -316,11 +350,13 @@ object AudioWaveformPrecompute {
     }
 
     /** Queue the next bounded slice after a successful checkpoint, with no retry back-off. */
-    internal fun continueRemaining(context: Context,token:String) {
+    internal fun continueRemaining(context: Context,token:String,epoch:Long,manual:String?,periodic:Boolean,retryOnly:Boolean) {
+        if(!WaveformAutomation.read(context).allows(epoch,manual,periodic))return
         WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
             ONCE, ExistingWorkPolicy.APPEND_OR_REPLACE,
             OneTimeWorkRequestBuilder<AudioWaveformPrecomputeWorker>()
-                .setInputData(workDataOf("continuationToken" to token))
+                .setInputData(workDataOf("continuationToken" to token,"policyGeneration" to epoch,
+                    "manualRequest" to manual,"periodicOrigin" to periodic,"retryOnly" to retryOnly))
                 .setConstraints(WaveformWorkPolicy.bulkConstraints())
                 .build()
         )
@@ -339,13 +375,24 @@ object AudioWaveformPrecompute {
         )
     }
 
+    internal fun cancelBulk(context:Context) {
+        WorkManager.getInstance(context.applicationContext).cancelUniqueWork(ONCE)
+    }
+    internal fun enqueueManual(context:Context,control:WaveformControl,replace:Boolean) {
+        WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(ONCE,if(replace)ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP,
+            OneTimeWorkRequestBuilder<AudioWaveformPrecomputeWorker>()
+                .setInputData(workDataOf("manualRequest" to control.manual,"policyGeneration" to control.generation,"retryOnly" to control.retryOnly))
+                .setConstraints(WaveformWorkPolicy.bulkConstraints()).build())
+    }
     /** A new local track or MediaStore audio update triggers a silent incremental pass. */
     fun request(context: Context) = request(context,periodic=false)
     internal fun request(context:Context,periodic:Boolean) {
+        val control=WaveformAutomation.read(context)
+        if(!control.allows(control.generation,null,periodic))return
         WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
             ONCE, ExistingWorkPolicy.KEEP,
             OneTimeWorkRequestBuilder<AudioWaveformPrecomputeWorker>()
-                .setInputData(workDataOf("periodicOrigin" to periodic))
+                .setInputData(workDataOf("periodicOrigin" to periodic,"policyGeneration" to control.generation))
                 .setConstraints(WaveformWorkPolicy.bulkConstraints())
                 .build()
         )

@@ -1,14 +1,17 @@
 package com.domenota.medialoader.data.playback
 
-/** A failed attempt is not a cache hit. Bound retries for the same source version,
- * including process restarts; priority user requests still bypass this bulk-only backoff.
- * Only the existing hashed source-version key and a timestamp are retained. */
+/** Persist only the existing hashed source version and timestamp. A failed version
+ * is not a cache hit and does not become eligible merely because time has passed. */
 internal object WaveformRetryReceipt {
-    const val RETRY_MS=30*60*1000L
     fun key(trackKey:String)="retry:$trackKey"
     fun encode(trackKey:String,now:Long)="${key(trackKey)}|$now"
-    fun deferred(trackKey:String,receipts:Map<String,String>,now:Long):Boolean {
-        val at=receipts[key(trackKey)]?.substringAfter('|',"")?.toLongOrNull()?:return false
-        return at>=0 && now>=at && now-at<RETRY_MS
+    fun failed(trackKey:String,receipts:Map<String,String>):Boolean =
+        receipts[key(trackKey)]?.substringAfter('|',"")?.toLongOrNull()?.let{it>=0}==true
+    fun eligible(manual:Boolean,retryOnly:Boolean,periodic:Boolean,failed:Boolean,prepared:Boolean):Boolean = when {
+        manual && retryOnly -> failed
+        manual -> true
+        failed -> false
+        periodic -> true
+        else -> !prepared
     }
 }

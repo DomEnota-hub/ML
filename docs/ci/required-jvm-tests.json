@@ -6686,7 +6686,7 @@
     "skipped": false,
     "failed": false
   },
-  "com.domenota.medialoader.data.playback.WaveformSweepTest#failedVersionBackoffExpiresAndChangedVersionRetriesImmediately": {
+  "com.domenota.medialoader.data.playback.WaveformSweepTest#unchangedFailedVersionRequiresExplicitRetry": {
     "skipped": false,
     "failed": false
   },

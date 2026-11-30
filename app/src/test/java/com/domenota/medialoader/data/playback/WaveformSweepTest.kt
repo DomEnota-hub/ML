@@ -16,13 +16,20 @@ class WaveformSweepTest {
         assertEquals(1,summary.recent.last().outcomes.cached)
         assertEquals(s,s.finishCheckpoint(100))
     }
-    @Test fun failedVersionBackoffExpiresAndChangedVersionRetriesImmediately(){
+    @Test fun unchangedFailedVersionRequiresExplicitRetry(){
         val receipts=mapOf(WaveformRetryReceipt.key("old") to WaveformRetryReceipt.encode("old",1000))
-        assertTrue(WaveformRetryReceipt.deferred("old",receipts,1001))
-        assertFalse(WaveformRetryReceipt.deferred("new",receipts,1001))
-        assertFalse(WaveformRetryReceipt.deferred("old",receipts,1000+WaveformRetryReceipt.RETRY_MS))
-        assertFalse(WaveformRetryReceipt.deferred("old",receipts,999))
-        assertFalse(WaveformRetryReceipt.deferred("old",mapOf(WaveformRetryReceipt.key("old") to "bad"),1001))
+        assertTrue(WaveformRetryReceipt.failed("old",receipts))
+        assertFalse(WaveformRetryReceipt.failed("new",receipts))
+        assertFalse(WaveformRetryReceipt.failed("old",mapOf(WaveformRetryReceipt.key("old") to "bad")))
+        for(periodic in listOf(false,true))for(prepared in listOf(false,true)) {
+            assertFalse(WaveformRetryReceipt.eligible(false,false,periodic,true,prepared))
+            assertTrue(WaveformRetryReceipt.eligible(true,true,periodic,true,prepared))
+            assertFalse(WaveformRetryReceipt.eligible(true,true,periodic,false,prepared))
+            assertTrue(WaveformRetryReceipt.eligible(true,false,periodic,false,prepared))
+        }
+        assertTrue(WaveformRetryReceipt.eligible(false,false,false,false,false))
+        assertFalse(WaveformRetryReceipt.eligible(false,false,false,false,true))
+        assertTrue(WaveformRetryReceipt.eligible(false,false,true,false,true))
     }
     private fun sweep(total:Int)=WaveformSweep(TaskCorrelation.create(),"inventory",total,10,TaskTrigger.BACKGROUND)
     @Test fun batchesShareOneOperationAndCountRealOutcomes(){
