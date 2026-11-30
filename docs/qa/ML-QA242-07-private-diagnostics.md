@@ -21,3 +21,6 @@ privacy1059обязательныхJVM ID, androidTest compile + Lint. Лока�
 Независимый review нашёл3important: quoted credentials, export provider-open race, cached window permissions. Исправлены, добавлены соответствующие регрессии. Отдельно выполнена проверка отсутствия изменений порядка commit/delete и исходных guards.
 
 CI349 был запущен на старом249d948e вследствие отставшего PR event; его результат не подтверждает этот код. Дождатьсяterminal, снять метку, проверить live PR SHA перед новым ci:quick-privacy. Итог exact SHA/CI и аппаратный статус фиксируются в актуальной Сводке.
+
+## Итоговая техническая проверка — 30.11.2026
+CI350/46411779553 terminalSUCCESS, exact019f2daf98ec57fdedc062694407bd14631b5a7b. compile включаяandroidTestPASS, privacy1059/1059, 0fail/skip, 1isolated/2workers; все14проверок диагностической сессии/файловых операций/окна/панели выполнены. FullAndroidLint0errors/124warnings/35information. Артефакты скачаны; SHA-256/CRC, оригинальный gate.validate_cases и focused.validate_markersPASS. Метка снята послеterminal. Следующий docs-only commit не меняет app/build/test inputs; новыйGradle/CI не нужен. Подробности: evidence/ML-QA242-ci350-private-diagnostics.json. Реальная работа наXiaomi и аппаратнаяQA ожидаются, NOT_STABLE. Выпуск не начинать без команды.
