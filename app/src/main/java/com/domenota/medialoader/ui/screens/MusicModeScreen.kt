@@ -21,6 +21,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.domenota.medialoader.data.playback.SourceQueueOrder
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -116,12 +119,14 @@ internal fun MusicModeScreen(
     onAnalyticsPreview: (String,List<String>)->Unit = onPreview ?: onOpen,
     onAnalyticsOpen: (String,List<String>)->Unit = onOpen,
     onSaveFolderPlaylist: (suspend (String?,String,List<String>)->Unit)? = null,
-    onFolderPlayExact: (suspend (List<String>)->Boolean)? = null,
+    onFolderPlayExact: (suspend (String,List<String>)->Boolean)? = null,
     onCloseSearch: (() -> Unit)? = null,
     playlistNavigation: MusicPlaylistNavigationState? = null,
     onPlaylistPlay: (suspend (String,List<String>,Boolean)->Unit)? = null,
-    shuffledPlaylistId: String? = null,
-    onPlaylistResetShuffle: (suspend (String)->Unit)? = null,
+    onSourceOrderChange: (suspend (String,List<String>)->Boolean)? = null,
+    onPreviewFromFolder: ((String,List<String>,String)->Unit)? = null,
+    onOpenFromFolder: ((String,List<String>,String)->Unit)? = null,
+    retainedSourceOrders: MutableMap<String,List<String>>? = null,
 ) {
     var localTab by rememberSaveable { mutableIntStateOf(0) }
     var favoritesOnly by rememberSaveable { mutableStateOf(false) }
@@ -199,7 +204,15 @@ internal fun MusicModeScreen(
     }
     var folderOpen by rememberSaveable { mutableStateOf<String?>(null) }
     // Session-local ordering only; changing the library access guard discards old identities.
-    val folderShuffleOrders=remember(browseAccess){mutableStateMapOf<String,List<String>>()}
+    val localSourceOrders=remember(browseAccess){mutableStateMapOf<String,List<String>>()}
+    val sourceOrders=retainedSourceOrders?:localSourceOrders
+    suspend fun changeSourceOrder(source:String,original:List<String>,visible:List<String>,shuffle:Boolean){
+        val order=if(shuffle)MusicFolderRules.shuffledOrder(visible)else original
+        if(order.isEmpty())return
+        if(onSourceOrderChange?.invoke(source,order)!=false){
+            if(shuffle)sourceOrders[source]=order else sourceOrders.remove(source)
+        }
+    }
     var showExcluded by rememberSaveable { mutableStateOf(false) }
     val largeBrowse = items.size > 128 || allAudio.size > 128
     val browse = preparedBrowse ?: if(largeBrowse) addressedLibraryProjection(MusicBrowseCatalog.EMPTY,browseAccess,items,allAudio,deviceMusicFolders,serial=true) {
@@ -542,7 +555,19 @@ internal fun MusicModeScreen(
             } else tracksListState.scrollToItem(0)
         }
     }
-    val displayedIds=browseRows.value.displayedIds
+    val playlistSource=playlist?.let{"playlist:${it.id}"}
+    val playlistShuffleOrder=playlistSource?.let(sourceOrders::get)
+    val playlistOriginalIds=remember(playlist,available,currentHidden) {
+        playlist?.trackIds.orEmpty().mapNotNull(available::get)
+            .filterNot { MusicTrackVisibility.hidden(it,currentHidden) }.map { it.id }.distinct()
+    }
+    val playlistPlayIds=remember(playlistOriginalIds,playlistShuffleOrder){
+        MusicFolderRules.visibleOrder(playlistOriginalIds,playlistShuffleOrder)
+    }
+    val displayedIds=remember(browseRows.value.displayedIds,playlistShuffleOrder){
+        if(playlistShuffleOrder==null)browseRows.value.displayedIds
+        else MusicFolderRules.visibleOrder(browseRows.value.displayedIds,playlistShuffleOrder)
+    }
     // A restored scroll address must never be measured against the temporary
     // controls-only list while the guarded projection rebuilds after navigation.
     // Keep the real saved state idle; pending/revoked content gets its own state.
@@ -565,26 +590,29 @@ internal fun MusicModeScreen(
         if(id in selectableIds) selectedTrackIds=if(id in selectedTrackIds) selectedTrackIds-id
             else selectedTrackIds+id
     }
-    val queue=browseRows.value.queue
-    // Playback uses the saved playlist order, not a transient search/filter or
-    // a shuffled copy written back to the repository.
-    val playlistPlayIds=remember(playlist,available,currentHidden) {
-        playlist?.trackIds.orEmpty().mapNotNull(available::get)
-            .filterNot { MusicTrackVisibility.hidden(it,currentHidden) }.map { it.id }.distinct()
-    }
+    val queue=if(playlist!=null)playlistPlayIds else browseRows.value.queue
     var playlistPlayBusy by remember(playlist?.id) { mutableStateOf(false) }
     fun playPlaylist(shuffle:Boolean) {
         val id=playlist?.id ?: return
+        val source=playlistSource?:return
         if(playlistPlayBusy || playlistPlayIds.isEmpty() || !browse.usable || !browseRows.usable)return
         val action=onPlaylistPlay
-        if(action==null) {
-            val order=if(shuffle)MusicFolderRules.shuffledOrder(playlistPlayIds) else playlistPlayIds
-            if(onPreviewFromPlaylist!=null)onPreviewFromPlaylist(order.first(),order,id)
-            else (onPreview?:onOpen)(order.first(),order)
-        } else {
+        if(shuffle){
             playlistPlayBusy=true
-            scope.launch { try { action(id,playlistPlayIds,shuffle) } finally { playlistPlayBusy=false } }
+            scope.launch{try{changeSourceOrder(source,playlistOriginalIds,playlistPlayIds,true)}finally{playlistPlayBusy=false}}
+        }else if(action==null){
+            if(onPreviewFromPlaylist!=null)onPreviewFromPlaylist(playlistPlayIds.first(),playlistPlayIds,id)
+            else (onPreview?:onOpen)(playlistPlayIds.first(),playlistPlayIds)
+        }else{
+            playlistPlayBusy=true
+            scope.launch{try{action(id,playlistPlayIds,false)}finally{playlistPlayBusy=false}}
         }
+    }
+    fun restorePlaylistOrder(){
+        val source=playlistSource?:return
+        if(playlistPlayBusy||!browse.usable||!browseRows.usable)return
+        playlistPlayBusy=true
+        scope.launch{try{changeSourceOrder(source,playlistOriginalIds,playlistPlayIds,false)}finally{playlistPlayBusy=false}}
     }
     fun preview(id: String) {
         if (playlist != null && onPreviewFromPlaylist != null) onPreviewFromPlaylist(id,queue,playlist.id)
@@ -614,7 +642,8 @@ internal fun MusicModeScreen(
             withContext(Dispatchers.Default){sortMusicRows(folders[folder].orEmpty().filterNot{MusicTrackVisibility.hidden(it,currentHidden)},sort)}
         } else BackgroundLibraryValue(remember(folders,folder,hiddenTrackKeys,sort){sortMusicRows(folders[folder].orEmpty().filterNot{MusicTrackVisibility.hidden(it,hiddenTrackKeys)},sort)},true)
         val originalFolderTracks=folderView.value
-        val shuffledFolderOrder=folderShuffleOrders[folder]
+        val folderSource=remember(folder){SourceQueueOrder.folderSource(folder)}
+        val shuffledFolderOrder=sourceOrders[folderSource]
         val folderTracks=remember(originalFolderTracks,shuffledFolderOrder){
             val byId=originalFolderTracks.associateBy{it.id}
             MusicFolderRules.visibleOrder(originalFolderTracks.map{it.id},shuffledFolderOrder).mapNotNull(byId::get)
@@ -623,19 +652,30 @@ internal fun MusicModeScreen(
         val folderPlayScope=rememberCoroutineScope()
         var folderPlayBusy by remember(folder){mutableStateOf(false)}
         fun playFolder(shuffle:Boolean){
-            if(folderPlayBusy || folderIds.isEmpty())return
-            val order=if(shuffle)MusicFolderRules.shuffledOrder(folderIds) else folderIds.toList()
-            val exact=onFolderPlayExact
-            if(exact==null){
-                if(onFolderPlay!=null)onFolderPlay(order,false) else (onPreview?:onOpen)(order.first(),order)
-                if(shuffle)folderShuffleOrders[folder]=order
-            }else{
+            if(folderPlayBusy||folderIds.isEmpty()||!folderView.usable)return
+            if(shuffle){
                 folderPlayBusy=true
-                folderPlayScope.launch {
-                    try {
-                        if(exact(order)&&shuffle)folderShuffleOrders[folder]=order
-                    }finally{folderPlayBusy=false}
+                folderPlayScope.launch{
+                    try{changeSourceOrder(folderSource,originalFolderTracks.map{it.id},folderIds,true)}
+                    finally{folderPlayBusy=false}
                 }
+            }else{
+                val exact=onFolderPlayExact
+                if(exact==null){
+                    if(onFolderPlay!=null)onFolderPlay(folderIds,false)
+                    else (onPreview?:onOpen)(folderIds.first(),folderIds)
+                }else{
+                    folderPlayBusy=true
+                    folderPlayScope.launch{try{exact(folderSource,folderIds)}finally{folderPlayBusy=false}}
+                }
+            }
+        }
+        fun restoreFolderOrder(){
+            if(folderPlayBusy||!folderView.usable)return
+            folderPlayBusy=true
+            folderPlayScope.launch{
+                try{changeSourceOrder(folderSource,originalFolderTracks.map{it.id},folderIds,false)}
+                finally{folderPlayBusy=false}
             }
         }
         var folderPlaylistIds by remember(folder){mutableStateOf<List<String>?>(null)}
@@ -651,13 +691,13 @@ internal fun MusicModeScreen(
         MusicFolderScreen(MusicFolderRules.title(folder),folderTracks,folder in excludedFolders,currentPlayingId,playing,{folderOpen=null},
             onToggleVisibility={val exclude=folder !in excludedFolders;excludedFolders=if(exclude)excludedFolders+folder else excludedFolders-folder;folderPrefs.edit().putStringSet("excluded",excludedFolders).apply()},
             onPlay=::playFolder,
-            onRestoreOrder=if(shuffledFolderOrder!=null){{folderShuffleOrders.remove(folder);Unit}}else null,
+            onRestoreOrder=if(shuffledFolderOrder!=null)::restoreFolderOrder else null,
             playBusy=folderPlayBusy,
-            onPreview={id->(onPreview?:onOpen)(id,folderIds)},
+            onPreview={id->if(onPreviewFromFolder!=null)onPreviewFromFolder(id,folderIds,folderSource)else(onPreview?:onOpen)(id,folderIds)},
             onAddCollection=onAddCollection,
             onSimpleArchive=onSimpleArchive,
             onAddAllToPlaylist=onSaveFolderPlaylist?.let{{ids:List<String>->folderPlaylistError=null;folderPlaylistIds=ids}},
-            actions={track->val id=track.id;MusicTrackActions(track,onEnqueue?.let{action->{next:Boolean->action(id,next)}},{onOpen(id,folderIds)},{addTrack=id},{onShare(id)},{onDeleteFile(id)},null,null,null,MusicTrackVisibility.hidden(track,hiddenTrackKeys),{toggleHidden(track)},
+            actions={track->val id=track.id;MusicTrackActions(track,onEnqueue?.let{action->{next:Boolean->action(id,next)}},{if(onOpenFromFolder!=null)onOpenFromFolder(id,folderIds,folderSource)else onOpen(id,folderIds)},{addTrack=id},{onShare(id)},{onDeleteFile(id)},null,null,null,MusicTrackVisibility.hidden(track,hiddenTrackKeys),{toggleHidden(track)},
                 favorite=id in favoriteIds,onFavorite=onFavorite?.let{action->{mutate{action(id,id !in favoriteIds)}}},onCollection=onAddCollection?.let{action->{action(listOf(id))}},onPassport=onPassport?.let{action->{action(id)}},onRecognize=onRecognize?.let{action->{action(id)}})})
         folderPlaylistIds?.let { ids ->
             if(newFolderPlaylist) LibraryNameDialog("Новый плейлист", MusicFolderRules.title(folder),
@@ -700,7 +740,8 @@ internal fun MusicModeScreen(
             onAnalyticsPreview,onAnalyticsOpen,onSaveFrequent,{addTrack=it},onShare,onDeleteFile,onEnqueue,onFavorite,onAddCollection,onPassport,onRecognize=onRecognize)
     } else Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
-        val fastLabels=browseRows.value.fastLabels
+        val fastLabels=if(playlist!=null)listOf("","")+displayedIds.map{id->available[id]?.let{musicGroupLetter(musicDisplayTitle(it))}.orEmpty()}
+            else browseRows.value.fastLabels
         LazyColumn(Modifier.fillMaxSize().padding(end = if (tab == 0 && displayed.size > 5 || playlist != null && displayedIds.size > 5) musicFastScrollLaneWidth else 0.dp).testTag("music-library"), state = contentListState, contentPadding = PaddingValues(bottom = 12.dp)) {
             item(key = "music-controls") {
                 Column {
@@ -865,6 +906,10 @@ internal fun MusicModeScreen(
                             Text(RussianCounts.tracks(playlist.trackIds.size) + if (minutes > 0) ", $minutes минут" else "", fontSize = 13.sp)
                             Text("Музыка для тебя", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
+                        if(playlistShuffleOrder!=null)IconButton(::restorePlaylistOrder,enabled=!playlistPlayBusy&&selectedPublicIds.isEmpty()&&browse.usable&&browseRows.usable,
+                            modifier=Modifier.size(40.dp).semantics{contentDescription="Восстановить исходный порядок"}){
+                            FolderOrderRestoreIcon()
+                        }
                     }
                     val canPlay=playlistPlayIds.isNotEmpty() && browse.usable && browseRows.usable && !playlistPlayBusy && selectedPublicIds.isEmpty()
                     Row(Modifier.fillMaxWidth().padding(horizontal=17.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -873,14 +918,6 @@ internal fun MusicModeScreen(
                         }
                         OutlinedButton({playPlaylist(true)},Modifier.weight(1f),enabled=canPlay,shape=RoundedCornerShape(18.dp),contentPadding=PaddingValues(horizontal=8.dp,vertical=10.dp)) {
                             Icon(Icons.Rounded.Shuffle,null,Modifier.size(18.dp));Spacer(Modifier.width(4.dp));Text("Перемешать",fontSize=12.sp)
-                        }
-                    }
-                    if(shuffledPlaylistId==playlist.id && onPlaylistResetShuffle!=null) {
-                        TextButton(onClick={
-                            playlistPlayBusy=true
-                            scope.launch { try { onPlaylistResetShuffle(playlist.id) } finally { playlistPlayBusy=false } }
-                        }, enabled=!playlistPlayBusy,modifier=Modifier.fillMaxWidth().padding(horizontal=17.dp)) {
-                            Icon(Icons.Rounded.Shuffle,null,Modifier.size(18.dp));Spacer(Modifier.width(6.dp));Text("Сбросить перемешивание")
                         }
                     }
                     OutlinedButton({ if (onAddPlaylistTracks != null) onAddPlaylistTracks(playlist.id) else addingPlaylist = playlist.id },

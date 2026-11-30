@@ -41,6 +41,26 @@ class MusicFolderRulesTest {
         }
         assertEquals(listOf("a"),MusicFolderRules.shuffledOrder(listOf("a")))
         assertTrue(MusicFolderRules.shuffledOrder(emptyList()).isEmpty())
+        val large=(0 until 665).map{"track-$it" to "content://media/external/audio/media/$it"}
+        var queue=large
+        repeat(24){seed->
+            val desired=large.shuffled(kotlin.random.Random(seed))
+            val moves=checkNotNull(com.domenota.medialoader.data.playback.SourceQueueOrder.moves(queue,desired))
+            val actual=queue.toMutableList()
+            moves.forEach{move->
+                assertTrue(move.from>move.to)
+                val block=actual.subList(move.from,move.from+move.count).toList()
+                actual.subList(move.from,move.from+move.count).clear()
+                actual.addAll(move.to,block)
+            }
+            assertEquals(desired,actual)
+            queue=actual
+        }
+        assertNull(com.domenota.medialoader.data.playback.SourceQueueOrder.moves(large,large.dropLast(1)))
+        assertNull(com.domenota.medialoader.data.playback.SourceQueueOrder.moves(large,large.dropLast(1)+large.first()))
+        assertNull(com.domenota.medialoader.data.playback.SourceQueueOrder.moves(large,large.dropLast(1)+(large.last().first to "content://changed")))
+        assertNotEquals(com.domenota.medialoader.data.playback.SourceQueueOrder.folderSource("folder-a"),
+            com.domenota.medialoader.data.playback.SourceQueueOrder.folderSource("folder-b"))
     }
 
     @Test fun folderOrderSurvivesRefreshAndRestoresOriginal() {

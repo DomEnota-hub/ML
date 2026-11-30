@@ -113,6 +113,19 @@ class AudioQueuePlaybackTest {
             assertEquals(1234L,player.currentPosition)
             assertFalse(player.playWhenReady)
             assertEquals(items.map{it.mediaId},(0 until player.mediaItemCount).map{player.getMediaItemAt(it).mediaId})
+            val target=items.reversed().map{it.mediaId to requireNotNull(it.localConfiguration).uri.toString()}
+            assertTrue(AudioQueuePlayback.reorderSource(player,"playlist:other",target))
+            assertEquals(items.map{it.mediaId},(0 until player.mediaItemCount).map{player.getMediaItemAt(it).mediaId})
+            assertFalse(AudioQueuePlayback.reorderSource(player,"playlist:p",target.dropLast(1)))
+            assertTrue(AudioQueuePlayback.reorderSource(player,"playlist:p",target))
+            assertEquals(target.map{it.first},(0 until player.mediaItemCount).map{player.getMediaItemAt(it).mediaId})
+            assertEquals(current,player.currentMediaItem?.mediaId)
+            assertEquals(1234L,player.currentPosition)
+            assertFalse(player.playWhenReady)
+            player.playWhenReady=true
+            assertTrue(AudioQueuePlayback.reorderSource(player,"playlist:p",target.reversed()))
+            assertEquals(current,player.currentMediaItem?.mediaId)
+            assertTrue(player.playWhenReady)
         } finally {player.release()}
     }
     @Test fun collectionTrackStartsAtSelectedIndexWithoutReorderingOrToggling(){

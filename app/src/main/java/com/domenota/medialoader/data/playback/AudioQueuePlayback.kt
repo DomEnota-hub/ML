@@ -165,6 +165,43 @@ internal object AudioQueuePlayback {
         player.play()
         return true
     }
+    /** Reorder the actual timeline, only for the identified active source.
+     * Moving existing MediaItems retains the current period and decoder. Never
+     * replace, prepare, seek, play or pause; a different source is untouched.
+     * Reject membership/URI changes before the first move rather than silently
+     * dropping manual queue additions or introducing unavailable media. */
+    fun reorderSource(player:Player,sourceId:String,desired:List<Pair<String,String>>,permit:AudioQueueReadPermit?=null):Boolean {
+        val items=(0 until player.mediaItemCount).map(player::getMediaItemAt)
+        fun source(item:MediaItem):String? {
+            val extras=item.mediaMetadata.extras
+            return extras?.getString(AudioPlaybackMetadata.PLAYLIST_ID)?.let{"playlist:$it"}
+                ?:extras?.getString(AudioPlaybackMetadata.RESUME_CONTEXT)?.takeIf{it.startsWith("folder:")}
+        }
+        if(items.none{source(it)==sourceId})return true
+        if(player.currentMediaItem==null||items.any{PrivatePlaybackPolicy.isPrivate(it)||source(it)!=sourceId})return false
+        requireAudioQueueRead(items,permit)
+        val actual=items.map{item->
+            val uri=item.mediaMetadata.extras?.getString(AudioPlaybackMetadata.PUBLIC_URI)
+                ?:item.localConfiguration?.uri?.toString()?:return false
+            item.mediaId to uri
+        }
+        val moves=SourceQueueOrder.moves(actual,desired)?:return false
+        if(!player.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)||
+            !player.isCommandAvailable(Player.COMMAND_SET_SHUFFLE_MODE))return false
+        nextBatches.remove(player)
+        for(move in moves){
+            if(player.mediaItemCount!=items.size)return false
+            player.moveMediaItems(move.from,move.from+move.count,move.to)
+        }
+        if(player.shuffleModeEnabled)player.shuffleModeEnabled=false
+        return player.mediaItemCount==desired.size&&desired.indices.all{i->
+            val item=player.getMediaItemAt(i)
+            val uri=item.mediaMetadata.extras?.getString(AudioPlaybackMetadata.PUBLIC_URI)
+                ?:item.localConfiguration?.uri?.toString()
+            item.mediaId==desired[i].first&&uri==desired[i].second
+        }
+    }
+
     /** Reset only the active public playlist; no seek, play/pause or database mutation. */
     fun resetPlaylistShuffle(player:Player,playlistId:String):Boolean {
         val current=player.currentMediaItem ?: return false
@@ -212,6 +249,11 @@ internal object AudioQueuePlayback {
             toggle(player, permit)
         } else {
             nextBatches.remove(player)
+            val orderedSource=public[index].mediaMetadata.extras?.let{extras->
+                extras.getString(AudioPlaybackMetadata.PLAYLIST_ID)!=null||
+                    extras.getString(AudioPlaybackMetadata.RESUME_CONTEXT)?.startsWith("folder:")==true
+            }==true
+            if(orderedSource&&player.shuffleModeEnabled)player.shuffleModeEnabled=false
             selectQueue(player,public,index)
             player.play()
         }

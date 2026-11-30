@@ -121,7 +121,7 @@ internal fun MusicFolderScreen(title:String,tracks:List<DownloadEntity>,excluded
 
 /** List-restart: original ordering, not a playback restart. */
 @Composable
-private fun FolderOrderRestoreIcon(){
+internal fun FolderOrderRestoreIcon(){
     val tint=MaterialTheme.colorScheme.primary
     Canvas(Modifier.size(24.dp)){
         val u=size.width/24f

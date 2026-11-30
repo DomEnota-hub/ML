@@ -85,11 +85,14 @@ class MusicOverviewUiTest {
         val rows=listOf("a","b","c").map(::row)
         val requests=mutableListOf<List<String>>()
         var accepted=false
+        var playCalls=0
         compose.activity.getSharedPreferences("music_folder_visibility",0).edit().clear().commit()
         compose.setContent{MaterialTheme{
             MusicModeScreen(rows,rows,emptyList(),{},false,null,{_,_->},{},
                 {"new"},{_,_->},{},{_,_->},{_,_->},{_,_,_->},{},{},
-                searchVisible=false,tabOverride=1,onFolderPlayExact={ids->requests+=ids;accepted})
+                searchVisible=false,tabOverride=1,
+                onFolderPlayExact={_,_->playCalls++;true},
+                onSourceOrderChange={_,ids->requests+=ids;accepted})
         }}
         fun openFolder(){
             compose.onNodeWithTag("music-library").performScrollToNode(hasText("TestFolder"))
@@ -120,7 +123,12 @@ class MusicOverviewUiTest {
         assertNotEquals(first,visibleOrder())
         compose.onNodeWithContentDescription("Восстановить исходный порядок").performClick()
         assertEquals(original,visibleOrder())
-        assertEquals(3,requests.size)
+        assertEquals(4,requests.size)
+        assertEquals(0,playCalls)
+        assertEquals(original,requests.last())
+        compose.onNodeWithText("Слушать").performClick()
+        compose.waitForIdle()
+        assertEquals(1,playCalls)
     }
 
     @Test fun duplicateShortcutOnlyAppearsInOrdinaryTrackSearch(){

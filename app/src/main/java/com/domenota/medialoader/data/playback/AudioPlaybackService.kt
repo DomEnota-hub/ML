@@ -45,6 +45,10 @@ class AudioPlaybackService : MediaSessionService() {
         internal fun isCurrentPublicUri(uri:String):Boolean=liveSession?.player?.currentMediaItem?.let{
             AudioPlaybackMetadata.matchesPublicUri(it,uri)
         }==true
+        /** Execute on the service player, not a controller's optimistic timeline. */
+        internal fun reorderSource(sourceId:String,desired:List<Pair<String,String>>,permit:AudioQueueReadPermit?):Boolean =
+            liveSession?.player?.let{AudioQueuePlayback.reorderSource(it,sourceId,desired,permit)}?:true
+
         /** Membership-only operation: never touches a file or a playlist record. */
         internal fun removeArchivedFromQueue(uris: List<String>) = removeTrashedFromQueue(uris)
 

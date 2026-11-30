@@ -102,6 +102,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -296,6 +297,7 @@ fun MediaLoaderApp(
     var galleryAlbumRequest by remember { mutableStateOf<GalleryAlbumRequest?>(null) }
     var openingAlbumKey by remember { mutableStateOf<String?>(null) }
     var openingPlaylistId by remember { mutableStateOf<String?>(null) }
+    var openingAudioOrderContext by remember { mutableStateOf<String?>(null) }
     var musicTab by rememberSaveable { mutableIntStateOf(0) }
     val musicPlaylistNavigation = rememberMusicPlaylistNavigationState()
     var musicTopRequest by rememberSaveable { mutableIntStateOf(0) }
@@ -1430,6 +1432,9 @@ fun MediaLoaderApp(
     val musicBrowseAccess = publicProjectionAccess?.takeUnless {
         musicLibrarySource != LibrarySource.APP && visibleLibraryValidationPending(AppMode.MUSIC, libraryIndex, phoneGallery, phoneMusic) }
         ?.let { Triple(it, musicAccessEpoch, collectionPrivacyGeneration) to musicLibrarySource }
+    val musicSourceOrderAccess=libraryPrivateKeys?.takeIf{musicBrowseAccess!=null}
+        ?.let{Triple(it,if(musicLibrarySource==LibrarySource.APP)0L else musicAccessEpoch,musicLibrarySource)}
+    val musicSourceOrders=remember(musicSourceOrderAccess){mutableStateMapOf<String,List<String>>()}
     val musicBrowse = com.domenota.medialoader.ui.components.backgroundLibraryProjection(
         MusicBrowseCatalog.EMPTY, publicProjectionGuard, musicHomeItems, libraryAudioItems, recentDeviceFolders,
         accessGuard = musicBrowseAccess, enabled = observeAudioCatalog,
@@ -1776,9 +1781,11 @@ fun MediaLoaderApp(
         val originAlbumKey = openingAlbumKey.takeIf { handoff == null }
         val explicitFolder = originAlbumKey?.takeIf { it.startsWith("folder:") }?.removePrefix("folder:")
         val originPlaylistId = openingPlaylistId.takeIf { handoff == null }
+        val originAudioOrderContext=openingAudioOrderContext.takeIf{handoff==null}
         openingAlbumKey = null
         openingPlaylistId = null
-        val gateToken=if(handoff==null)mediaOpenGate.begin(Triple(id,originAlbumKey,originPlaylistId))
+        openingAudioOrderContext=null
+        val gateToken=if(handoff==null)mediaOpenGate.begin(Triple(id,originAlbumKey,originPlaylistId?.let{"playlist:$it"}?:originAudioOrderContext))
             ?: return@openRequest else null
         openVisualRequest=request
         // Downloads renders the current Room history, while the derived public
@@ -1845,7 +1852,7 @@ fun MediaLoaderApp(
                         collectionRefBlocked(ref,livePrivacy) || !canOpenFolderMedia(ref.item,explicitFolder) ||
                         (!scopedHidden && collectionRefBlocked(ref,currentBlocked))) return@launch
                     val permitted=queue.filterNot { collectionRefBlocked(it,livePrivacy) || !canOpenFolderMedia(it.item,explicitFolder) || (!scopedHidden && collectionRefBlocked(it,currentBlocked)) }
-                    try { libraryModel.audioPreview.open(permitted,ref.key,originPlaylistId) }
+                    try { libraryModel.audioPreview.open(permitted,ref.key,originPlaylistId,originAudioOrderContext) }
                     catch (e: CancellationException) { throw e }
                     catch (_: Exception) {
                         AppNotice.post(context, "Не удалось подключиться к музыкальному плееру")
@@ -2114,7 +2121,7 @@ fun MediaLoaderApp(
             catch(_:Exception){AppNotice.post(context,"Трек или доступ изменились")}
         }
     }
-    fun previewLibraryAudioInContext(id: String, ids: List<String>, playlistId: String?) {
+    fun previewLibraryAudioInContext(id: String, ids: List<String>, playlistId: String?,orderContext:String?=null) {
         libraryPreviewJob?.cancel()
         libraryPreviewJob = fileActionScope.launch {
             val ref = libraryRefsByAlias[id] ?: return@launch
@@ -2124,7 +2131,7 @@ fun MediaLoaderApp(
                     AppNotice.post(context, "Трек недоступен. Проверьте файл и разрешения.")
                 } else {
                     val queue = ids.mapNotNull(libraryRefsByAlias::get).distinctBy { it.key }
-                    libraryModel.audioPreview.preview(queue, ref.key, playlistId)
+                    libraryModel.audioPreview.preview(queue, ref.key, playlistId,orderContext)
                 }
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { AppNotice.post(context, "Не удалось начать воспроизведение") }
@@ -2442,8 +2449,8 @@ fun MediaLoaderApp(
                     onOpenDuplicates = { navController.navigate("music-duplicates") { launchSingleTop = true } },
                     onOpenCollections={openCollections(audioOnly=true)},onAddCollection=::addToCollection,onPassport=::openPassport,
                     onRecognize={id->openTrackRecognition(id)},
-                    browseAccess = libraryPrivateKeys?.takeIf { musicBrowseAccess != null }
-                        ?.let { Triple(it, if (musicLibrarySource == LibrarySource.APP) 0L else musicAccessEpoch, musicLibrarySource) },
+                    browseAccess = musicSourceOrderAccess,
+                    retainedSourceOrders=musicSourceOrders,
                     preparedBrowse = musicBrowse,
                     analyticsItems = analyticsProjection.value.items,
                     analyticsAccess = analyticsGuard,
@@ -2459,7 +2466,7 @@ fun MediaLoaderApp(
                         verified.filter { ref -> currentAudioRef(ref.key)?.item?.savedUri==ref.item.savedUri }.mapTo(mutableSetOf()) { it.key }
                     },
                     onPlayFrequent = { ids,shuffle -> playRecentMusic(ids,shuffle,analytics=true) },
-                    onFolderPlayExact = { ids ->
+                    onFolderPlayExact = { sourceId,ids ->
                         libraryPreviewJob?.cancel()
                         libraryPreviewJob=currentCoroutineContext()[Job]
                         try {
@@ -2473,7 +2480,7 @@ fun MediaLoaderApp(
                             val safe=valid.filter{!collectionRefBlocked(it,blocked)&&!com.domenota.medialoader.ui.screens.music.MusicTrackVisibility.hidden(it.item,hidden)&&DuplicatePrivacyGuard.accepts(context,epoch,it.key,it.aliases)}
                             check(safe.isNotEmpty()&&safe.map{it.key}==ids)
                             // The screen already shuffled the IDs; the player must not shuffle again.
-                            libraryModel.audioPreview.playSelection(safe,false,requireExactOrder=true)
+                            libraryModel.audioPreview.playSelection(safe,false,requireExactOrder=true,orderContext=sourceId)
                             true
                         }catch(e:CancellationException){throw e}catch(_:Exception){
                             AppNotice.post(context,"Состав папки изменился или плеер недоступен");false
@@ -2518,7 +2525,34 @@ fun MediaLoaderApp(
                     },
                     onPreview = previewLibraryAudio,
                     onPreviewFromPlaylist = { id, ids, playlistId -> previewLibraryAudioInContext(id,ids,playlistId) },
-                    shuffledPlaylistId=libraryAudioState.shuffledPlaylistId,
+                    onPreviewFromFolder={id,ids,sourceId->previewLibraryAudioInContext(id,ids,null,sourceId)},
+                    onOpenFromFolder={id,ids,sourceId->openingAudioOrderContext=sourceId;openDownloadWithQueue(id,ids)},
+                    onSourceOrderChange={sourceId,ids->
+                        try{
+                            val epoch=DuplicatePrivacyGuard.generation(context)
+                            val access=libraryModel.musicAccessEpoch.value
+                            val refs=ids.mapNotNull(liveLibraryRefsByAlias::get)
+                            check(refs.isNotEmpty()&&refs.map{it.key}==ids&&ids.distinct().size==ids.size)
+                            fun stillAllowed():Boolean{
+                                val blocked=libraryModel.privateKeys.value?:return false
+                                val hidden=musicVisibilityPrefs.getStringSet("hidden_tracks",emptySet()).orEmpty()
+                                return access==libraryModel.musicAccessEpoch.value&&epoch==DuplicatePrivacyGuard.generation(context)&&
+                                    refs.all{ref->!ref.item.isPrivate&&!ref.item.hidden&&ref.item.mediaType==MediaType.AUDIO&&
+                                        ref.item.state==DownloadState.COMPLETED&&!ref.item.savedUri.isNullOrBlank()&&
+                                        !collectionRefBlocked(ref,blocked)&&!collectionRefBlocked(ref,currentBlocked)&&
+                                        !isSimplyArchived(ref.item)&&liveLibraryRefsByAlias[ref.key]?.item?.savedUri==ref.item.savedUri&&
+                                        !com.domenota.medialoader.ui.screens.music.MusicTrackVisibility.hidden(ref.item,hidden)&&
+                                        DuplicatePrivacyGuard.accepts(context,epoch,ref.key,ref.aliases)}
+                            }
+                            check(stillAllowed())
+                            val start=android.os.SystemClock.elapsedRealtime()
+                            check(libraryModel.audioPreview.changeSourceOrder(sourceId,refs,::stillAllowed))
+                            AppLog.i("Audio","SOURCE_ORDER · count=${refs.size} · elapsedMs=${android.os.SystemClock.elapsedRealtime()-start}")
+                            true
+                        }catch(e:CancellationException){throw e}catch(_:Exception){
+                            AppNotice.post(context,"Состав очереди или доступ изменились");false
+                        }
+                    },
                     onPlaylistPlay={ playlistId,ids,shuffle ->
                         libraryPreviewJob?.cancel()
                         libraryPreviewJob=currentCoroutineContext()[Job]
@@ -2540,16 +2574,11 @@ fun MediaLoaderApp(
                                 DuplicatePrivacyGuard.accepts(context,epoch,it.key,it.aliases)}
                             check(safe.isNotEmpty()&&safe.map{it.key}==ids)
                             val checked=android.os.SystemClock.elapsedRealtime()
-                            libraryModel.audioPreview.playSelection(safe,shuffle,playlistId=playlistId)
+                            libraryModel.audioPreview.playSelection(safe,false,requireExactOrder=true,playlistId=playlistId)
                             AppLog.i("Audio","PLAYLIST_START · count=${safe.size} · shuffle=$shuffle · resolveMs=${resolved-start} · checkMs=${checked-resolved} · playerMs=${android.os.SystemClock.elapsedRealtime()-checked} · totalMs=${android.os.SystemClock.elapsedRealtime()-start}")
                         }catch(e:CancellationException){throw e}catch(_:Exception){
                             AppNotice.post(context,"Состав плейлиста изменился или плеер недоступен")
                         }
-                    },
-                    onPlaylistResetShuffle={playlistId->
-                        libraryPreviewJob?.cancel()
-                        try { if(!libraryModel.audioPreview.resetPlaylistShuffle(playlistId))AppNotice.post(context,"Плейлист больше не воспроизводится") }
-                        catch(e:CancellationException){throw e}catch(_:Exception){AppNotice.post(context,"Не удалось сбросить перемешивание")}
                     },
                     onOpenFromPlaylist = { id, ids, playlistId -> openingPlaylistId = playlistId; openDownloadWithQueue(id,ids) },
                     onAddPlaylistTracks = { navController.navigate("playlist-add/$it") },

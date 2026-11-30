@@ -112,11 +112,13 @@ internal class LibraryAudioPreview(context: Context,
     }
     suspend fun observe() { controller() }
     suspend fun observeCurrent() { controller() }
-    suspend fun preview(refs: List<LibraryMediaRef>, requestedId: String, playlistId: String? = null) = update(refs, requestedId, true, playlistId)
-    suspend fun open(refs: List<LibraryMediaRef>, requestedId: String, playlistId: String? = null) = update(refs, requestedId, false, playlistId)
-    private suspend fun update(refs: List<LibraryMediaRef>, requestedId: String, toggleCurrent: Boolean, playlistId: String?) {
+    suspend fun preview(refs: List<LibraryMediaRef>, requestedId: String, playlistId: String? = null, orderContext:String?=null) =
+        update(refs, requestedId, true, playlistId,orderContext)
+    suspend fun open(refs: List<LibraryMediaRef>, requestedId: String, playlistId: String? = null, orderContext:String?=null) =
+        update(refs, requestedId, false, playlistId,orderContext)
+    private suspend fun update(refs: List<LibraryMediaRef>, requestedId: String, toggleCurrent: Boolean, playlistId: String?,orderContext:String?) {
         val permit = authorize(refs, requestedId)
-        val items = withContext(Dispatchers.IO) { queueItems(refs,playlistId) }
+        val items = withContext(Dispatchers.IO) { queueItems(refs,playlistId,orderContext) }
         withContext(Dispatchers.Main.immediate) {
             val active = controller()
             requireAudioQueueRead(items, permit)
@@ -125,11 +127,11 @@ internal class LibraryAudioPreview(context: Context,
             sync(active)
         }
     }
-    suspend fun playSelection(refs: List<LibraryMediaRef>, shuffle: Boolean, requestedId:String?=null, requireExactOrder:Boolean=false, playlistId:String?=null) {
+    suspend fun playSelection(refs: List<LibraryMediaRef>, shuffle: Boolean, requestedId:String?=null, requireExactOrder:Boolean=false, playlistId:String?=null,orderContext:String?=null) {
         val started=android.os.SystemClock.elapsedRealtime()
         val permit = authorize(refs, requestedId ?: refs.firstOrNull()?.key)
         val authorized=android.os.SystemClock.elapsedRealtime()
-        val items = withContext(Dispatchers.IO) { queueItems(refs,playlistId) }
+        val items = withContext(Dispatchers.IO) { queueItems(refs,playlistId,orderContext) }
         val prepared=android.os.SystemClock.elapsedRealtime()
         if(requireExactOrder)check(!shuffle&&items.map{it.mediaId}==refs.map{it.item.id}&&
             items.map{it.mediaId}.distinct().size==refs.size){"Состав очереди изменился"}
@@ -143,9 +145,14 @@ internal class LibraryAudioPreview(context: Context,
                 "PLAYLIST_QUEUE · count=${items.size} · shuffle=$shuffle · authorizeMs=${authorized-started} · prepareMs=${prepared-authorized} · controllerMs=${connectedAt-prepared} · dispatchMs=${android.os.SystemClock.elapsedRealtime()-connectedAt}")
         }
     }
-    suspend fun resetPlaylistShuffle(playlistId:String):Boolean=withContext(Dispatchers.Main.immediate) {
-        val active=controller()
-        AudioQueuePlayback.resetPlaylistShuffle(active,playlistId).also { sync(active) }
+    suspend fun changeSourceOrder(sourceId:String,refs:List<LibraryMediaRef>,stillAllowed:()->Boolean):Boolean {
+        val permit=authorize(refs,null)
+        val desired=refs.map{it.item.id to requireNotNull(it.item.savedUri)}
+        return withContext(Dispatchers.Main.immediate){
+            check(stillAllowed()){"Состав или доступ изменились"}
+            permit?.requireRefsCurrent(refs)
+            AudioPlaybackService.reorderSource(sourceId,desired,permit)
+        }
     }
     suspend fun resumeSelection(refs:List<LibraryMediaRef>,resolved:ResolvedResumeQueue) {
         val permit = authorize(refs, resolved.currentId)

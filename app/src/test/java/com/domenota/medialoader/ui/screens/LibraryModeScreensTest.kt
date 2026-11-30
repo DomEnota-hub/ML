@@ -164,26 +164,35 @@ class LibraryModeScreensTest {
     @Test fun playlistShuffleAndResetDispatchWithoutChangingSavedOrder() {
         val a=file("a","A.mp3",MediaType.AUDIO);val b=file("b","B.mp3",MediaType.AUDIO)
         val playlist=MediaPlaylist("p","Mix",listOf("b","a"))
-        var shuffled by mutableStateOf<String?>(null)
+        val orders=mutableListOf<List<String>>()
         var requested:Triple<String,List<String>,Boolean>?=null
         compose.setContent { MaterialTheme {
             MusicModeScreen(listOf(a,b),listOf(a,b),listOf(playlist),{},false,null,{_,_->},{},{"new"},
                 {_,_->},{},{_,_->},{_,_->},{_,_,_->},{},{},searchVisible=false,
-                onPlaylistPlay={id,ids,shuffle->requested=Triple(id,ids,shuffle);shuffled=id.takeIf{shuffle}},
-                shuffledPlaylistId=shuffled,onPlaylistResetShuffle={shuffled=null})
+                onPlaylistPlay={id,ids,shuffle->requested=Triple(id,ids,shuffle)},
+                onSourceOrderChange={source,ids->assertEquals("playlist:p",source);orders+=ids;true})
         } }
         compose.onNodeWithContentDescription("Плейлисты").performClick()
         compose.onNodeWithText("Mix").performClick()
         compose.onNodeWithText("Перемешать").performClick()
         compose.waitForIdle()
-        assertEquals(Triple("p",listOf("b","a"),true),requested)
-        compose.onNodeWithText("Сбросить перемешивание").performClick()
+        assertEquals(null,requested)
+        assertEquals(listOf("a","b"),orders.last())
+        fun visibleOrder()=listOf("a","b").sortedBy{
+            compose.onNodeWithTag("music-track-$it").fetchSemanticsNode().boundsInRoot.top
+        }
+        assertEquals(orders.last(),visibleOrder())
+        compose.onNodeWithContentDescription("Восстановить исходный порядок").performClick()
         compose.waitForIdle()
-        assertEquals(null,shuffled)
-        compose.onNodeWithText("Сбросить перемешивание").assertDoesNotExist()
+        assertEquals(listOf("b","a"),orders.last())
+        assertEquals(orders.last(),visibleOrder())
+        assertEquals(null,requested)
+        compose.onNodeWithContentDescription("Восстановить исходный порядок").assertDoesNotExist()
+        compose.onNodeWithText("Перемешать").performClick()
+        compose.waitForIdle()
         compose.onNodeWithText("Слушать").performClick()
         compose.waitForIdle()
-        assertEquals(Triple("p",listOf("b","a"),false),requested)
+        assertEquals(Triple("p",listOf("a","b"),false),requested)
         assertEquals(listOf("b","a"),playlist.trackIds)
     }
     @Test fun playlistReorderAndDeleteRequireExplicitCallbacksAndConfirmation() {
