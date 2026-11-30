@@ -6814,11 +6814,31 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.data.privatevault.PrivateDiagnosticSessionTest#detailedLogIsBoundedByTextSizeAndScreenshotsCannotActivateSession": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.data.privatevault.PrivateDiagnosticSessionTest#diagnosticEntriesAreBoundedTypedSeparateAndForegroundOnly": {
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.data.privatevault.PrivateDiagnosticSessionTest#exportRevokedWhileProviderOpensWritesNoDiagnosticBytes": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.data.privatevault.PrivateDiagnosticSessionTest#manualModeCanSurviveBackgroundButNotProcessRestart": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.privatevault.PrivateDiagnosticSessionTest#quotedJsonAndUriCredentialsAreRemovedFromNestedErrors": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.privatevault.PrivateDiagnosticSessionTest#technicalLogKeepsFileIdentityAndStackButRemovesCredentials": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.privatevault.PrivateDiagnosticSessionTest#tracePreservesOriginalFailureAndReportsElapsedStage": {
     "skipped": false,
     "failed": false
   },
@@ -6907,6 +6927,10 @@
     "failed": false
   },
   "com.domenota.medialoader.data.privatevault.PrivateMediaOperationsTest#restoreUsesActualPublishedSizeAndKeepsOriginalIdentityAndDate": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.privatevault.PrivateMediaOperationsTest#technicalDiagnosticsIdentifyFailureWithoutChangingCommitAndRetry": {
     "skipped": false,
     "failed": false
   },
@@ -8987,6 +9011,22 @@
     "failed": false
   },
   "com.domenota.medialoader.ui.components.PrivatePlaybackPolicyTest#unlockedPrivatePlaybackIsKept": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.components.PrivateWindowProtectionTest#authorizedDiagnosticCaptureRestoresProtectionOnPauseAndManualDisable": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.components.PrivateWindowProtectionTest#defaultAndLockedScreensStaySecureAndUnrelatedSecureOwnerSurvives": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.components.PrivateWindowProtectionTest#liveRevocationCannotBeOverriddenByStaleFocusState": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.components.PrivateWindowProtectionTest#olderAndroidKeepsCaptureProtectionWithoutRecentsApi": {
     "skipped": false,
     "failed": false
   },

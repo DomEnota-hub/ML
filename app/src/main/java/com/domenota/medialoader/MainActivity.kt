@@ -63,6 +63,8 @@ class MainActivity : ComponentActivity() {
         AppLog.d("App","ACTIVITY_CREATE restored=${savedInstanceState!=null} effectiveTheme=${if(com.domenota.medialoader.ui.theme.appThemeIsDark(this))"dark" else "light"}")
         com.domenota.medialoader.core.logging.PerformanceLog.begin("activity_create")
         super.onCreate(savedInstanceState)
+        // Private media and its diagnostic journal must never become a Recents thumbnail.
+        if(android.os.Build.VERSION.SDK_INT>=33)setRecentsScreenshotEnabled(false)
         currentPlayerRequests=com.domenota.medialoader.data.playback.CurrentPlayerRequestState.restore(savedInstanceState)
         acceptTaskNotification(intent)
         acceptCurrentPlayer(intent)
@@ -147,6 +149,19 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         com.domenota.medialoader.ui.components.SharedMediaThumbnailBudget.foreground()
         com.domenota.medialoader.core.logging.PerformanceLog.start()
+    }
+    override fun onPause() {
+        com.domenota.medialoader.ui.components.PrivateWindowProtection.pause(this)
+        super.onPause()
+    }
+    override fun onWindowFocusChanged(hasFocus:Boolean) {
+        com.domenota.medialoader.ui.components.PrivateWindowProtection.focus(this,hasFocus)
+        super.onWindowFocusChanged(hasFocus)
+    }
+    override fun onDestroy() {
+        if(isFinishing&&!isChangingConfigurations)
+            com.domenota.medialoader.data.privatevault.privateDiagnosticSession.deactivate()
+        super.onDestroy()
     }
     override fun onStop() {
         com.domenota.medialoader.core.logging.PerformanceLog.stop()

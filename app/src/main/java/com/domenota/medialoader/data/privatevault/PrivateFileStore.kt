@@ -41,6 +41,7 @@ class PrivateFileStore(context: Context) {
 
     suspend fun importUri(id: String, sourceUri: String, onPhase: (PrivateMovePhase) -> Unit): String = withContext(Dispatchers.IO) {
         val uri = Uri.parse(sourceUri)
+        privateDiagnosticSession.technical("file-$id","SOURCE_OPEN","source=$sourceUri targetId=$id")
         importStream(id, onPhase) {
             when (uri.scheme) {
                 "file" -> localFile(uri).inputStream()
@@ -64,6 +65,9 @@ class PrivateFileStore(context: Context) {
         // Validate even existing targets before opening any stream or following any link.
         require(file(Uri.fromFile(target).toString()) == target) { "Invalid private target" }
         val temporary = File.createTempFile(".import-", ".tmp", root)
+        val op=privateDiagnosticSession.newOperation("file-copy")
+        val started=android.os.SystemClock.elapsedRealtime()
+        privateDiagnosticSession.technical(op,"COPY_BEGIN","target=$target temporary=$temporary")
         try {
             onPhase(PrivateMovePhase.COPY)
             val digest = MessageDigest.getInstance("SHA-256")
@@ -80,16 +84,20 @@ class PrivateFileStore(context: Context) {
                         digest.update(buffer, 0, count)
                         length += count
                     }
+                    privateDiagnosticSession.technical(op,"FSYNC_BEGIN","bytes=$length")
                     output.flush()
                     output.fd.sync()
+                    privateDiagnosticSession.technical(op,"FSYNC_END")
                 }
             }
             onPhase(PrivateMovePhase.VERIFY)
+            privateDiagnosticSession.technical(op,"READBACK_VERIFY_BEGIN","bytes=$length")
             val expectedHash = digest.digest()
             val coroutineContext = currentCoroutineContext()
             if (temporary.length() != length || !hash(temporary, coroutineContext).contentEquals(expectedHash)) {
                 throw IOException("Private media verification failed")
             }
+            privateDiagnosticSession.technical(op,"READBACK_VERIFY_END","bytes=$length verified=true")
             currentCoroutineContext().ensureActive()
             // Serialize publication across store instances. A committed destination is never
             // overwritten; retries reuse it only after verifying every byte by length and hash.
@@ -104,9 +112,14 @@ class PrivateFileStore(context: Context) {
                     throw IOException("Cannot publish private media")
                 }
             }
+            privateDiagnosticSession.technical(op,"COPY_END","uri=${Uri.fromFile(target)} bytes=$length elapsedMs=${android.os.SystemClock.elapsedRealtime()-started}")
             return Uri.fromFile(target).toString()
+        } catch(error:Throwable) {
+            privateDiagnosticSession.technical(op,"COPY_ERROR","target=$target elapsedMs=${android.os.SystemClock.elapsedRealtime()-started}",error)
+            throw error
         } finally {
-            temporary.delete()
+            val removed=temporary.delete()
+            privateDiagnosticSession.technical(op,"TEMP_CLEANUP","removed=$removed exists=${temporary.exists()}")
         }
     }
 
@@ -172,7 +185,8 @@ class PrivateFileStore(context: Context) {
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            privateDiagnosticSession.technical("public-delete","PROVIDER_ERROR","source=$uri",error)
             false
         }
     }

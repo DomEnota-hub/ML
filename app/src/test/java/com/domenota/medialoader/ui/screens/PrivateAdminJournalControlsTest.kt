@@ -46,7 +46,10 @@ class PrivateAdminJournalControlsTest {
             compose.onNodeWithTag("private-admin-code").performTextInput("23813217")
             compose.onNodeWithText("Включить").performClick()
             compose.onNodeWithText("Режим администратора").assertExists()
-            compose.onNodeWithTag("private-admin-detail").performClick()
+            compose.onNodeWithTag("private-admin-detail").assertIsOn()
+            compose.onNodeWithTag("private-admin-screenshots").assertIsOff().performClick()
+            compose.runOnIdle{assertTrue(privateDiagnosticSession.state.value.screenshots)}
+            compose.onNodeWithText("Автоматически отключать в фоне").assertDoesNotExist()
             compose.runOnIdle{
                 assertTrue(privateDiagnosticSession.state.value.detailed)
                 privateDiagnosticSession.record(PrivateDiagnosticEvent.RESTORE,count=1,elapsedMs=20)

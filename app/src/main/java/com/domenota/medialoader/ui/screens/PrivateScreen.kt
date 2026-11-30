@@ -67,6 +67,7 @@ fun PrivateScreen(
     legacyRecoveryProbe: (suspend () -> Boolean)? = null,
 ) {
     val state by access.state.collectAsState()
+    val diagnostic by com.domenota.medialoader.data.privatevault.privateDiagnosticSession.state.collectAsState()
     var settings by remember { mutableStateOf(false) }
     var manualLock by rememberSaveable { mutableStateOf(false) }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -129,13 +130,20 @@ fun PrivateScreen(
         if (!gridMode || sort.field == PrivateArchiveSortField.COUNT) groups.values.flatten() else mappedItems
     }
     val assignments = remember(catalogAssignments) { catalogAssignments.associateBy { it.downloadId } }
+    LaunchedEffect(diagnostic.active,state.unlocked,items.size,visibleItems.size,gridMode,sort,busy,externalBusy) {
+        com.domenota.medialoader.data.privatevault.privateDiagnosticSession.technical("private-screen","PROJECTION",
+            "unlocked=${state.unlocked} rows=${items.size} visible=${visibleItems.size} grid=$gridMode sort=$sort busy=$busy transferBusy=$externalBusy")
+    }
     fun action(block: suspend () -> Unit) {
         if (busy || externalBusy) return
         busy = true
         scope.launch {
             try { block() }
             catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-            catch (error: Exception) { AppNotice.post(context, "Не удалось выполнить действие") }
+            catch (error: Exception) {
+                com.domenota.medialoader.data.privatevault.privateDiagnosticSession.technical("private-screen","ACTION_ERROR",error=error)
+                AppNotice.post(context, "Не удалось выполнить действие")
+            }
             finally { busy = false }
         }
     }
@@ -204,6 +212,10 @@ fun PrivateScreen(
                 }
             }
         }
+        if(diagnostic.active)Text(
+            if(diagnostic.screenshots&&android.os.Build.VERSION.SDK_INT>=33) "Диагностика · скриншоты разрешены после разблокировки"
+            else "Диагностика · скриншоты защищены",
+            Modifier.padding(horizontal=16.dp,vertical=2.dp),style=MaterialTheme.typography.bodySmall)
         when {
             externalBusy && state.mode != PrivateAccessMode.UNCONFIGURED -> Column(
                 Modifier.weight(1f).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,

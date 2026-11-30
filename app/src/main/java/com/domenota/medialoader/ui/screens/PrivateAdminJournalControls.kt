@@ -34,21 +34,23 @@ internal fun PrivateAdminJournalControls(codeOpen:Boolean,onCloseCode:()->Unit) 
     val count by privateDiagnosticSession.count.collectAsState()
     val scope=rememberCoroutineScope()
     var expanded by remember{mutableStateOf(false)}
-    var pendingExport by remember{mutableStateOf<String?>(null)}
+    var pendingExport by remember{mutableStateOf<Pair<Long,String>?>(null)}
     var preview by remember{mutableStateOf<String?>(null)}
     LaunchedEffect(state.active,state.foreground){if(!state.active||!state.foreground)preview=null}
-    // The user explicitly chooses the export file. Auto-disable may occur while
-    // the system picker is open; only this already-approved, sanitized snapshot
+    // The user explicitly chooses the export file. Manual disable may occur while
+    // the system picker is open; only this explicitly approved technical snapshot
     // can be exported, and the existing journal gate is checked again.
     val exporter=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")){uri->
-        val text=pendingExport
+        val snapshot=pendingExport
+        val text=snapshot?.second
         pendingExport=null
-        if(uri!=null&&text!=null&&JournalAccess.allowed(prefs)){
+        if(uri!=null&&text!=null&&snapshot!=null&&JournalAccess.allowed(prefs)&&privateDiagnosticSession.canCompleteExport(snapshot.first)){
             scope.launch {
                 val success=withContext(Dispatchers.IO){
                     runCatching {
-                        check(JournalAccess.allowed(prefs))
-                        requireNotNull(context.contentResolver.openOutputStream(uri,"wt")).bufferedWriter().use{it.write(text)}
+                        privateDiagnosticSession.writeExport(snapshot.first,text,{JournalAccess.allowed(prefs)}) {
+                            requireNotNull(context.contentResolver.openOutputStream(uri,"wt"))
+                        }
                     }.isSuccess
                 }
                 AppNotice.post(context,if(success)"Диагностика сохранена" else "Не удалось сохранить диагностику")
@@ -106,17 +108,17 @@ internal fun PrivateAdminJournalControls(codeOpen:Boolean,onCloseCode:()->Unit) 
             }
             if(expanded){
                 AdminSwitch("Расширенный журнал личного",state.detailed,privateDiagnosticSession::setDetailed,"private-admin-detail")
-                AdminSwitch("Автоматически отключать в фоне",state.autoDisable,{value->
-                    privateDiagnosticSession.setAutoDisable(value)
-                    prefs.edit().putBoolean("private_admin_auto_disable",value).apply()
-                })
-                Text("Диагностический режим не меняет авторизацию и защиту личного.",style=MaterialTheme.typography.bodySmall)
+                AdminSwitch("Скриншоты в личном",state.screenshots,privateDiagnosticSession::setScreenshots,"private-admin-screenshots")
+                Text("До ручного отключения или закрытия приложения. Журнал содержит имена и пути файлов.",style=MaterialTheme.typography.bodySmall)
+                Text(if(android.os.Build.VERSION.SDK_INT>=33)
+                    "Скриншоты — только в разблокированном личном. Недавние приложения защищены."
+                    else "Скриншоты личного требуют Android 13 или новее.",style=MaterialTheme.typography.bodySmall)
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                     Text("Событий: $count",Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
                     TextButton({preview=privateDiagnosticSession.export()},enabled=count>0){Text("Просмотр")}
                     TextButton(onClick={
                         privateDiagnosticSession.export()?.let{snapshot->
-                            pendingExport=snapshot
+                            pendingExport=state.generation to snapshot
                             exporter.launch("MediaLoader_private_diagnostics.md")
                         }
                     },enabled=count>0&&pendingExport==null){Text("Экспорт")}

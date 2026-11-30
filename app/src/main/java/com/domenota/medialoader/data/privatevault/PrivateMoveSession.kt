@@ -29,6 +29,9 @@ class PrivateMoveSession(private val scope: CoroutineScope,
         mutableState.value = mutableState.value.copy(busy = true, result = null)
         scope.launch {
             val timings = LongArray(PrivateMovePhase.entries.size)
+            var currentId=""
+            val operation=privateDiagnosticSession.newOperation("batch")
+            privateDiagnosticSession.technical(operation,"BEGIN","ids=${targets.joinToString()} total=${targets.size} trigger=selection")
             var phase = PrivateMovePhase.WAITING
             var since = System.nanoTime()
             fun enter(next: PrivateMovePhase) {
@@ -37,6 +40,7 @@ class PrivateMoveSession(private val scope: CoroutineScope,
                 timings[phase.ordinal] += elapsed
                 privateDiagnosticSession.record(PrivateDiagnosticEvent.MOVE_PHASE,phase,
                     mutableProgress.value.current,elapsed/1_000_000)
+                privateDiagnosticSession.technical(operation,"PHASE_END","id=$currentId phase=$phase next=$next elapsedMs=${elapsed/1_000_000}")
                 since = now; phase = next
                 mutableProgress.update { it.copy(phase = next) }
             }
@@ -44,13 +48,18 @@ class PrivateMoveSession(private val scope: CoroutineScope,
                 var result: FileBatchResult? = null
                 runBatch {
                     result = runFileBatch(targets) { id ->
+                        currentId=id
                         mutableProgress.update { it.copy(current = it.processed + 1) }
                         enter(PrivateMovePhase.WAITING)
                         try {
                             move(id, ::enter)
                             mutableProgress.update { it.copy(processed = it.processed + 1) }
-                        } catch (cancelled: CancellationException) { throw cancelled }
+                        } catch (cancelled: CancellationException) {
+                            privateDiagnosticSession.technical(operation,"CANCELLED","id=$id phase=$phase",cancelled)
+                            throw cancelled
+                        }
                         catch (error: Exception) {
+                            privateDiagnosticSession.technical(operation,"FILE_ERROR","id=$id phase=$phase",error)
                             mutableProgress.update { it.copy(processed = it.processed + 1, failed = it.failed + 1) }
                             throw error
                         }
@@ -60,6 +69,7 @@ class PrivateMoveSession(private val scope: CoroutineScope,
             } finally {
                 timings[phase.ordinal] += (System.nanoTime() - since).coerceAtLeast(0)
                 val status = mutableProgress.value
+                privateDiagnosticSession.technical(operation,"END","total=${status.total} processed=${status.processed} failed=${status.failed} elapsedMs=${timings.sum()/1_000_000}")
                 privateDiagnosticSession.record(PrivateDiagnosticEvent.MOVE_FINISHED,phase,status.processed,
                     timings.sum()/1_000_000,status.failed>0)
                 try { onFinished(PrivateMoveMetrics(status.total, status.processed, status.failed,
