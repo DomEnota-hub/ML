@@ -86,17 +86,16 @@ class PrivateGroupsUiTest {
         compose.onNodeWithText("Файлы (30) будут удалены навсегда. Вернуть их из корзины не получится.").assertIsDisplayed()
     }
 
-    @Test fun longPressSelectionAndSelectAllNeverExposePrivateFilesBeforeConfirmation() {
+    @Test fun longPressSelectionDoesNotRestoreUntilExplicitButtonWithoutSecondDialog() {
         show(4)
         compose.onNodeWithContentDescription("Показать сеткой").performClick()
         compose.onNodeWithContentDescription("secret-1.jpg").performTouchInput { longClick() }
         compose.onNodeWithText("Выбрано: 1").assertIsDisplayed()
         compose.onNodeWithText("Выбрать все").performClick()
         compose.onNodeWithText("Выбрано: 4").assertIsDisplayed()
+        assertTrue("Selection alone must not restore files", restored.isEmpty())
         compose.onNodeWithText("Вынести",substring=false).performClick()
-        compose.onNodeWithText("Вынести из Личного?").assertIsDisplayed()
-        assertTrue("Selection must not restore files before confirmation", restored.isEmpty())
-        compose.onAllNodesWithText("Вынести",substring=false).onLast().performClick()
+        compose.onNodeWithText("Вынести из Личного?").assertDoesNotExist()
         compose.waitUntil(10_000) { restored.size==4 }
         assertEquals((1..4).map { "p$it" },restored)
     }
@@ -108,6 +107,11 @@ class PrivateGroupsUiTest {
         assertTrue("Swipe by itself must not expose the file",restored.isEmpty())
         compose.onNodeWithText("Отмена").performClick()
         assertTrue(restored.isEmpty())
+        compose.onNodeWithContentDescription("Действия с файлом").performClick()
+        compose.onNodeWithText("Вернуть в загрузки").performClick()
+        compose.onNodeWithText("Вынести из Личного?").assertDoesNotExist()
+        compose.waitUntil(10_000) { restored.size == 1 }
+        assertEquals(listOf("p1"), restored)
     }
 
     @Test fun manualBiometricLockRemainsSuppressedAfterStateRestoration() {

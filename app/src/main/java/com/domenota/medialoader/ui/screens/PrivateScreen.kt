@@ -118,6 +118,8 @@ fun PrivateScreen(
         sortPrivateArchive(admittedItems, sort) { requireNotNull(keysById[it.id]) }
     }
     val visibleIds=remember(visibleItems){visibleItems.mapTo(mutableSetOf()){it.id}}
+    val latestVisibleIds by rememberUpdatedState(visibleIds)
+    val latestExternalBusy by rememberUpdatedState(externalBusy)
     val mappedItems = remember(visibleItems) { visibleItems.map { it.toUi() } }
     val groups = remember(mappedItems, sort, keysById) {
         sortPrivateArchive(mappedItems.groupBy { VkDownloadGroup.key(it) }.entries.toList(), sort) { (id, members) ->
@@ -150,6 +152,17 @@ fun PrivateScreen(
     suspend fun batch(ids: List<String>, block: suspend (String) -> Unit) {
         val result = runFileBatch(ids, block)
         AppNotice.postBatch(context, "Результат операции", result, "Обработано")
+    }
+    // Explicit restore actions are already consent. Revalidate the snapshot before launching;
+    // the storage transaction and per-file authorization remain unchanged.
+    fun restoreFiles(ids: List<String>) {
+        if (busy || latestExternalBusy || settings || !access.state.value.unlocked) return
+        val targets = ids.distinct()
+        if (targets.isEmpty() || targets.any { it !in latestVisibleIds }) return
+        action {
+            batch(targets) { id -> access.requireUnlocked(); onRestore(id) }
+            selectedIds = emptySet(); selecting = false
+        }
     }
     LaunchedEffect(state.unlocked,visibleIds) {
         if (!state.unlocked) {
@@ -269,7 +282,7 @@ fun PrivateScreen(
                             selectionMode = selecting, selected = row.id in selectedIds,
                             onHide = { if (!busy && !externalBusy) deleteTarget = listOf(row.id) },
                             onRename = { if (!busy && !externalBusy) onRename(row.id, it) },
-                            onRestoreFromPrivate = { if (!busy && !externalBusy) restoreTarget = listOf(row.id) },
+                            onRestoreFromPrivate = { restoreFiles(listOf(row.id)) },
                             favorite = favorite,
                             folderLabel = catalogFolders.find { it.id == assignments[row.id]?.folderId }?.name,
                             onToggleFavorite = { action { batch(listOf(row.id)) { onSetFavorite(it, !favorite) } } },
@@ -289,7 +302,7 @@ fun PrivateScreen(
                             horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                             Icon(Icons.Rounded.CheckCircle,null,tint=MaterialTheme.colorScheme.primary)
                             Text("${selectedIds.size} файлов",Modifier.weight(1f))
-                            Button(onClick={restoreTarget=selectedIds.intersect(visibleIds).toList()},
+                            Button(onClick={restoreFiles(selectedIds.intersect(latestVisibleIds).toList())},
                                 enabled=selectedIds.isNotEmpty() && !busy && !externalBusy) {
                                 Icon(Icons.Rounded.Restore,null)
                                 Spacer(Modifier.width(6.dp))
@@ -334,7 +347,7 @@ fun PrivateScreen(
                                     allFavorite = allFavorite,
                                     onFavorite = { action { batch(ids) { onSetFavorite(it, !allFavorite) } } },
                                     onChooseFolder = { folderTarget = ids },
-                                    onRestore = { action { batch(ids, onRestore) } },
+                                    onRestore = { restoreFiles(ids) },
                                     onDelete = { deleteTarget = ids }, privateGroup = true,
                                     actionsEnabled = !busy && !externalBusy)
                             }
@@ -371,6 +384,8 @@ fun PrivateScreen(
                 finally { busy = false }
             }
         })
+    // A swipe is only a gesture, not explicit consent to publish a private file.
+    // Keep its single confirmation; menu/button/group actions have no second dialog.
     if (state.unlocked && !settings && restoreTarget != null) AlertDialog(
         onDismissRequest = { if (!busy && !externalBusy) restoreTarget = null },
         title = { Text("Вынести из Личного?") },
@@ -378,10 +393,7 @@ fun PrivateScreen(
         confirmButton = { TextButton(onClick = {
             val ids=restoreTarget.orEmpty()
             restoreTarget=null
-            if (ids.isNotEmpty() && state.unlocked) action {
-                batch(ids) { id -> access.requireUnlocked(); onRestore(id) }
-                selectedIds=emptySet(); selecting=false
-            }
+            restoreFiles(ids)
         }, enabled = !busy && !externalBusy) { Text("Вынести") } },
         dismissButton = { TextButton(onClick = { restoreTarget = null }) { Text("Отмена") } })
     if (state.unlocked && deleteTarget != null) AlertDialog(
