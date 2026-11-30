@@ -44,13 +44,18 @@ class MusicFolderScreenTest{
             DownloadState.COMPLETED,"content://media/external/audio/media/22",1024,1)
         var played=0
         var chosen=emptyList<String>()
-        compose.setContent { MaterialTheme {
+        val drawer=com.domenota.medialoader.ui.components.DrawerAdmission()
+        compose.setContent { CompositionLocalProvider(com.domenota.medialoader.ui.components.LocalDrawerAdmission provides drawer) { MaterialTheme {
+            com.domenota.medialoader.ui.components.ReportDrawerScreen(true)
             MusicFolderScreen("Folder",listOf(row),false,null,false,{}, {},{}, {played++},
                 onAddCollection={chosen=it}) {}
-        } }
+        } } }
+        compose.runOnIdle { assertTrue(drawer.admitted) }
         compose.onNodeWithTag("music-artwork-folder-track").performTouchInput { longClick() }
         compose.onNodeWithTag("music-folder-selection-footer").assertExists()
+        compose.runOnIdle { assertFalse(drawer.admitted) }
         compose.onNodeWithTag("music-folder-selected-collection").performClick()
+        compose.runOnIdle { assertTrue(drawer.admitted) }
         assertEquals(listOf("folder-track"),chosen)
         assertEquals(0,played)
     }
@@ -77,12 +82,17 @@ class MusicFolderScreenTest{
             DownloadState.COMPLETED,null,1024,1) }
         var played=0
         var added=emptyList<String>()
-        compose.setContent { MaterialTheme {
+        val drawer=com.domenota.medialoader.ui.components.DrawerAdmission()
+        compose.setContent { CompositionLocalProvider(com.domenota.medialoader.ui.components.LocalDrawerAdmission provides drawer) { MaterialTheme {
+            com.domenota.medialoader.ui.components.ReportDrawerScreen(true)
             MusicFolderScreen("Folder",rows,false,null,false,{}, {},{played++}, {played++},
                 onAddAllToPlaylist={added=it}) {}
-        } }
+        } } }
+        compose.runOnIdle { assertTrue(drawer.admitted) }
         compose.onNodeWithContentDescription("Настройки папки").performClick()
+        compose.runOnIdle { assertFalse(drawer.admitted) }
         compose.onNodeWithText("Добавить все треки в плейлист").performClick()
+        compose.runOnIdle { assertTrue(drawer.admitted) }
         assertEquals(listOf("a","b"),added)
         assertEquals(0,played)
     }

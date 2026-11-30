@@ -87,13 +87,15 @@ class MusicOverviewUiTest {
         var accepted=false
         var playCalls=0
         compose.activity.getSharedPreferences("music_folder_visibility",0).edit().clear().commit()
-        compose.setContent{MaterialTheme{
+        val drawer=com.domenota.medialoader.ui.components.DrawerAdmission()
+        compose.setContent{androidx.compose.runtime.CompositionLocalProvider(
+            com.domenota.medialoader.ui.components.LocalDrawerAdmission provides drawer){MaterialTheme{
             MusicModeScreen(rows,rows,emptyList(),{},false,null,{_,_->},{},
                 {"new"},{_,_->},{},{_,_->},{_,_->},{_,_,_->},{},{},
                 searchVisible=false,tabOverride=1,
                 onFolderPlayExact={_,_->playCalls++;true},
                 onSourceOrderChange={_,ids->requests+=ids;accepted})
-        }}
+        }}}
         fun openFolder(){
             compose.onNodeWithTag("music-library").performScrollToNode(hasText("TestFolder"))
             compose.onNodeWithText("TestFolder").performClick()
@@ -102,6 +104,7 @@ class MusicOverviewUiTest {
             compose.onNodeWithTag("music-track-$it").fetchSemanticsNode().boundsInRoot.top
         }
         openFolder()
+        compose.runOnIdle{assertTrue(drawer.admitted)}
         val original=visibleOrder()
         compose.onNodeWithText("Перемешать").performClick()
         compose.waitForIdle()
@@ -112,7 +115,8 @@ class MusicOverviewUiTest {
         compose.waitForIdle()
         val first=visibleOrder()
         assertEquals(requests.last(),first)
-        assertNotEquals(original,first)
+        assertNotEquals(original.first(),first.first())
+        compose.runOnIdle{assertTrue(drawer.admitted)}
         compose.onNodeWithContentDescription("Назад").performClick()
         openFolder()
         assertEquals(first,visibleOrder())

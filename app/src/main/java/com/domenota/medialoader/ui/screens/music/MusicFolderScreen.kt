@@ -38,6 +38,7 @@ internal fun MusicFolderScreen(title:String,tracks:List<DownloadEntity>,excluded
     var chosenIds by remember(title){mutableStateOf<Set<String>>(emptySet())}
     val eligible=remember(tracks){tracks.mapTo(mutableSetOf()){it.id}}
     val selected=chosenIds.intersect(eligible)
+    com.domenota.medialoader.ui.components.ReportDrawerOverlay(menu || selected.isNotEmpty() || playBusy)
     LaunchedEffect(eligible) { chosenIds=chosenIds.intersect(eligible) }
     BackHandler(selected.isNotEmpty()){chosenIds=emptySet()}
     fun toggle(id:String) {

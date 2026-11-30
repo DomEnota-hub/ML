@@ -166,14 +166,17 @@ class LibraryModeScreensTest {
         val playlist=MediaPlaylist("p","Mix",listOf("b","a"))
         val orders=mutableListOf<List<String>>()
         var requested:Triple<String,List<String>,Boolean>?=null
-        compose.setContent { MaterialTheme {
+        val drawer=com.domenota.medialoader.ui.components.DrawerAdmission()
+        compose.setContent { androidx.compose.runtime.CompositionLocalProvider(
+            com.domenota.medialoader.ui.components.LocalDrawerAdmission provides drawer) { MaterialTheme {
             MusicModeScreen(listOf(a,b),listOf(a,b),listOf(playlist),{},false,null,{_,_->},{},{"new"},
                 {_,_->},{},{_,_->},{_,_->},{_,_,_->},{},{},searchVisible=false,
                 onPlaylistPlay={id,ids,shuffle->requested=Triple(id,ids,shuffle)},
                 onSourceOrderChange={source,ids->assertEquals("playlist:p",source);orders+=ids;true})
-        } }
+        } } }
         compose.onNodeWithContentDescription("Плейлисты").performClick()
         compose.onNodeWithText("Mix").performClick()
+        compose.runOnIdle { org.junit.Assert.assertTrue(drawer.admitted) }
         compose.onNodeWithText("Перемешать").performClick()
         compose.waitForIdle()
         assertEquals(null,requested)
@@ -182,6 +185,11 @@ class LibraryModeScreensTest {
             compose.onNodeWithTag("music-track-$it").fetchSemanticsNode().boundsInRoot.top
         }
         assertEquals(orders.last(),visibleOrder())
+        compose.runOnIdle { org.junit.Assert.assertTrue(drawer.admitted) }
+        compose.onNodeWithTag("music-artwork-a").performTouchInput { longClick() }
+        compose.runOnIdle { org.junit.Assert.assertFalse(drawer.admitted) }
+        compose.onNodeWithContentDescription("Отменить выбор").performClick()
+        compose.runOnIdle { org.junit.Assert.assertTrue(drawer.admitted) }
         compose.onNodeWithContentDescription("Восстановить исходный порядок").performClick()
         compose.waitForIdle()
         assertEquals(listOf("b","a"),orders.last())

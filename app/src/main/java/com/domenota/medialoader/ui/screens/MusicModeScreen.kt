@@ -496,8 +496,8 @@ internal fun MusicModeScreen(
     }
     val playlist = playlists.firstOrNull { it.id == selectedId }.takeIf { tab == 1 }
     com.domenota.medialoader.ui.components.ReportDrawerScreen(
-        playlist==null && addingPlaylist==null && !frequentOpen && smartPage==null &&
-            !resumeOpen && folderOpen==null && !recentOpen && selectedTrackIds.isEmpty() &&
+        addingPlaylist==null && !frequentOpen && smartPage==null &&
+            !resumeOpen && !recentOpen && selectedTrackIds.isEmpty() &&
             !duplicatesOpen && !creating && renameTarget==null && deleteTarget==null &&
             addTrack==null && !busy && !sortMenu && !folderSortMenu && !hiddenTracksOpen)
     LaunchedEffect(searchVisible) { if (searchVisible == false) search = "" }
@@ -593,6 +593,8 @@ internal fun MusicModeScreen(
     }
     val queue=if(playlist!=null)playlistPlayIds else browseRows.value.queue
     var playlistPlayBusy by remember(playlist?.id) { mutableStateOf(false) }
+    com.domenota.medialoader.ui.components.ReportDrawerOverlay(
+        playlist != null && (playlistPlayBusy || !browse.usable || !browseRows.usable))
     fun playPlaylist(shuffle:Boolean) {
         val id=playlist?.id ?: return
         val source=playlistSource?:return
@@ -683,6 +685,8 @@ internal fun MusicModeScreen(
         var newFolderPlaylist by remember(folder){mutableStateOf(false)}
         var folderPlaylistError by remember(folder){mutableStateOf<String?>(null)}
         var folderPlaylistBusy by remember(folder){mutableStateOf(false)}
+        com.domenota.medialoader.ui.components.ReportDrawerOverlay(
+            folderPlaylistIds != null || newFolderPlaylist || folderPlaylistBusy || !folderView.usable)
         val liveFolderIds by rememberUpdatedState(folderIds)
         suspend fun saveFolderPlaylist(target:String?,name:String,ids:List<String>) {
             check(ids.isNotEmpty() && ids.toSet()==liveFolderIds.toSet()) { "Состав папки изменился. Повтори действие" }
