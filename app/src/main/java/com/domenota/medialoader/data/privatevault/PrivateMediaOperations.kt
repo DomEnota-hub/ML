@@ -22,6 +22,7 @@ class PrivateMediaOperations(
     private val revokePublicDuplicates: suspend (String) -> Unit = {},
     private val restorePublicDuplicates: (String) -> Unit = {},
     private val importCopyWithProgress: (suspend (String, String, (PrivateMovePhase) -> Unit) -> String)? = null,
+    private val clearPrivateSource: (suspend (DownloadEntity) -> Unit)? = null,
 ) {
     suspend fun move(id: String, onPhase: (PrivateMovePhase) -> Unit = {}) = diagnose("move",id) { op ->
         requireConfigured()
@@ -65,7 +66,10 @@ class PrivateMediaOperations(
         withContext(NonCancellable) {
             if (!step(op,"DELETE_PUBLIC_SOURCE","source=$source"){removePublic(source)})
                 throw IOException("Приватная копия сохранена, но публичный файл не удалён. Повтори завершение переноса.")
-            step(op,"DB_CLEAR_SOURCE"){save(row.copy(privateSourceUri = null))}
+            step(op,"DB_CLEAR_SOURCE"){
+                val clear = clearPrivateSource
+                if (clear != null) clear(row) else save(row.copy(privateSourceUri = null))
+            }
         }
     }
     suspend fun restore(id: String) = diagnose("restore",id) { op ->

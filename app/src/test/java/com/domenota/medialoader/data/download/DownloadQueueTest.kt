@@ -151,6 +151,20 @@ class DownloadQueueTest {
                 list + item
             }
         }
+        override suspend fun clearPrivateSourceWhenCurrent(id: String, privateUri: String, source: String): Int {
+            var changed = 0
+            rows.update { list ->
+                changed = 0
+                list.map { row ->
+                    if (row.id == id && row.isPrivate && row.state == DownloadState.COMPLETED &&
+                        row.savedUri == privateUri && row.privateSourceUri == source) {
+                        changed++
+                        row.copy(privateSourceUri = null)
+                    } else row
+                }
+            }
+            return changed
+        }
         override suspend fun upsert(item: DownloadEntity) {
             rows.update { list -> list.filterNot { it.id == item.id } + item }
         }

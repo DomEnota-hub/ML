@@ -1,6 +1,8 @@
 package com.domenota.medialoader.data.library
 
 import java.io.File
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -85,6 +87,25 @@ class DuplicatePrivacyRetentionTest {
                     movedAliases + "file-stat:unknown:inode"))
             assertFalse(DuplicatePrivacyRetention.unrelatedMember(movedId, movedAliases,
                 "member-without-uri", ""))
+            runBlocking {
+                val uris = (1..9).map { "uri:$it" }
+                val aliases = setOf("file-stat:private")
+                var active = 0
+                var peak = 0
+                var calls = 0
+                assertTrue(DuplicatePrivacyRetention.physicalUnrelated(uris + uris.first(), aliases) {
+                    active++; calls++; peak = maxOf(peak, active)
+                    try { delay(1); setOf("file-stat:$it") } finally { active-- }
+                })
+                assertEquals(9, calls)
+                assertEquals(4, peak)
+                assertFalse(DuplicatePrivacyRetention.physicalUnrelated(uris, aliases) {
+                    if (it == uris[2]) aliases else setOf("file-stat:$it")
+                })
+                assertFalse(DuplicatePrivacyRetention.physicalUnrelated(uris, aliases) {
+                    if (it == uris[2]) emptySet() else setOf("file-stat:$it")
+                })
+            }
         } finally { file.delete() }
     }
 }

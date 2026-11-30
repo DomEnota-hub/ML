@@ -473,6 +473,7 @@ class MediaRepository private constructor(context: Context) {
             fd.use { it.statSize.takeIf { bytes -> bytes >= 0 } }
         },
         importCopyWithProgress = privateFiles::importUri,
+        clearPrivateSource = history::clearPrivateSourceWhenCurrent,
     ) }
     suspend fun moveToPrivate(id: String) = withPrivateMoveBatch { moveToPrivate(id) {} }
 

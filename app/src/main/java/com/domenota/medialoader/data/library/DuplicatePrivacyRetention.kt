@@ -4,6 +4,9 @@ import android.content.Context
 import com.domenota.medialoader.data.playback.PublicMediaIdentity
 import java.io.File
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
@@ -34,6 +37,18 @@ internal object DuplicatePrivacyRetention {
         val keys = runCatching { PublicMediaIdentity.uriKeys(memberUri) }.getOrNull()
             ?: return false
         return keys.none { it in movedAliases }
+    }
+
+    // Each proof uses fresh physical observations. Bound outstanding provider calls;
+    // missing evidence or a single alias match still forces full invalidation.
+    internal suspend fun physicalUnrelated(uris: Collection<String>, aliases: Set<String>,
+        capture: suspend (String) -> Set<String>): Boolean = coroutineScope {
+        for (batch in uris.distinct().chunked(4)) {
+            val observed = batch.map { uri -> async { capture(uri) } }.awaitAll()
+            if (observed.any { keys -> keys.none { it.startsWith("file-stat:") } ||
+                    keys.any { it in aliases } }) return@coroutineScope false
+        }
+        true
     }
 
     private class Inspection(val id: String, val aliases: Set<String>) {
@@ -150,15 +165,9 @@ internal object DuplicatePrivacyRetention {
             // Physical aliases matter: two distinct content URIs may resolve to
             // one inode. Only preserve a report when this can be disproven.
             if (aliases.any { it.startsWith("file-stat:") }) {
-                runBlocking {
-                    for (uri in inspection.uris) {
-                        val observed = PublicMediaIdentity.capture(context, uri)
-                        if (observed.none { it.startsWith("file-stat:") }) {
-                            error("privacy_physical_identity_unavailable")
-                        }
-                        if (observed.any { it in aliases }) error("privacy_physical_match")
-                    }
-                }
+                check(runBlocking {
+                    physicalUnrelated(inspection.uris, aliases) { PublicMediaIdentity.capture(context, it) }
+                }) { "privacy_physical_match_or_unavailable" }
             }
             true
         }.getOrDefault(false)
