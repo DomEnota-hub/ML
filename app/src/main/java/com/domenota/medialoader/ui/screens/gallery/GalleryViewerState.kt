@@ -6,6 +6,13 @@ import com.domenota.medialoader.data.library.LibraryMediaRef
 import com.domenota.medialoader.data.library.UnifiedMediaLibrary
 
 object GalleryViewerState {
+    /** Transient identity of the viewer that explicitly requested deletion. */
+    data class DeletionOrigin(val entryId: String, val mediaId: String, val uri: String) {
+        fun matches(currentEntry: String, currentId: String?, expectedUri: String?): Boolean =
+            entryId == currentEntry && mediaId == currentId && uri.isNotBlank() &&
+                (expectedUri == null || expectedUri == uri)
+    }
+
     /** Resolve historical route IDs only from the current validated public index. Never add
      * raw history rows here: they can lag behind an in-flight move to Personal. */
     fun publicCandidates(refs: List<LibraryMediaRef>, privateKeys: Set<String>?, routeIds: Set<String> = emptySet()): List<DownloadEntity> {

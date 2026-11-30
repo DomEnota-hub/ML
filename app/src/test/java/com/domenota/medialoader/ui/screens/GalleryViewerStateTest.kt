@@ -72,6 +72,14 @@ class GalleryViewerStateTest {
         assertNull(GalleryViewerState.exactItem(a.id, a.savedUri, listOf(b)))
         assertNull(GalleryViewerState.exactItem(a.id, a.savedUri, listOf(b, a.copy(savedUri = b.savedUri))))
         assertEquals(a, GalleryViewerState.exactItem(a.id, a.savedUri, listOf(b, a)))
+        // A deletion result belongs to one viewer and one exact selected file.
+        val deletion = GalleryViewerState.DeletionOrigin("viewer-a", a.id, requireNotNull(a.savedUri))
+        assertTrue(deletion.matches("viewer-a", a.id, a.savedUri))
+        assertTrue(deletion.matches("viewer-a", a.id, null))
+        assertFalse(deletion.matches("viewer-b", a.id, a.savedUri))
+        assertFalse(deletion.matches("viewer-a", b.id, b.savedUri))
+        assertFalse(deletion.matches("viewer-a", a.id, b.savedUri))
+        assertFalse(deletion.matches("viewer-a", null, a.savedUri))
     }
     @Test fun newlyDownloadedRowCanBeOpenedWithoutIndexButNotAfterPrivacyOrIdentityChange() {
         val a = row("a", MediaType.VIDEO)

@@ -1975,8 +1975,11 @@ fun MediaLoaderApp(
     // pair into Android SavedState can exhaust the Activity Bundle.
     var pendingDeleteRecords by remember { mutableStateOf(arrayListOf<String>()) }
     var pendingTrashOnly by remember { mutableStateOf(false) }
-    val deleteLibraryFiles: (List<String>) -> Unit = { ids ->
+    var pendingViewerDeletion by remember { mutableStateOf<GalleryViewerState.DeletionOrigin?>(null) }
+    fun requestLibraryDeletion(ids: List<String>, viewerOrigin: GalleryViewerState.DeletionOrigin? = null) {
+        if (pendingDeleteRecords.isNotEmpty()) return
         runRestoredAction(ids) { restored ->
+            if (pendingDeleteRecords.isNotEmpty()) return@runRestoredAction
             pendingTrashOnly = false
             val appById = accessibleDownloads.associateBy { it.id }
             pendingDeleteRecords = ArrayList(ids.distinct().mapNotNull { id ->
@@ -1984,8 +1987,13 @@ fun MediaLoaderApp(
                 row?.takeUnless { it.isPrivate || it.hidden || (restored[id]==null && !canOpenFolderMedia(it)) }
                     ?.let { listOf(id,it.savedUri.orEmpty()) }
             }.flatten())
+            pendingViewerDeletion = viewerOrigin?.takeIf {
+                pendingDeleteRecords.size == 2 && pendingDeleteRecords[0] == it.mediaId &&
+                    pendingDeleteRecords[1] == it.uri
+            }
         }
     }
+    val deleteLibraryFiles: (List<String>) -> Unit = { requestLibraryDeletion(it) }
     val deleteLibraryFile: (String) -> Unit = { deleteLibraryFiles(listOf(it)) }
     var albumTrash by remember { mutableStateOf<com.domenota.medialoader.ui.components.AlbumTrashRequest?>(null) }
     fun albumMemberIds(folderId: String): Set<String> =
@@ -2093,7 +2101,21 @@ fun MediaLoaderApp(
         val targets = remember(pendingDeleteRecords) { pendingDeleteRecords.chunked(2).map {
             MediaDeletionTarget(it[0], it[1].ifBlank { null })
         } }
-        fun finishDeletion() {
+        fun finishDeletion(success: Boolean) {
+            // Close only the exact viewer that requested this successful deletion.
+            // Do not pop a newer route or silence a genuinely unavailable file.
+            val origin = pendingViewerDeletion
+            val active = navController.currentBackStackEntry
+            if (success && origin != null && active != null) {
+                val selection = active.savedStateHandle.get<ArrayList<String>>("gallery_selection")
+                val id = selection?.getOrNull(0)
+                    ?: active.savedStateHandle.get<String>("gallery_current_id")
+                    ?: active.arguments?.getString("downloadId")
+                val uri = selection?.getOrNull(1)
+                    ?: active.savedStateHandle.get<String>("gallery_expected_uri")
+                if (origin.matches(active.id, id, uri)) navController.popBackStack()
+            }
+            pendingViewerDeletion = null
             pendingDeleteRecords = arrayListOf()
             val duplicateOperation = pendingTrashOnly
             pendingTrashOnly = false
@@ -2102,8 +2124,8 @@ fun MediaLoaderApp(
                 libraryModel.refresh(AppMode.MUSIC, force = true)
             }
         }
-        LibraryMediaDeleteHost(targets, onDismiss = ::finishDeletion,
-            onDeleteApp = viewModel::hideLibraryFile, onDeleteAppPermanently = viewModel::deleteLibraryFilePermanently, onDeleted = ::finishDeletion,
+        LibraryMediaDeleteHost(targets, onDismiss = { finishDeletion(false) },
+            onDeleteApp = viewModel::hideLibraryFile, onDeleteAppPermanently = viewModel::deleteLibraryFilePermanently, onDeleted = { finishDeletion(true) },
             trashOnly = pendingTrashOnly, onTrashed = { done -> if (pendingTrashOnly) {
                 val uris = done.mapNotNull { it.uri }
                 com.domenota.medialoader.data.playback.AudioPlaybackService.removeTrashedFromQueue(uris)
@@ -3379,7 +3401,13 @@ fun MediaLoaderApp(
                         ?: libraryRefsByAlias[audioCurrentId ?: downloadId]?.item
                         ?: accessibleDownloads.firstOrNull { it.id == downloadId }
                 if (item == null || item.savedUri == null) {
-                    if (!privateViewer &&
+                    // The provider may publish removal before the deletion host
+                    // returns success. Keep the route inert until that result.
+                    if (!privateViewer && pendingViewerDeletion?.matches(entry.id, currentGalleryId, expectedGalleryUri) == true) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
+                    } else if (!privateViewer &&
                         ((!collectionViewer && (if (visualRoute)
                             phoneVisualResolutionPending(currentGalleryId, phoneGallery, libraryIndex,
                                 indexedLibraryProjection.ready, libraryAliasProjection.ready, visualScanActive)
@@ -3462,7 +3490,12 @@ fun MediaLoaderApp(
                                     viewModel.deletePrivate(selected.id)
                                     navController.popBackStack()
                                 }
-                            } else deleteLibraryFile(selected.id)
+                            } else {
+                                val origin = selected.savedUri?.let {
+                                    GalleryViewerState.DeletionOrigin(entry.id, selected.id, it)
+                                }
+                                requestLibraryDeletion(listOf(selected.id), origin)
+                            }
                         },
                         favoriteIds = galleryFavoriteIds,
                         onFavorite = setLibraryFavorite, folders = catalogFolders, onSetFolder = setLibraryFolder,
