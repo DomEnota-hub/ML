@@ -12,7 +12,7 @@ internal object StructuredLogExplanation {
     private val inlineTags = setOf("Perf", "OCR", "Settings", "VideoPlayer", "GallerySearch",
         "MediaNotes", "DuplicateScanMetrics", "DuplicateUI", "FolderVisibility", "NOMEDIA_SAF",
         "VideoEditorNav", "MusicCompare", "MusicDuplicates", "PhotoOCR", "PhotoCutout", "AiOrtPerf",
-        "AudioWaveform", "App")
+        "AudioWaveform", "App", "Navigation")
     private class Fields(entry: DisplayLogEntry) {
         private val values = mutableMapOf<String, String>()
         private val ambiguous = mutableSetOf<String>()
@@ -69,7 +69,7 @@ internal object StructuredLogExplanation {
         "Perf" to "Производительность", "Library" to "Медиатека", "OCR" to "Распознавание текста",
         "GallerySearch" to "Поиск в галерее", "PhotoOCR" to "Распознавание текста",
         "ProcessExit" to "Система", "Audio" to "Музыка", "AudioRoute" to "Музыка",
-        "PrivateMove" to "Личное",
+        "PrivateMove" to "Личное", "Navigation" to "Навигация",
         "AudioWaveform" to "Звуковые волны", "AudioReplace" to "Музыка",
         "MusicCompare" to "Дубликаты музыки", "MusicDuplicates" to "Дубликаты музыки",
         "DuplicateScanMetrics" to "Поиск дубликатов", "DuplicateUI" to "Поиск дубликатов",
@@ -213,12 +213,25 @@ internal object StructuredLogExplanation {
                 "OPEN_REJECTED" to "Открытие медиафайла отклонено: файл недоступен или не подтверждён.",
             )
             "FloatingVideo" -> exact("Floating window closed" to "Плавающее окно видео закрыто.")
-            "Audio" -> exact(
+            "Audio" -> if (key == "SOURCE_ORDER") join("Принят порядок треков источника",
+                metric("count", "Треков"), elapsed()) else exact(
                 "Playback failed" to "Не удалось воспроизвести аудиозапись.",
                 "PLAYLIST_START" to "Начато воспроизведение состава плейлиста.",
                 "PLAYLIST_QUEUE" to "Состав плейлиста передан в очередь воспроизведения.",
                 "Manual skip" to "Выполнен ручной переход между композициями.",
             )
+            "Navigation" -> when (key) {
+                "BOTTOM_TAB_REQUEST" -> join("Запрошен переход по нижней панели", mode(),
+                    f.bool("focused", "Окно в фокусе", "Окно вне фокуса"),
+                    f.bool("privateMoveBusy", "Перенос выполняется", "Перенос не выполняется"))
+                "BOTTOM_TAB_RESULT" -> "Подтверждён целевой маршрут нижней панели."
+                "BOTTOM_TAB_MISMATCH" -> "Фактический маршрут отличается от запрошенного."
+                "PRIVATE_MOVE_SHIELD" -> join("Состояние блокировки ввода при переносе",
+                    f.bool("mounted", "Компонент установлен", "Компонент снят"))
+                "JOURNAL_SURFACE" -> join("Состояние панели журнала",
+                    f.bool("open", "Открыта", "Закрыта"))
+                else -> null
+            }
             "PrivateMove" -> if (key == "BATCH") "Завершён пакетный перенос файлов в «Личное»." else null
             "AudioRoute" -> if (event == "Preview route") join("Подготовлен способ предварительного воспроизведения", metric("embedded", "Встроенных"), metric("separate", "Отдельных")) else null
             "AudioReplace" -> if (event.startsWith("MediaStore metadata not confirmed;")) "Метаданные Android не подтверждены; проверенные данные распознавания и история сохранены." else null
