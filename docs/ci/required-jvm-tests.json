@@ -5262,6 +5262,10 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.data.library.GalleryOcrIndexTest#preparedInputsKeepPhotoIdentityAcrossUnrelatedRefreshes": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.data.library.GalleryOcrIndexTest#retryBudgetIsBoundedAndScopedToSourceVersion": {
     "skipped": false,
     "failed": false

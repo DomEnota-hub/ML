@@ -28,6 +28,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 
+/** Immutable worker result. Equality is intentionally referential on the UI;
+ * semantic comparison of the potentially large work key belongs on Default. */
+internal class GalleryOcrPreparedInputs(val photos: List<LibraryMediaRef>,
+    val fingerprints: Map<String,String>, private val key: Map<List<Any?>,Int>) {
+    fun sameContent(other: GalleryOcrPreparedInputs): Boolean = key == other.key
+}
+
 internal object GalleryOcrPolicy {
     const val MAX_TEXT = 16384
     const val BATCH = 8
@@ -44,6 +51,10 @@ internal object GalleryOcrPolicy {
         val photos=refs.filter{it.item.mediaType==MediaType.PHOTO}
         val relevant=buildMap { photos.forEach { ref -> ref.item.savedUri?.let { uri -> fingerprints[uri]?.let{put(uri,it)} } } }
         return photos to relevant
+    }
+    fun prepareInputs(refs: List<LibraryMediaRef>, fingerprints: Map<String,String>): GalleryOcrPreparedInputs {
+        val (photos, relevant) = photoInputs(refs, fingerprints)
+        return GalleryOcrPreparedInputs(photos, relevant, workKey(photos, relevant))
     }
     // Order, display title, favorites and unrelated media do not identify OCR
     // inputs. Keep the complete access/identity fields and duplicate multiplicity.

@@ -39,6 +39,19 @@ class GalleryOcrIndexTest {
         assertNotEquals(key,GalleryOcrPolicy.workKey(listOf(a,b.copy(aliases=setOf("file-stat:changed"))),emptyMap()))
         assertNotEquals(key,GalleryOcrPolicy.workKey(listOf(a,b),mapOf("content://test/a" to "changed")))
     }
+    @Test fun preparedInputsKeepPhotoIdentityAcrossUnrelatedRefreshes() {
+        val a=ref("a"); val b=ref("b"); val audio=ref("song",MediaType.AUDIO)
+        val first=GalleryOcrPolicy.prepareInputs(listOf(a,audio,b),mapOf("content://test/a" to "v1","content://test/song" to "v1"))
+        val reordered=GalleryOcrPolicy.prepareInputs(listOf(b,a.copy(item=a.item.copy(originalName="renamed")),audio),
+            mapOf("content://test/a" to "v1","content://test/song" to "v2"))
+        assertEquals(listOf(a,b),first.photos)
+        assertEquals(mapOf("content://test/a" to "v1"),first.fingerprints)
+        assertTrue(first.sameContent(reordered))
+        assertFalse(first.sameContent(GalleryOcrPolicy.prepareInputs(listOf(a,b),mapOf("content://test/a" to "v2"))))
+        assertFalse(first.sameContent(GalleryOcrPolicy.prepareInputs(listOf(a,b.copy(item=b.item.copy(hidden=true))),first.fingerprints)))
+        assertFalse(first.sameContent(GalleryOcrPolicy.prepareInputs(listOf(a),first.fingerprints)))
+        assertFalse(first.sameContent(GalleryOcrPolicy.prepareInputs(listOf(a,b,b),first.fingerprints)))
+    }
     @Test fun retryBudgetIsBoundedAndScopedToSourceVersion() {
         val initial=catalog(ref("a"),ref("b"))
         val a=initial.candidates.first()

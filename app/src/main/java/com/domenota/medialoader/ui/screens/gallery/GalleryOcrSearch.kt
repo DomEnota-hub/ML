@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.domenota.medialoader.data.library.*
+import com.domenota.medialoader.ui.components.backgroundLibraryProjection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -74,12 +75,19 @@ internal fun rememberGalleryOcr(
     val controller = remember(context) { GalleryOcrController(context) }
     val store = remember(context) { GalleryOcrIndex(context) }
     val invalidation by GalleryOcrIndex.invalidations.collectAsState()
-    // The incoming catalog includes music and videos. Only photo changes should
-    // invalidate an OCR run; real privacy/permission changes always revoke it.
-    val photos = remember(refs,fingerprints) { GalleryOcrPolicy.photoInputs(refs,fingerprints) }
+    // Filter the full library and compare the semantic work key on Default,
+    // even while OCR is paused. Unrelated media changes preserve the old
+    // prepared identity; actual access/privacy changes revoke it immediately.
     val fence = remember(blocked,epoch,galleryAccessEpoch,permissionTag,invalidation) { Any() }
-    val workKey = remember(photos) { GalleryOcrPolicy.workKey(photos.first,photos.second) }
-    val token = remember(workKey,access!=null,fence) { if(access!=null) Any() else null }
+    val preparation = backgroundLibraryProjection<GalleryOcrPreparedInputs?>(null,
+        blocked.takeIf { access != null }, refs, fingerprints,
+        accessGuard = fence.takeIf { access != null },
+        equivalentContent = { old, next -> old != null && next != null && old.sameContent(next) }) {
+        GalleryOcrPolicy.prepareInputs(refs, fingerprints)
+    }
+    val prepared = preparation.value
+    val token = remember(prepared,fence) { if (prepared != null && access != null) Any() else null }
+    val livePreparationReady by rememberUpdatedState(preparation.ready)
     val retryBudget = remember(fence,access!=null) { OcrRetryBudget() }
     var lastRetryNonce by remember(retryBudget) { mutableLongStateOf(controller.retryNonce) }
     var lastFence by remember(controller) { mutableStateOf<Any?>(null) }
@@ -88,13 +96,15 @@ internal fun rememberGalleryOcr(
     val liveEnsure by rememberUpdatedState(ensureCatalog)
     var catalog by remember(token) { mutableStateOf<GalleryOcrCatalog?>(null) }
     LaunchedEffect(token) {
-        if (token != null) {
+        if (token != null && prepared != null) {
             delay(600)
-            catalog = withContext(Dispatchers.Default) { GalleryOcrCatalog(photos.first,photos.second,blocked) }
+            catalog = withContext(Dispatchers.Default) { GalleryOcrCatalog(prepared.photos,prepared.fingerprints,blocked) }
         }
     }
     SideEffect {
-        controller.address = token
+        // Re-run the visible query when the worker publishes its current input
+        // generation, without cancelling the OCR execution for equivalent photos.
+        controller.address = token?.let { it to preparation.ready }
         controller.read = read@{ query ->
             val current = catalog ?: return@read OcrSearchResult(emptySet(),OcrSearchStatus.NOT_READY)
             fun active() = token != null && liveToken === token && GalleryOcrIndex.invalidations.value == invalidation
@@ -114,7 +124,7 @@ internal fun rememberGalleryOcr(
             }
             if(!active()||DuplicatePrivacyGuard.generation(context)!=epoch) return@read OcrSearchResult(emptySet(),OcrSearchStatus.BLOCKED)
             val p=controller.progress
-            val complete=p.complete&&p.total==current.candidates.size&&
+            val complete=livePreparationReady&&p.complete&&p.total==current.candidates.size&&
                 current.unverified==0&&result.size==hits.size
             OcrSearchResult(result,if(complete)OcrSearchStatus.COMPLETE else OcrSearchStatus.PARTIAL)
         }
