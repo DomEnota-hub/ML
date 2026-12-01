@@ -4,6 +4,7 @@ import android.content.Context
 import com.domenota.medialoader.core.model.DownloadTask
 import com.domenota.medialoader.core.model.MediaType
 import com.domenota.medialoader.data.storage.StorageManager
+import com.domenota.medialoader.data.gapi.GapiYouTubeReserve
 import com.domenota.medialoader.data.youtube.YtDlpDownloader
 import java.io.File
 import java.util.UUID
@@ -16,10 +17,14 @@ import kotlinx.coroutines.launch
  * YouTube video (merged MP4) and audio-only (MP3) through yt-dlp. The file is built in the app cache
  * and then handed to StorageManager, so the target folder is still decided in one place.
  */
+/** Only emitted by yt-dlp after a positively classified pre-publication failure. */
+internal class YouTubeReserveDownloadFailure(message: String) : DownloadFailure(message)
+
 class YouTubeDownloadEngine(
     private val context: Context,
     private val storage: StorageManager,
     private val downloader: YtDlpDownloader,
+    private val reserve: GapiYouTubeReserve? = null,
 ) : DownloadEngine {
     override suspend fun download(
         task: DownloadTask,
@@ -27,8 +32,9 @@ class YouTubeDownloadEngine(
     ): DownloadResult {
         val workDir = File(context.cacheDir, "ytdlp-${UUID.randomUUID()}").apply { mkdirs() }
         val audioOnly = task.item.type == MediaType.AUDIO
+        val reserveAtStart = task.allowPaidYouTubeReserve && reserve?.enabled == true
         try {
-            val file = coroutineScope {
+            val file = try { coroutineScope {
                 // yt-dlp reports percent from its own thread; the queue wants suspend calls, so a channel bridges them.
                 val percents = Channel<Float>(Channel.CONFLATED)
                 val reporter = launch { for (percent in percents) onProgress((percent * 10).toLong(), PER_MILLE) }
@@ -40,6 +46,11 @@ class YouTubeDownloadEngine(
                     percents.close()
                     reporter.join()
                 }
+            } } catch (error: YouTubeReserveDownloadFailure) {
+                val service = reserve
+                if (!reserveAtStart || service == null || !service.enabled) throw error
+                workDir.listFiles().orEmpty().filter { it.name.startsWith("out.") }.forEach { it.deleteRecursively() }
+                service.fetch(task.item, workDir, onProgress)
             }
             task.publishAfter?.await()
             val published = storage.publish(file, task.fileName, if (audioOnly) "audio/mpeg" else "video/mp4")

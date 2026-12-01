@@ -178,6 +178,7 @@ class DownloadQueue(
                     publishAfter = previousPublication,
                     publishDone = publicationDone,
                     destination = destination,
+                    allowPaidYouTubeReserve = stableIds == null,
                 ),
             )
             previousPublication = publicationDone
@@ -266,7 +267,7 @@ class DownloadQueue(
             sizeBytes = if (current.mediaType == MediaType.AUDIO) null else current.sizeBytes,
             bytesDownloaded = 0, errorMessage = null, savedUri = null, hidden = false)
         history.save(queued)
-        submitLocked(DownloadTask(queued.id, item.copy(originalName = name), name, destination = destination))
+        submitLocked(DownloadTask(queued.id, item.copy(originalName = name), name, destination = destination, allowPaidYouTubeReserve = true))
         AppLog.i("Download", "Retry queued · id=${queued.id} · provider=${queued.providerId} · name=${queued.originalName}")
         refreshBatch(queued)
     }

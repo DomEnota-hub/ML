@@ -251,6 +251,7 @@ class MediaRepository private constructor(context: Context) {
 
     private val gapiKeys = com.domenota.medialoader.data.gapi.GapiKeyStore(appContext)
     private val gapiRequests = com.domenota.medialoader.data.gapi.GapiRequestCoordinator()
+    private val gapiYouTube = com.domenota.medialoader.data.gapi.GapiYouTubeReserve(gapiKeys, gapiRequests, ::networkAvailable)
     private fun networkAvailable(): Boolean {
         val manager = appContext.getSystemService(android.content.Context.CONNECTIVITY_SERVICE)
             as? android.net.ConnectivityManager
@@ -312,7 +313,7 @@ class MediaRepository private constructor(context: Context) {
         engine = RoutingDownloadEngine(
             media = HttpDownloadEngine(appContext, storage, sessions::cookies),
             audio = AudioDownloadEngine(AudioExtractor(appContext, storage, sessions::cookies)),
-            youtube = YouTubeDownloadEngine(appContext, storage, youtubeDl),
+            youtube = YouTubeDownloadEngine(appContext, storage, youtubeDl, gapiYouTube),
             vk = VkDownloadEngine(appContext, storage, vkDl),
             rutube = RutubeDownloadEngine(appContext, storage, rutubeDl),
             hitmoz = HitMozDownloadEngine(appContext, storage),
@@ -1097,13 +1098,19 @@ class MediaRepository private constructor(context: Context) {
     /** Uses the same provider extractor without changing saved sessions on a diagnostic failure. */
     suspend fun diagnosticResolve(url: String): List<MediaItem> = resolver.resolve(url)
 
-    /** GAPI first for Instagram and ordinary VK links; existing extractors and saved sessions remain per-request fallbacks. */
-    suspend fun resolve(url: String): List<MediaItem> = try {
+    /** Paid YouTube analysis is available only through the explicit interactive operation. */
+    suspend fun resolve(url: String, allowPaidYouTubeAnalysis: Boolean = false): List<MediaItem> = try {
+        val reserveAtStart = allowPaidYouTubeAnalysis && gapiYouTube.enabled
         val startedAt = android.os.SystemClock.elapsedRealtime()
         val sourceHost = runCatching { android.net.Uri.parse(url).host.orEmpty() }.getOrDefault("")
         AppLog.verbose("Resolve", "Begin · host=$sourceHost")
         coroutineScope {
-            resolver.resolve(url).map { item -> async {
+            val resolved = try { resolver.resolve(url) } catch (error: ProviderException) {
+                if (!reserveAtStart || !gapiYouTube.enabled || error.providerId != YouTubeProvider.ID ||
+                    error.reason != ProviderException.Reason.TEMPORARY_FAILURE || !error.allowGapiReserve) throw error
+                gapiYouTube.analyze(url)
+            }
+            resolved.map { item -> async {
                 if (item.providerId == YouTubeProvider.ID || item.providerId == VkProvider.ID ||
                     item.providerId == RutubeProvider.ID) item
                 else if (item.type == MediaType.AUDIO) item.copy(

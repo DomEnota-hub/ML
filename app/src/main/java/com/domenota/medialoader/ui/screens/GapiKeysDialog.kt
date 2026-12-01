@@ -63,6 +63,7 @@ fun GapiKeysDialog(
     var menuKeyId by remember { mutableStateOf<String?>(null) }
     var primary by remember(store) { mutableStateOf(store.primaryMethod) }
     var primaryMenu by remember { mutableStateOf(false) }
+    var youtubeReserve by remember(store) { mutableStateOf(store.youtubeReserveEnabled) }
     var fallback by remember(store) { mutableStateOf(if (primary == GapiKeyStore.PrimaryMethod.ACCOUNT) store.paidReserveEnabled else store.fallbackEnabled) }
     var help by remember { mutableStateOf(false) }
     val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
@@ -80,6 +81,7 @@ fun GapiKeysDialog(
     fun refresh() {
         keys = store.snapshot()
         nextKeyId = store.eligible().firstOrNull()?.id
+        youtubeReserve = store.youtubeReserveEnabled
         primary = store.primaryMethod
         fallback = if (primary == GapiKeyStore.PrimaryMethod.ACCOUNT) store.paidReserveEnabled else store.fallbackEnabled
     }
@@ -155,6 +157,20 @@ fun GapiKeysDialog(
                             if (fallback != it) error = "Не удалось сохранить настройку"
                         })
                     }
+                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Резервный для YouTube")
+                            Text("yt-dlp → GAPI · 8 токенов за файл, 1 за список качеств", style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(checked = youtubeReserve, enabled = store.storageAvailable, onCheckedChange = {
+                            store.youtubeReserveEnabled = it
+                            refresh()
+                            if (youtubeReserve != it) error = "Не удалось сохранить настройку"
+                        })
+                    }
+                    if (youtubeReserve) Text("YouTube: " + (store.eligible().firstOrNull { (it.remaining ?: -1) >= 8 }?.name
+                        ?: "нет ключа с подтверждённым остатком"), style = MaterialTheme.typography.bodySmall)
                     if (visibleKeys.isEmpty()) Text("Нет ключей GAPI", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     visibleKeys.forEachIndexed { index, key ->
                         Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {

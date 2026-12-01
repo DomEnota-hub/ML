@@ -47,6 +47,28 @@ class GapiKeyStoreTest {
         assertFalse(store().permitsGapi(GapiKeyStore.PrimaryMethod.ACCOUNT))
     }
 
+    @Test fun `youtube permission independent and uncertain charge requires manual balance`() {
+        val store = store()
+        assertFalse(store.youtubeReserveEnabled)
+        store.paidReserveEnabled = true
+        assertFalse(store().youtubeReserveEnabled)
+        store.youtubeReserveEnabled = true
+        assertTrue(store().youtubeReserveEnabled)
+        assertTrue(store.setBalance(builtin.id, 200, 20))
+        store.recordResponse("/v2/youtube/info?url=redacted", builtin.token, 200)
+        assertEquals(19, store().snapshot().single().remaining)
+        store.recordResponse("/v2/youtube?url=redacted", builtin.token, 200)
+        assertEquals(11, store().snapshot().single().remaining)
+        store.recordResponse("/v2/youtube?url=redacted", builtin.token, 502)
+        assertNull(store().snapshot().single().remaining)
+        assertTrue(store.setBalance(builtin.id, 200, 3))
+        assertEquals(3, store().snapshot().single().remaining)
+        store.recordResponse("/v2/youtube?url=redacted", builtin.token, null)
+        assertNull(store().snapshot().single().remaining)
+        now = Instant.parse("2026-12-01T00:00:00Z").toEpochMilli()
+        assertEquals(200, store().snapshot().single().remaining)
+    }
+
     @Test fun `known balances persist per key and never expose request URLs`() {
         val prefs = context.getSharedPreferences("gapi-test", 0)
         val ui = context.getSharedPreferences("ui-test", 0)

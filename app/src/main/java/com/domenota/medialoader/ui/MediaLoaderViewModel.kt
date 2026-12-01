@@ -807,7 +807,7 @@ class MediaLoaderViewModel(application: Application) : AndroidViewModel(applicat
                         recoveryIdentityFailure=true,message="Файл уже доступен. Восстановление не требуется.")
                     return@launch
                 }
-                val resolved = analyzeMedia(link)
+                val resolved = analyzeMedia(link, allowPaidYouTubeAnalysis = recoveryHistoryId == null)
                 currentCoroutineContext().ensureActive()
                 if (generation != analysisGeneration) return@launch
                 val items = if (recoveryHistoryId == null) resolved else {

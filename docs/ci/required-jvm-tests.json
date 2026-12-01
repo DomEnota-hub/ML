@@ -703,6 +703,18 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.core.provider.GapiYouTubeClientTest#fileRequestRequiresExactFormatAndTrustedShortLivedUrl": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.core.provider.GapiYouTubeClientTest#infoReturnsOnlySupportedExactFormatsAndNoTransferUrl": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.core.provider.GapiYouTubeClientTest#unknownAndAccessFailuresNeverAdmitPaidReserve": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.core.provider.InstagramApiFailureTest#geoBlockedPostIsReportedAsUnavailableInsteadOfTemporaryFailure": {
     "skipped": false,
     "failed": false
@@ -4614,6 +4626,10 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.data.gapi.GapiKeyStoreTest#youtube permission independent and uncertain charge requires manual balance": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.data.gapi.GapiUsagePolicyTest#costsFollowActualEndpointAndHttpResult": {
     "skipped": false,
     "failed": false
@@ -4651,6 +4667,10 @@
     "failed": false
   },
   "com.domenota.medialoader.data.gapi.GapiVkProviderTest#unsupportedApiShapesRetainLegacyQualitiesAndSelectors": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.gapi.GapiYouTubeReserveTest#reserveRequiresExplicitPermissionKnownBalanceAndLiveAdmission": {
     "skipped": false,
     "failed": false
   },
