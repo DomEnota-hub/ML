@@ -10374,6 +10374,10 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.ui.screens.VideoPlayerUiPolicyTest#speedMenuAndCycleIncludeQuarterSpeedWithoutDroppingExistingOptions": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.ui.screens.VideoPreviewFitTest#invalidSizeDoesNotCreateHugeOverlay": {
     "skipped": false,
     "failed": false

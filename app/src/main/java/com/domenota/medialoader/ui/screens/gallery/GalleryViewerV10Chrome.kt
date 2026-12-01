@@ -43,6 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.domenota.medialoader.ui.screens.VideoPlayerUiPolicy
 
 /** Approved MediaLoader photo/video viewer v10. Geometries follow the HTML reference exactly. */
 private val v10MenuSurface = Color(0xFF2C2C2D)
@@ -336,7 +337,8 @@ internal fun GalleryV10Popup(
         val activeSubmenu = secondary
         if (activeSubmenu != null) {
             val maxPanelHeight = maxHeight * .54f
-            val expectedPanelHeight = if (secondary == "extract") 124.dp else 398.dp
+            val expectedPanelHeight = if (secondary == "extract") 124.dp
+                else (68 + 55 * VideoPlayerUiPolicy.playbackSpeeds.size).dp
             val panelHeight = minOf(maxPanelHeight, expectedPanelHeight)
             val anchorDp = with(density) {
                 (anchorPositions[activeSubmenu] ?: (maxHeight * .23f).toPx()).toDp()
@@ -361,7 +363,7 @@ internal fun GalleryV10Popup(
                 if (secondary == "extract") {
                     V10SecondaryRow("Распознать текст", selected = false) { onAction("ocr") }
                 } else {
-                    listOf(.5f, .75f, 1f, 1.25f, 1.5f, 2f).forEach { value ->
+                    VideoPlayerUiPolicy.playbackSpeeds.forEach { value ->
                         V10SecondaryRow("${value}x", selected = value == speed) { onSpeed(value) }
                     }
                 }

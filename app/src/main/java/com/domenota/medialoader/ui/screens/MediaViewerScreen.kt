@@ -1342,13 +1342,8 @@ internal fun LocalVideoPlayer(
                     tint = androidx.compose.ui.graphics.Color.White)
             }
             IconButton(onClick = {
-                val next = when (playbackSpeed) {
-                    in 0f..1.0f -> 1.25f
-                    in 1.01f..1.25f -> 1.5f
-                    in 1.26f..1.5f -> 2f
-                    else -> 1f
-                }
-                player.setPlaybackSpeed(next)
+                endHoldSpeed()
+                player.setPlaybackSpeed(VideoPlayerUiPolicy.nextPlaybackSpeed(player.playbackParameters.speed))
             }, modifier = Modifier.size(40.dp)) {
                 Text("${playbackSpeed}×",
                     color = androidx.compose.ui.graphics.Color.White,

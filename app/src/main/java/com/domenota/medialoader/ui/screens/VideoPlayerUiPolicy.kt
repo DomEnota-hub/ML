@@ -4,6 +4,11 @@ internal object VideoPlayerUiPolicy {
     const val CONTROLS_TIMEOUT_MS = 3_000L
     const val NATIVE_CONTROLLER_TIMEOUT_MS = 3_000
 
+    val playbackSpeeds = listOf(.25f, .5f, .75f, 1f, 1.25f, 1.5f, 2f)
+
+    fun nextPlaybackSpeed(current: Float): Float = if (!current.isFinite() || current <= 0f) 1f
+        else playbackSpeeds.firstOrNull { it > current } ?: playbackSpeeds.first()
+
     fun shouldScheduleHide(
         isPlaying: Boolean,
         chromeVisible: Boolean,
