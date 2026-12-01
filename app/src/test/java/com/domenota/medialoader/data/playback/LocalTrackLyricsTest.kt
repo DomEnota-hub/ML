@@ -36,6 +36,32 @@ class LocalTrackLyricsTest {
             assertTrue(requireNotNull(store.read(a){true}).timed.isEmpty())
         }finally{archive.restore(setOf(a.ref.item.id));audio.delete()}
     }
+    @Test fun correctionStepPersistsAndKeepsPerTrackOffsetIndependent() {
+        val prefs=context.getSharedPreferences("music_lyrics_ui",android.content.Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        try {
+            val settings=LyricsCorrectionPreferences(context)
+            assertEquals(250L,settings.read())
+            assertEquals(listOf(100L,250L,500L,1000L),LyricsCorrectionSteps.options)
+            assertEquals(listOf("0,1 с","0,25 с","0,5 с","1 с"),LyricsCorrectionSteps.options.map(LyricsCorrectionSteps::label))
+            var correction=0L
+            for(step in LyricsCorrectionSteps.options) {
+                settings.save(step)
+                assertEquals(step,LyricsCorrectionPreferences(context).read())
+                val before=correction
+                correction=LyricsCorrectionSteps.adjust(correction,step,true)
+                assertEquals(before+step,correction)
+                assertEquals(before,LyricsCorrectionSteps.adjust(correction,step,false))
+            }
+            assertEquals(1850L,correction)
+            settings.save(100L)
+            assertEquals(1850L,correction)
+            assertEquals(60_000L,LyricsCorrectionSteps.adjust(59_990L,100L,true))
+            assertEquals(-60_000L,LyricsCorrectionSteps.adjust(-59_990L,100L,false))
+            prefs.edit().putLong("correction_step_ms",999L).commit()
+            assertEquals(250L,LyricsCorrectionPreferences(context).read())
+        } finally { prefs.edit().clear().commit() }
+    }
     private val context get()=RuntimeEnvironment.getApplication()
     private fun access(file:File,private:Boolean=false):AudioBookmarkAdmission {
         val uri=Uri.fromFile(file).toString()

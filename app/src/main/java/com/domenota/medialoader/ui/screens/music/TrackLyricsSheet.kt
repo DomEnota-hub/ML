@@ -1,8 +1,5 @@
 package com.domenota.medialoader.ui.screens.music
 
-import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -18,12 +15,10 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -75,11 +70,11 @@ internal object LyricsPanelAnchors {
 }
 
 @Composable
-private fun LyricsExpandablePanel(onDismissRequest:()->Unit,content:@Composable (Dp)->Unit) {
+private fun LyricsExpandablePanel(onDismissRequest:()->Unit,onBackRequest:()->Unit,content:@Composable ()->Unit) {
     val latestDismiss by rememberUpdatedState(onDismissRequest)
     val scope=rememberCoroutineScope()
     var settled by rememberSaveable{mutableStateOf(LyricsPanelPosition.NORMAL.name)}
-    Dialog(onDismissRequest=onDismissRequest,properties=DialogProperties(
+    Dialog(onDismissRequest=onBackRequest,properties=DialogProperties(
         dismissOnBackPress=true,dismissOnClickOutside=false,usePlatformDefaultWidth=false,decorFitsSystemWindows=false)) {
         com.domenota.medialoader.ui.theme.TransparentWindowNavigation()
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.scrim.copy(alpha=.24f))){
@@ -121,7 +116,7 @@ private fun LyricsExpandablePanel(onDismissRequest:()->Unit,content:@Composable 
                                 Box(Modifier.width(32.dp).height(4.dp).background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha=.7f),RoundedCornerShape(4.dp)))
                             }
                             Box(Modifier.fillMaxWidth().weight(1f).clipToBounds()){
-                                content((panelHeight-40.dp).coerceAtLeast(0.dp))
+                                content()
                                 InAppNoticeHost(Modifier.align(Alignment.BottomCenter),bottomPadding=20.dp)
                             }
                         }
@@ -132,7 +127,7 @@ private fun LyricsExpandablePanel(onDismissRequest:()->Unit,content:@Composable 
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun TrackLyricsSheet(
     player:Player, identity:PlaybackDurationIdentity, positionMs:Long, durationMs:Long,
@@ -141,6 +136,8 @@ internal fun TrackLyricsSheet(
 ) {
     val context=LocalContext.current
     val store=remember(context){LocalTrackLyrics(context)}
+    val correctionPreferences=remember(context){LyricsCorrectionPreferences(context)}
+    var correctionStep by remember(correctionPreferences){mutableLongStateOf(correctionPreferences.read())}
     val scope=rememberCoroutineScope()
     val latestResolve by rememberUpdatedState(resolve)
     val latestBlocked by rememberUpdatedState(blocked)
@@ -164,9 +161,6 @@ internal fun TrackLyricsSheet(
     var manualOpen by remember(key){mutableStateOf(false)}
     var manualTitle by remember(key){mutableStateOf("")}
     var manualArtist by remember(key){mutableStateOf("")}
-    // Deliberately keep the pending request outside the identity-keyed state.
-    // A returned SAF result can never be rebound to a different track.
-    var pending by remember {mutableStateOf<Any?>(null)}
     fun currentMedia():MediaItem?=player.currentMediaItem?.takeIf {
         !recovery && AudioPlaybackMetadata.durationIdentity(it)==identity &&
             !PrivatePlaybackPolicy.blocked(it,false,latestBlocked) &&
@@ -179,11 +173,11 @@ internal fun TrackLyricsSheet(
         check(currentMedia()!=null && key===latestKey && alive.get())
         return AudioBookmarkAdmission(ref,epoch).also{it.requireCurrent(context)}
     }
-    suspend fun read(verified:AudioBookmarkAdmission, document:Uri?=null):TrackLyrics? {
+    suspend fun read(verified:AudioBookmarkAdmission):TrackLyrics? {
         val job=currentCoroutineContext()[Job]
         return withContext(Dispatchers.IO) {
             val allowed={alive.get() && job?.isActive!=false}
-            if(document==null) store.read(verified,allowed) else store.importDocument(verified,document,allowed)
+            store.read(verified,allowed)
         }
     }
     suspend fun lookup(verified:AudioBookmarkAdmission,manual:Pair<String,String>?=null) {
@@ -213,8 +207,8 @@ internal fun TrackLyricsSheet(
                 } else {
                     candidates=result.hits.filter{it.lyrics!=null}
                     message=if(candidates.isEmpty())"Текст не найден" else null
-                    if(candidates.isNotEmpty())settingsOpen=true
-                }
+                        if(candidates.isNotEmpty())settingsOpen=true
+                    }
             }
             is LyricsLookup.RetryLater -> message="LRCLIB временно ограничил запросы. Повтор через ${result.seconds} с или позже."
             LyricsLookup.Unavailable -> message="LRCLIB временно недоступен"
@@ -234,33 +228,15 @@ internal fun TrackLyricsSheet(
         catch(_:Exception){if(key===latestKey)message="Трек недоступен"}
         finally {if(key===latestKey)loading=false}
     }
-    val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){document->
-        val requested=pending
-        pending=null
-        if(document!=null && requested===key && currentMedia()!=null && !busy) {
-            busy=true;message=null
-            scope.launch {
-                try {
-                    val verified=authorize()
-                    val result=read(verified,document)
-                    if(key===latestKey && currentMedia()!=null) {
-                        if(result!=null){lyrics=result;access=verified;correction=0L;candidates=emptyList();networkTarget=null}
-                        else message="Не удалось прочитать или привязать файл. Выберите LRC или TXT в UTF-8."
-                    }
-                } catch(cancelled:CancellationException){throw cancelled}
-                catch(_:Exception){if(key===latestKey)message="Не удалось импортировать текст"}
-                finally {if(key===latestKey)busy=false}
-            }
-        }
-    }
     val ready=access!=null && currentMedia()!=null && !loading
     val data=lyrics?.takeIf{ready}
     val plainLines=remember(data){data?.plain?.lines().orEmpty()}
     val listState=rememberLazyListState()
     val plainListState=rememberLazyListState()
+    val settingsListState=rememberLazyListState()
     val active=data?.active(positionMs,correction) ?: -1
-    LaunchedEffect(data,active,follow) {
-        if(follow && active>=0)listState.animateScrollToItem(active)
+    LaunchedEffect(data,active,follow,settingsOpen) {
+        if(follow && active>=0 && !settingsOpen)listState.animateScrollToItem(active)
     }
     fun seek(index:Int) {
         val target=data?.seek(index,correction,durationMs) ?: return
@@ -275,124 +251,155 @@ internal fun TrackLyricsSheet(
             catch(_:Exception){if(key===latestKey)message="Позиция недоступна"}
         }
     }
-    LyricsExpandablePanel(onDismissRequest=onDismiss) { availableHeight->
-        val lyricsMax=(availableHeight-76.dp).coerceAtLeast(120.dp)
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=20.dp).padding(bottom=20.dp),
-            verticalArrangement=Arrangement.spacedBy(8.dp)) {
+    LyricsExpandablePanel(onDismissRequest=onDismiss,onBackRequest={if(settingsOpen)settingsOpen=false else onDismiss()}) {
+        Column(Modifier.fillMaxSize().padding(horizontal=20.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                Text("Текст песни",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
-                IconButton(onClick={settingsOpen=!settingsOpen}){
-                    Icon(Icons.Rounded.Settings,if(settingsOpen)"Свернуть настройки текста" else "Настройки текста")
-                }
+                if(settingsOpen) {
+                    IconButton(onClick={settingsOpen=false}) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack,"Назад к тексту")
+                    }
+                    }
+                Text(if(settingsOpen)"Настройки текста" else "Текст песни",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
+                if(!settingsOpen)IconButton(onClick={settingsOpen=true}) {
+                    Icon(Icons.Rounded.Settings,"Настройки текста")
+                    }
             }
             if(loading || busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            if(data!=null) {
-                if(data.timed.isNotEmpty()) {
-                    if(settingsOpen)Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
-                        horizontalArrangement=Arrangement.SpaceBetween) {
-                        Text("Автопрокрутка",style=MaterialTheme.typography.bodyMedium)
-                        Switch(checked=follow,onCheckedChange={follow=it})
-                    }
-                    LazyColumn(state=listState,modifier=Modifier.fillMaxWidth().heightIn(min=120.dp,max=lyricsMax),
-                        verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                        itemsIndexed(data.timed){index,line->
-                            Text(line.text,
-                                modifier=Modifier.fillMaxWidth().clickable(enabled=seekAvailable && data.seek(index,correction,durationMs)!=null){seek(index)}.padding(vertical=9.dp),
-                                style=MaterialTheme.typography.titleMedium,
-                                color=if(index==active)musicPlaybackAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontWeight=if(index==active)FontWeight.SemiBold else FontWeight.Normal)
-                        }
-                    }
-                    if(settingsOpen) {
-                    Text("Сдвиг синхронизации",style=MaterialTheme.typography.labelMedium)
-                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
-                        horizontalArrangement=Arrangement.SpaceBetween) {
-                        TextButton(onClick={correction=(correction-250).coerceAtLeast(-60000)}){Text("− 0,25 с")}
-                        TextButton(onClick={correction=0L}){Text(String.format(java.util.Locale.getDefault(),"%+.2f с",correction/1000.0))}
-                        TextButton(onClick={correction=(correction+250).coerceAtMost(60000)}){Text("+ 0,25 с")}
-                    }
-                    }
-                } else LazyColumn(state=plainListState,modifier=Modifier.fillMaxWidth().heightIn(max=lyricsMax)) {
-                    itemsIndexed(plainLines){_,line->Text(line,Modifier.padding(vertical=3.dp),style=MaterialTheme.typography.bodyLarge)}
-                }
-            } else if(!loading && !busy && candidates.isEmpty() && message==null) Text(if(ready)"Текст песни не найден" else "Нет подтверждённого доступа к треку.",
-                color=MaterialTheme.colorScheme.onSurfaceVariant)
-            if(candidates.isNotEmpty() && ready && !busy && settingsOpen) {
-                Text("Выбрать совпадение",style=MaterialTheme.typography.titleSmall)
-                LazyColumn(Modifier.fillMaxWidth().heightIn(max=200.dp)) {
-                    itemsIndexed(candidates.flatMap{hit->hit.variants.map{hit to it}}){_,entry->
-                        val (hit,version)=entry
-                        val signature=hit.candidate.signature
-                        TextButton(onClick={
-                            val target=networkTarget ?: return@TextButton
-                            busy=true;message=null
-                            scope.launch {
-                                try {
-                                    val verified=authorize()
-                                    val job=currentCoroutineContext()[Job]
-                                    val found=withContext(Dispatchers.IO){
-                                        store.replaceNetwork(verified,target,version){alive.get() && job?.isActive!=false}
-                                    }
-                                    if(key===latestKey && currentMedia()!=null){
-                                        if(found!=null){lyrics=found;candidates=emptyList();correction=0L}
-                                        else message="Не удалось сохранить текст"
-                                    }
-                                } catch(cancelled:CancellationException){throw cancelled}
-                                catch(_:Exception){if(key===latestKey)message="Трек недоступен"}
-                                finally{if(key===latestKey)busy=false}
-                            }
-                        },modifier=Modifier.fillMaxWidth()){
-                            Column {
-                                Text(signature.title+" · "+signature.artist)
-                                Text(if(version.timed.isEmpty())"Обычный текст" else "С синхронизацией",style=MaterialTheme.typography.labelMedium)
-                                Text(signature.album.orEmpty()+" · "+(signature.durationMs/1000)+" с",style=MaterialTheme.typography.bodySmall)
+            if(settingsOpen) {
+                // One scrolling page; no song lines or nested scrolling in settings.
+                LazyColumn(state=settingsListState,modifier=Modifier.fillMaxWidth().weight(1f),
+                    contentPadding=PaddingValues(bottom=20.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                    if(data?.timed?.isNotEmpty()==true) {
+                        item {
+                            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
+                                horizontalArrangement=Arrangement.SpaceBetween) {
+                                Text("Автопрокрутка",Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
+                                Switch(checked=follow,onCheckedChange={follow=it})
                             }
                         }
-                    }
-                }
-            }
-            if(ready && !busy && settingsOpen) {
-                TextButton(onClick={
-                    manualOpen=!manualOpen
-                    if(manualOpen && !manualPrepared){
-                        manualPrepared=true;busy=true
-                        scope.launch {
-                            try {
-                                val verified=authorize()
-                                val job=currentCoroutineContext()[Job]
-                                val target=withContext(Dispatchers.IO){store.networkTarget(verified,null){alive.get() && job?.isActive!=false}}
-                                if(key===latestKey && currentMedia()!=null && target!=null){
-                                    manualTitle=target.signature.title;manualArtist=target.signature.artist
+                        item {
+                            Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                                Text("Сдвиг синхронизации",style=MaterialTheme.typography.titleSmall)
+                                FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
+                                    TextButton(onClick={correction=LyricsCorrectionSteps.adjust(correction,correctionStep,false)}) {
+                                        Text("− "+LyricsCorrectionSteps.label(correctionStep))
+                                    }
+                                    TextButton(onClick={correction=0L},modifier=Modifier.semantics{contentDescription="Сбросить сдвиг синхронизации"}) {
+                                        Text(String.format(java.util.Locale.forLanguageTag("ru-RU"),"%+.2f с",correction/1000.0))
+                                    }
+                                    TextButton(onClick={correction=LyricsCorrectionSteps.adjust(correction,correctionStep,true)}) {
+                                        Text("+ "+LyricsCorrectionSteps.label(correctionStep))
+                                    }
                                 }
-                            } catch(cancelled:CancellationException){throw cancelled}
-                            catch(_:Exception){if(key===latestKey)message="Метаданные недоступны"}
-                            finally{if(key===latestKey)busy=false}
+                                Text("Шаг сдвига",style=MaterialTheme.typography.labelMedium)
+                                FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                                    LyricsCorrectionSteps.options.forEach { step ->
+                                        FilterChip(selected=correctionStep==step,onClick={
+                                            correctionPreferences.save(step)
+                                            correctionStep=step
+                                        },label={Text(LyricsCorrectionSteps.label(step))})
+                                    }
+                                }
+                            }
                         }
                     }
-                },modifier=Modifier.fillMaxWidth()){
-                    Text(if(manualOpen)"Свернуть поиск" else if(data!=null)"Сменить версию текста" else "Найти в LRCLIB")
-                }
-                if(manualOpen){
-                    OutlinedTextField(value=manualTitle,onValueChange={if(it.length<=512)manualTitle=it},
-                        label={Text("Название")},singleLine=true,modifier=Modifier.fillMaxWidth())
-                    OutlinedTextField(value=manualArtist,onValueChange={if(it.length<=512)manualArtist=it},
-                        label={Text("Исполнитель")},singleLine=true,modifier=Modifier.fillMaxWidth())
-                    OutlinedButton(onClick={
-                        val query=manualTitle to manualArtist
-                        busy=true;message=null;candidates=emptyList()
-                        scope.launch {
-                            try{lookup(authorize(),query)}
-                            catch(cancelled:CancellationException){throw cancelled}
-                            catch(_:Exception){if(key===latestKey)message="Поиск недоступен"}
-                            finally{if(key===latestKey)busy=false}
+                    if(candidates.isNotEmpty() && ready && !busy) {
+                        item { Text("Выбрать совпадение",style=MaterialTheme.typography.titleSmall) }
+                        itemsIndexed(candidates.flatMap{hit->hit.variants.map{hit to it}}){_,entry->
+                            val (hit,version)=entry
+                            val signature=hit.candidate.signature
+                            TextButton(onClick={
+                                val target=networkTarget ?: return@TextButton
+                                busy=true;message=null
+                                scope.launch {
+                                    try {
+                                        val verified=authorize()
+                                        val job=currentCoroutineContext()[Job]
+                                        val found=withContext(Dispatchers.IO){
+                                            store.replaceNetwork(verified,target,version){alive.get() && job?.isActive!=false}
+                                        }
+                                        if(key===latestKey && currentMedia()!=null){
+                                            if(found!=null){lyrics=found;candidates=emptyList();correction=0L}
+                                            else message="Не удалось сохранить текст"
+                                        }
+                                    } catch(cancelled:CancellationException){throw cancelled}
+                                    catch(_:Exception){if(key===latestKey)message="Трек недоступен"}
+                                    finally{if(key===latestKey)busy=false}
+                                }
+                            },modifier=Modifier.fillMaxWidth()){
+                                Column {
+                                    Text(signature.title+" · "+signature.artist)
+                                    Text(if(version.timed.isEmpty())"Обычный текст" else "С синхронизацией",style=MaterialTheme.typography.labelMedium)
+                                    Text(signature.album.orEmpty()+" · "+(signature.durationMs/1000)+" с",style=MaterialTheme.typography.bodySmall)
+                                }
+                            }
                         }
-                    },enabled=manualTitle.isNotBlank() && manualArtist.isNotBlank(),
-                        modifier=Modifier.fillMaxWidth()){Text("Поиск")}
+                    }
+                    if(ready && !busy) {
+                        item {
+                            Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                                TextButton(onClick={
+                                    manualOpen=!manualOpen
+                                    if(manualOpen && !manualPrepared){
+                                        manualPrepared=true;busy=true
+                                        scope.launch {
+                                            try {
+                                                val verified=authorize()
+                                                val job=currentCoroutineContext()[Job]
+                                                val target=withContext(Dispatchers.IO){store.networkTarget(verified,null){alive.get() && job?.isActive!=false}}
+                                                if(key===latestKey && currentMedia()!=null && target!=null){
+                                                    manualTitle=target.signature.title;manualArtist=target.signature.artist
+                                                }
+                                            } catch(cancelled:CancellationException){throw cancelled}
+                                            catch(_:Exception){if(key===latestKey)message="Метаданные недоступны"}
+                                            finally{if(key===latestKey)busy=false}
+                                        }
+                                    }
+                                },modifier=Modifier.fillMaxWidth()){
+                                    Text(if(manualOpen)"Свернуть поиск" else if(data!=null)"Сменить версию текста" else "Найти в LRCLIB")
+                                }
+                                if(manualOpen){
+                                    OutlinedTextField(value=manualTitle,onValueChange={if(it.length<=512)manualTitle=it},
+                                        label={Text("Название")},singleLine=true,modifier=Modifier.fillMaxWidth())
+                                    OutlinedTextField(value=manualArtist,onValueChange={if(it.length<=512)manualArtist=it},
+                                        label={Text("Исполнитель")},singleLine=true,modifier=Modifier.fillMaxWidth())
+                                    OutlinedButton(onClick={
+                                        val query=manualTitle to manualArtist
+                                        busy=true;message=null;candidates=emptyList()
+                                        scope.launch {
+                                            try{lookup(authorize(),query)}
+                                            catch(cancelled:CancellationException){throw cancelled}
+                                            catch(_:Exception){if(key===latestKey)message="Поиск недоступен"}
+                                            finally{if(key===latestKey)busy=false}
+                                        }
+                                    },enabled=manualTitle.isNotBlank() && manualArtist.isNotBlank(),
+                                        modifier=Modifier.fillMaxWidth()){Text("Поиск")}
+                                }
+                            }
+                        }
+                    }
+                    message?.let { notice -> item { Text(notice,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall) } }
                 }
+            } else {
+                if(data!=null) {
+                    if(data.timed.isNotEmpty()) {
+                        LazyColumn(state=listState,modifier=Modifier.fillMaxWidth().weight(1f),
+                            contentPadding=PaddingValues(bottom=20.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                            itemsIndexed(data.timed){index,line->
+                                Text(line.text,
+                                    modifier=Modifier.fillMaxWidth().clickable(enabled=seekAvailable && data.seek(index,correction,durationMs)!=null){seek(index)}.padding(vertical=9.dp),
+                                    style=MaterialTheme.typography.titleMedium,
+                                    color=if(index==active)musicPlaybackAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight=if(index==active)FontWeight.SemiBold else FontWeight.Normal)
+                            }
+                        }
+                    } else LazyColumn(state=plainListState,modifier=Modifier.fillMaxWidth().weight(1f),contentPadding=PaddingValues(bottom=20.dp)) {
+                        itemsIndexed(plainLines){_,line->Text(line,Modifier.padding(vertical=3.dp),style=MaterialTheme.typography.bodyLarge)}
+                    }
+                } else if(!loading && !busy && candidates.isEmpty() && message==null) Text(if(ready)"Текст песни не найден" else "Нет подтверждённого доступа к треку.",
+                    color=MaterialTheme.colorScheme.onSurfaceVariant)
+                message?.let{Text(it,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)}
             }
-            message?.let{Text(it,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)}
-            if(settingsOpen)OutlinedButton(onClick={pending=key;picker.launch(arrayOf("*/*"))},
-                enabled=ready && !busy && pending==null,modifier=Modifier.fillMaxWidth()){Text("Импортировать текст")}
         }
     }
 }

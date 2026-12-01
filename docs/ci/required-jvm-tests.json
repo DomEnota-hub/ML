@@ -6302,6 +6302,10 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.data.playback.LocalTrackLyricsTest#correctionStepPersistsAndKeepsPerTrackOffsetIndependent": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.data.playback.LocalTrackLyricsTest#downloadedCacheRequiresSameVersionAndNeverOverwritesImport": {
     "skipped": false,
     "failed": false
