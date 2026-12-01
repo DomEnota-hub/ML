@@ -54,6 +54,27 @@ class GapiKeyStore internal constructor(
     // Kept for callers migrated from the old developer-only settings UI.
     fun builtinAllowed(): Boolean = true
 
+    enum class PrimaryMethod { ACCOUNT, GAPI }
+
+    var primaryMethod: PrimaryMethod
+        get() = synchronized(lock) {
+            if (preferences?.getString("primary_method_ig_vk", null) == "GAPI") PrimaryMethod.GAPI else PrimaryMethod.ACCOUNT
+        }
+        set(value) {
+            synchronized(lock) { preferences?.edit()?.putString("primary_method_ig_vk", value.name)?.commit() }
+        }
+
+    // Never inherit the old account-fallback permission as permission to spend API credits.
+    var paidReserveEnabled: Boolean
+        get() = synchronized(lock) { preferences?.getBoolean("paid_reserve_ig_vk", false) ?: false }
+        set(value) {
+            synchronized(lock) { preferences?.edit()?.putBoolean("paid_reserve_ig_vk", value)?.commit() }
+        }
+
+    internal fun permitsGapi(primary: PrimaryMethod): Boolean = synchronized(lock) {
+        storageAvailable && primaryMethod == primary && (primary == PrimaryMethod.GAPI || paidReserveEnabled)
+    }
+
     var fallbackEnabled: Boolean
         get() = preferences?.getBoolean("account_fallback", true) ?: true
         set(value) {

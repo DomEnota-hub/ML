@@ -61,7 +61,9 @@ fun GapiKeysDialog(
     var keys by remember(store) { mutableStateOf(store.snapshot()) }
     var nextKeyId by remember(store) { mutableStateOf(store.eligible().firstOrNull()?.id) }
     var menuKeyId by remember { mutableStateOf<String?>(null) }
-    var fallback by remember(store) { mutableStateOf(store.fallbackEnabled) }
+    var primary by remember(store) { mutableStateOf(store.primaryMethod) }
+    var primaryMenu by remember { mutableStateOf(false) }
+    var fallback by remember(store) { mutableStateOf(if (primary == GapiKeyStore.PrimaryMethod.ACCOUNT) store.paidReserveEnabled else store.fallbackEnabled) }
     var help by remember { mutableStateOf(false) }
     val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
     var adding by remember { mutableStateOf(false) }
@@ -78,7 +80,8 @@ fun GapiKeysDialog(
     fun refresh() {
         keys = store.snapshot()
         nextKeyId = store.eligible().firstOrNull()?.id
-        fallback = store.fallbackEnabled
+        primary = store.primaryMethod
+        fallback = if (primary == GapiKeyStore.PrimaryMethod.ACCOUNT) store.paidReserveEnabled else store.fallbackEnabled
     }
     fun mutate(action: () -> Boolean) {
         error = if (action()) null else "Не удалось сохранить изменение. Проверь данные и повтори."
@@ -120,14 +123,34 @@ fun GapiKeysDialog(
                         "Защищённое хранилище недоступно. GAPI отключён.",
                         color = MaterialTheme.colorScheme.error,
                     )
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Основной метод Instagram и VK", Modifier.weight(1f))
+                        Box {
+                            NeutralTextButton(enabled = store.storageAvailable, onClick = { primaryMenu = true }) {
+                                Text(if (primary == GapiKeyStore.PrimaryMethod.ACCOUNT) "Аккаунт" else "Ключи GAPI")
+                            }
+                            DropdownMenu(expanded = primaryMenu, onDismissRequest = { primaryMenu = false }) {
+                                GapiKeyStore.PrimaryMethod.entries.forEach { method ->
+                                    DropdownMenuItem(text = { Text(if (method == GapiKeyStore.PrimaryMethod.ACCOUNT) "Аккаунт" else "Ключи GAPI") },
+                                        onClick = {
+                                            primaryMenu = false
+                                            store.primaryMethod = method
+                                            refresh()
+                                            if (primary != method) error = "Не удалось сохранить настройку"
+                                        })
+                                }
+                            }
+                        }
+                    }
                     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("Резервный способ")
-                            Text("Аккаунт при отказе GAPI", style = MaterialTheme.typography.bodySmall,
+                            Text(if (primary == GapiKeyStore.PrimaryMethod.ACCOUNT) "GAPI при подтверждённом отказе" else "Аккаунт при отказе GAPI", style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Switch(checked = fallback, enabled = store.storageAvailable, onCheckedChange = {
-                            store.fallbackEnabled = it
+                            if (primary == GapiKeyStore.PrimaryMethod.ACCOUNT) store.paidReserveEnabled = it
+                            else store.fallbackEnabled = it
                             refresh()
                             if (fallback != it) error = "Не удалось сохранить настройку"
                         })
@@ -176,7 +199,7 @@ fun GapiKeysDialog(
                                     LinearProgressIndicator(progress = { (key.remaining.toFloat() / key.monthlyLimit).coerceIn(0f, 1f) },
                                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp))
                                 }
-                                Text(if (!store.storageAvailable) "Хранилище недоступно" else if (nextKeyId == key.id) "Следующий доступный ключ" else keyStatus(key, store.currentMonth()),
+                                Text(if (!store.storageAvailable) "Хранилище недоступно" else if (nextKeyId == key.id && (primary == GapiKeyStore.PrimaryMethod.GAPI || fallback)) "Следующий доступный ключ" else keyStatus(key, store.currentMonth()),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = if (key.invalid) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                                 val linked = keys.filter { it.id != key.id && it.balanceId == key.balanceId }

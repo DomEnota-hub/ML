@@ -1079,7 +1079,7 @@ fun SettingsScreen(
                 onClick = { networkDialog = true })
             GroupDivider()
             SettingRow(Icons.Rounded.Key, "Ключи GAPI для Instagram и VK",
-                "Ключи, приоритет и резерв через аккаунт",
+                "Основной метод, ключи и резерв",
                 grouped = true, nested = true, iconTone = SettingIconTone.INSTAGRAM,
                 onClick = { gapiKeysDialog = true })
             GroupDivider()

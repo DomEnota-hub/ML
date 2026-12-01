@@ -172,7 +172,7 @@ class VkYtDlpRuntime(context: Context) : StreamExtractor, YtDlpDownloader {
             }
         } catch (error: JSONException) {
             AppLog.e("VK", "Could not parse yt-dlp JSON: ${error.message}", error)
-            throw ExtractionException("VK вернул непонятный ответ.", cause = error)
+            throw ExtractionException("VK вернул непонятный ответ.", cause = error, allowGapiReserve = true)
         }
     }
 

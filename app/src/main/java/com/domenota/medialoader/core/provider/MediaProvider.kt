@@ -17,6 +17,8 @@ class ProviderException(
     val reason: Reason,
     message: String,
     val providerId: String? = null,
+    /** Explicit upstream processing failure; never infer permission from a generic temporary error. */
+    val allowGapiReserve: Boolean = false,
 ) : Exception(message) {
     enum class Reason { ACCESS_REQUIRED, UNSUPPORTED, TEMPORARY_FAILURE, RATE_LIMITED }
 }

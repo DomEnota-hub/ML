@@ -4514,6 +4514,10 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.data.gapi.GapiInstagramProviderTest#accountFirstReserveIsExplicitAndChecksLivePermission": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.data.gapi.GapiInstagramProviderTest#cancellationDoesNotRetryOrAccessAccount": {
     "skipped": false,
     "failed": false
@@ -4595,6 +4599,10 @@
     "failed": false
   },
   "com.domenota.medialoader.data.gapi.GapiKeyStoreTest#reset status clears all persisted blocks without changing priority or enabled state": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.gapi.GapiKeyStoreTest#route migration preserves independent permissions": {
     "skipped": false,
     "failed": false
   },
@@ -6690,10 +6698,6 @@
     "skipped": false,
     "failed": false
   },
-  "com.domenota.medialoader.data.playback.WaveformSweepTest#unchangedFailedVersionRequiresExplicitRetry": {
-    "skipped": false,
-    "failed": false
-  },
   "com.domenota.medialoader.data.playback.WaveformSweepTest#failureReasonsRemainTypedAndMixedFailuresAreUnknown": {
     "skipped": false,
     "failed": false
@@ -6703,6 +6707,10 @@
     "failed": false
   },
   "com.domenota.medialoader.data.playback.WaveformSweepTest#recoveredDurationReceiptsAreExactVersionScopedAndPositive": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.WaveformSweepTest#unchangedFailedVersionRequiresExplicitRetry": {
     "skipped": false,
     "failed": false
   },
@@ -7854,15 +7862,15 @@
     "skipped": false,
     "failed": false
   },
-  "com.domenota.medialoader.data.tasks.TaskNotificationsTest#optionalPolicyRevokesExistingNoticesWithoutCancellingServiceNamespace": {
-    "skipped": false,
-    "failed": false
-  },
   "com.domenota.medialoader.data.tasks.TaskNotificationsTest#iconsAreDistinctAndCompletionHasOnlyOneOwner": {
     "skipped": false,
     "failed": false
   },
   "com.domenota.medialoader.data.tasks.TaskNotificationsTest#notificationOnlyAcceptsOpaqueTaskIdsAndConsumptionIsRequestBound": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.tasks.TaskNotificationsTest#optionalPolicyRevokesExistingNoticesWithoutCancellingServiceNamespace": {
     "skipped": false,
     "failed": false
   },

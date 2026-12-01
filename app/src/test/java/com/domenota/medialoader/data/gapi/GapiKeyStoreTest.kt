@@ -28,6 +28,25 @@ class GapiKeyStoreTest {
         context.getSharedPreferences("ui-test", 0), listOf(builtin), { now },
     )
 
+    @Test fun `route migration preserves independent permissions`() {
+        val prefs = context.getSharedPreferences("gapi-test", 0)
+        prefs.edit().putBoolean("account_fallback", true).commit()
+        assertEquals(GapiKeyStore.PrimaryMethod.ACCOUNT, store().primaryMethod)
+        assertFalse(store().paidReserveEnabled)
+        assertTrue(store().fallbackEnabled)
+        store().paidReserveEnabled = true
+        store().primaryMethod = GapiKeyStore.PrimaryMethod.GAPI
+        store().fallbackEnabled = false
+        assertEquals(GapiKeyStore.PrimaryMethod.GAPI, store().primaryMethod)
+        assertFalse(store().fallbackEnabled)
+        assertTrue(store().paidReserveEnabled)
+        store().primaryMethod = GapiKeyStore.PrimaryMethod.ACCOUNT
+        assertTrue(store().permitsGapi(GapiKeyStore.PrimaryMethod.ACCOUNT))
+        assertFalse(store().permitsGapi(GapiKeyStore.PrimaryMethod.GAPI))
+        store().paidReserveEnabled = false
+        assertFalse(store().permitsGapi(GapiKeyStore.PrimaryMethod.ACCOUNT))
+    }
+
     @Test fun `known balances persist per key and never expose request URLs`() {
         val prefs = context.getSharedPreferences("gapi-test", 0)
         val ui = context.getSharedPreferences("ui-test", 0)

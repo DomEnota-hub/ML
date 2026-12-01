@@ -90,6 +90,7 @@ internal suspend fun fetchInstagramApi(url: String, cookies: String): String = w
             else -> throw ProviderException(
                 ProviderException.Reason.TEMPORARY_FAILURE,
                 "Instagram временно не отвечает (HTTP $status).", "instagram",
+                allowGapiReserve = status in setOf(502, 503, 504),
             )
         }
     } finally {
