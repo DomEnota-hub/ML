@@ -108,6 +108,7 @@ class GapiYouTubeReserve internal constructor(
         var current = url
         repeat(3) {
             currentCoroutineContext().ensureActive()
+            if (!admitted()) throw DownloadFailure("Резерв YouTube отключён или нет соединения.")
             if (!GapiYouTubeFormats.safeTransferUrl(current)) throw DownloadFailure("Недопустимый адрес резервного файла.")
             val connection = URL(current).openConnection() as HttpURLConnection
             try {

@@ -31,7 +31,7 @@ PROFILES = {
 # Keep the original selectors and deduplicate them; the inventory and gate
 # remain the source of exact test IDs, including isolated workers.
 PROFILES['media'] = ' '.join(dict.fromkeys(
-    ' '.join(PROFILES[name] for name in ('privacy', 'storage', 'library', 'playback', 'navigation')).split()
+    ' '.join(PROFILES[name] for name in ('privacy', 'storage', 'library', 'playback', 'navigation', 'download', 'chrome')).split()
     + ['data.download.DownloadQueueTest', 'data.editor.EditorExportNotificationsTest',
        'data.share.InstagramAutoShareRetryTest', 'data.share.InstagramAutoShareSelectionTest',
        'ui.components.DuplicateScanScopeDialogTest', 'core.diagnostics.FullDiagnosticInputTest',
