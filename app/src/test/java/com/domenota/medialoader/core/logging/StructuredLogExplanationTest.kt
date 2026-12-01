@@ -33,6 +33,12 @@ class StructuredLogExplanationTest {
         assertNull(StructuredLogExplanation.readable(entry("Library", "Future event · count=99")))
     }
     @Test fun privacyAndNonTerminalState() {
+        val selected = entry("Viewer", "VISUAL_SELECTED session=secret type=VIDEO")
+        assertEquals("Выбран медиафайл для просмотра.", LogDisplay.readable(selected))
+        assertEquals("Просмотр медиа", LogDisplay.groupName(selected))
+        assertEquals("Выбран медиафайл для просмотра.", LogDisplay.readable(entry("Viewer", "VISUAL_SELECTED session=")))
+        assertFalse(LogDisplay.readable(selected).contains("secret"))
+        assertNull(StructuredLogExplanation.readable(entry("Viewer", "VISUAL_SELECTED_UNKNOWN session=secret")))
         val guard = LogDisplay.readable(entry("Perf", "READ_MODEL_GUARD kind=AUDIO_SESSION reason=DISABLED retained=false repeatedSuppressed=53 windowMs=1000"))
         assertTrue(guard.contains("Аудиосессия")); assertTrue(guard.contains("53")); assertFalse(guard.contains("ошибка", true))
         val exit = LogDisplay.readable(entry("ProcessExit", "Previous process exit · type=LOW_MEMORY · pssKiB=264159 · atLocal=private", "WARN"))
