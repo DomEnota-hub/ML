@@ -60,6 +60,14 @@ class TaskCenterUiTest {
         compose.onNodeWithText("Генерация звуковых волн").performClick()
         compose.onNodeWithText("Создано:").assertExists()
         compose.onNodeWithText("Уже в кэше:").assertExists()
+        compose.onNodeWithText("Пропущено:").assertDoesNotExist()
+        compose.onNodeWithText("Ошибки:").assertDoesNotExist()
+        org.junit.Assert.assertEquals("Создано: 28",TaskCenterPresentation.outcomeSummary(TaskKind.WAVEFORM,TaskOutcomes(generated=28)))
+        org.junit.Assert.assertEquals("Проверено: 0",TaskCenterPresentation.outcomeSummary(TaskKind.WAVEFORM,TaskOutcomes()))
+        org.junit.Assert.assertEquals("В кэше: 5 · Пропущено: 2 · Ошибки: 1",TaskCenterPresentation.outcomeSummary(TaskKind.WAVEFORM,TaskOutcomes(cached=5,skipped=2,failed=1)))
+        org.junit.Assert.assertEquals("Получено: 3 · Уже доступны: 2",TaskCenterPresentation.outcomeSummary(TaskKind.LYRICS,TaskOutcomes(cached=2,generated=3)))
+        org.junit.Assert.assertEquals("",TaskCenterPresentation.outcomeSummary(TaskKind.WAVEFORM,TaskOutcomes(failed=1),includeFailed=false))
+        org.junit.Assert.assertEquals(listOf("Проверено" to 0),TaskCenterPresentation.outcomeLines(TaskKind.WAVEFORM,TaskOutcomes(),includeChecked=true,detailed=true))
     }
 
     @Test fun partialHistoryAndLatestConfirmedResultRemainDistinctFromErrors(){

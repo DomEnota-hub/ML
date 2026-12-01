@@ -84,6 +84,18 @@ internal object TaskCenterPresentation {
         val unit=when(row.kind){TaskKind.WAVEFORM,TaskKind.LOUDNESS,TaskKind.AUDIO_DUPLICATES,TaskKind.LYRICS->RussianQuantity.TRACK;TaskKind.OCR->RussianQuantity.PHOTO;else->RussianQuantity.FILE}
         if(it.total!=null) unit.ratio(it.done,it.total) else unit.count(it.done)
     } ?: row.progress?.let { if(it.total!=null) "${bytes(it.done)} / ${bytes(it.total)}" else if(it.done>0) bytes(it.done) else null }
+    /** Result cards omit empty outcome categories, never actual failures or skips.
+     * Checked = 0 is meaningful for an empty pass; the stored outcomes are unchanged. */
+    fun outcomeLines(kind:TaskKind, outcomes:TaskOutcomes, includeChecked:Boolean=false,
+        includeFailed:Boolean=true, detailed:Boolean=false):List<Pair<String,Int>> = buildList {
+        if(includeChecked || outcomes.checked==0) add("Проверено" to outcomes.checked)
+        if(outcomes.generated>0) add((if(kind==TaskKind.LYRICS)"Получено" else "Создано") to outcomes.generated)
+        if(outcomes.cached>0) add((if(kind==TaskKind.LYRICS)"Уже доступны" else if(detailed)"Уже в кэше" else "В кэше") to outcomes.cached)
+        if(outcomes.skipped>0) add("Пропущено" to outcomes.skipped)
+        if(includeFailed && outcomes.failed>0) add("Ошибки" to outcomes.failed)
+    }
+    fun outcomeSummary(kind:TaskKind,outcomes:TaskOutcomes,includeChecked:Boolean=false,includeFailed:Boolean=true):String =
+        outcomeLines(kind,outcomes,includeChecked,includeFailed).joinToString(" · "){(label,count)->"$label: $count"}
     fun expandable(row:TaskSnapshot)=row.children.isNotEmpty() || row.stage!=null || row.errors>0 || row.details!=null || row.status.terminal
     fun showBar(row:TaskSnapshot)=row.active || (!row.status.terminal&&!row.idle&&(row.files?.fraction!=null||row.progress?.fraction!=null||row.percent!=null))
 }

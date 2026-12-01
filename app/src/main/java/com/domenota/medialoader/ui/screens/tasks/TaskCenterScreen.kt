@@ -234,7 +234,7 @@ internal fun TaskCenterContent(tasks:List<TaskSnapshot>,live:List<TaskSnapshot>,
                                 Column(Modifier.weight(1f)){
                                     Text(section.label,style=MaterialTheme.typography.titleMedium)
                                     Text(summary,style=MaterialTheme.typography.labelSmall,color=when{running>0->statusColor(TaskStatus.RUNNING);pending>0->statusColor(TaskStatus.WAITING);else->MaterialTheme.colorScheme.onSurfaceVariant})
-                                    if(!opened&&section==TaskSection.MUSIC)TaskCenterPresentation.latestConfirmed(tasks,TaskKind.WAVEFORM)?.details?.outcomes?.let{last->Text("Последний проход: "+last.checked+" проверено · "+last.cached+" в кэше · "+last.skipped+" пропущено · "+RussianQuantity.ERROR.count(last.failed),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
+                                    if(!opened&&section==TaskSection.MUSIC)TaskCenterPresentation.latestConfirmed(tasks,TaskKind.WAVEFORM)?.details?.outcomes?.let{last->Text("Последний проход · "+TaskCenterPresentation.outcomeSummary(TaskKind.WAVEFORM,last,includeChecked=true),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
                                 }
                                 Icon(if(opened)Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,if(opened)"Свернуть" else "Развернуть",tint=MaterialTheme.colorScheme.onSurfaceVariant)
                             }
@@ -268,7 +268,7 @@ internal fun TaskCenterContent(tasks:List<TaskSnapshot>,live:List<TaskSnapshot>,
                                     val result=last.details?.outcomes
                                     if(result!=null)Column(Modifier.fillMaxWidth().clickable{openTask(last)}.padding(start=30.dp,bottom=4.dp)){
                                         Text("Последний сохранённый результат · "+DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT).format(Date(last.updatedAt)),style=MaterialTheme.typography.labelSmall)
-                                        Text("Проверено: "+result.checked+" · В кэше: "+result.cached+" · Создано: "+result.generated+" · Пропущено: "+result.skipped+" · Ошибки: "+result.failed,
+                                        Text(TaskCenterPresentation.outcomeSummary(kind,result,includeChecked=true),
                                             style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
@@ -366,7 +366,10 @@ internal fun TaskCenterContent(tasks:List<TaskSnapshot>,live:List<TaskSnapshot>,
         else if(row.active)LinearProgressIndicator(Modifier.fillMaxWidth().height(5.dp),color=color,trackColor=MaterialTheme.colorScheme.outlineVariant)
     }
     if(row.errors>0)Text(if(row.kind==TaskKind.OCR) "Ошибки файлов: ${row.errors}" else "Ошибки обработки: ${row.errors}",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.error)
-    if(row.status.terminal)row.details?.outcomes?.let{v->Text((if(row.kind==TaskKind.LYRICS)"Получено: " else "Создано: ")+v.generated+" · "+(if(row.kind==TaskKind.LYRICS)"Уже доступны: " else "В кэше: ")+v.cached+" · Пропущено: "+v.skipped,style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
+    if(row.status.terminal)row.details?.outcomes?.let{v->
+        val result=TaskCenterPresentation.outcomeSummary(row.kind,v,includeFailed=row.errors!=v.failed)
+        if(result.isNotEmpty())Text(result,style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+    }
     TaskCommands(row,command)
 }
 @OptIn(ExperimentalLayoutApi::class)
@@ -408,13 +411,11 @@ internal fun TaskCenterContent(tasks:List<TaskSnapshot>,live:List<TaskSnapshot>,
     if(details?.recovered==true)Text("Продолжено с контрольной точки",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
     details?.outcomes?.let{outcomes->
         Text("Результат обработки",style=MaterialTheme.typography.titleSmall)
-        DetailLine("Проверено",outcomes.checked.toString())
-        DetailLine(if(row.kind==TaskKind.LYRICS)"Получено" else "Создано",outcomes.generated.toString())
-        DetailLine(if(row.kind==TaskKind.LYRICS)"Уже доступны" else "Уже в кэше",outcomes.cached.toString())
-        DetailLine("Пропущено",outcomes.skipped.toString())
+        TaskCenterPresentation.outcomeLines(row.kind,outcomes,includeChecked=true,detailed=true).forEach{(label,count)->
+            DetailLine(label,count.toString())
+        }
         if(row.kind==TaskKind.WAVEFORM&&outcomes.skipped>0)Text("Пропуски не равны ошибкам: для части треков длительность могла быть недоступна",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         if(row.kind==TaskKind.LYRICS&&outcomes.skipped>0)Text("Пропуски: нет однозначного текста, недостаточно метаданных или версия недоступна",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-        DetailLine("Ошибки",outcomes.failed.toString())
     }
     if(row.errors>0||row.status==TaskStatus.FAILED||row.kind==TaskKind.LYRICS&&details?.failure!=null){
         val failure=details?.failure
@@ -433,7 +434,7 @@ internal fun TaskCenterContent(tasks:List<TaskSnapshot>,live:List<TaskSnapshot>,
             summary.recent.forEach{batch->
                 HorizontalDivider()
                 Text("Пакет ${batch.ordinal}: проверено ${batch.outcomes.checked}",style=MaterialTheme.typography.bodySmall)
-                Text("Создано: ${batch.outcomes.generated}; в кэше: ${batch.outcomes.cached}; пропущено: ${batch.outcomes.skipped}; ошибок: ${batch.outcomes.failed}",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(TaskCenterPresentation.outcomeSummary(row.kind,batch.outcomes),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
