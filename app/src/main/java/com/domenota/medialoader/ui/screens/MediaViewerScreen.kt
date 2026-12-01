@@ -396,6 +396,7 @@ internal fun LocalVideoPlayer(
     onPlaybackGestureOwnershipChanged: (Boolean) -> Unit = {},
     floatingHandoffToken: String? = null,
     onFloatingHandoffFinished: (String, com.domenota.medialoader.data.playback.FloatingPlaybackState?) -> Unit = { _, _ -> },
+    gallerySelectionSession: String? = null,
 ) {
     val context = LocalContext.current
     val gestureThresholdPx = with(LocalDensity.current) { 24.dp.toPx() }
@@ -505,7 +506,8 @@ internal fun LocalVideoPlayer(
     }
     val playerSession = remember(player) { Integer.toHexString(System.identityHashCode(player)) }
     DisposableEffect(player) {
-        AppLog.i("VideoPlayer", "PLAYER_CREATED session=$playerSession source=local")
+        AppLog.i("VideoPlayer", "PLAYER_CREATED session=$playerSession source=local" +
+            (gallerySelectionSession?.let { " selection=$it" } ?: ""))
         onDispose { AppLog.i("VideoPlayer", "PLAYER_COMPOSE_REMOVED session=$playerSession") }
     }
     val holdSpeed = remember(player) { VideoHoldSpeedSession() }

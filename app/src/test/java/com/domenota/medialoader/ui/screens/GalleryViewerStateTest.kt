@@ -94,24 +94,40 @@ class GalleryViewerStateTest {
 
     @Test fun queueRebindKeepsOnlyTheExactStillAuthorizedPlayingVideo() {
         val video = row("playing", MediaType.VIDEO)
-        val other = row("other", MediaType.PHOTO)
-        val existing = listOf(video, other)
-        assertTrue(GalleryViewerState.canRetainCurrentVideoOnQueueRebind(
-            "playing", video.savedUri, false, 0, existing))
-        assertFalse(GalleryViewerState.canRetainCurrentVideoOnQueueRebind(
-            "playing", video.savedUri, false, 1, existing))
-        assertFalse(GalleryViewerState.canRetainCurrentVideoOnQueueRebind(
-            "playing", video.savedUri, false, 0, listOf(video.copy(savedUri="content://media/changed"))))
-        assertFalse(GalleryViewerState.canRetainCurrentVideoOnQueueRebind(
-            "playing", video.savedUri, false, 0, listOf(video.copy(hidden=true))))
-        assertFalse(GalleryViewerState.canRetainCurrentVideoOnQueueRebind(
-            "playing", video.savedUri, false, 0, listOf(video.copy(isPrivate=true))))
-        assertFalse(GalleryViewerState.canRetainCurrentVideoOnQueueRebind(
-            "playing", video.savedUri, false, 0, listOf(video.copy(state=DownloadState.FAILED))))
-        assertFalse(GalleryViewerState.canRetainCurrentVideoOnQueueRebind(
-            "playing", video.savedUri, false, 0, listOf(video.copy(mediaType=MediaType.PHOTO))))
-        assertFalse(GalleryViewerState.canRetainCurrentVideoOnQueueRebind(
-            "playing", video.savedUri, false, 0, emptyList()))
+        val other = row("other", MediaType.VIDEO)
+        val selected = GalleryViewerState.Selection.of(video)
+        fun present(row: DownloadEntity, synced: Boolean, page: Int, settled: Int) =
+            GalleryViewerState.canPresentSelectedVideo(selected, row, synced, page, settled, false)
+        assertTrue(present(video, true, 0, 0))
+        assertTrue(present(video, false, 1, 0)) // exact source moved; keep it during rebind
+        assertFalse(present(other, false, 0, 0))
+        assertFalse(present(other, true, 0, 0)) // a settled numeric index is not admission
+        assertFalse(present(video, true, 1, 0))
+        for (invalid in listOf(video.copy(savedUri="content://media/changed"), video.copy(hidden=true),
+            video.copy(isPrivate=true), video.copy(state=DownloadState.FAILED), video.copy(mediaType=MediaType.PHOTO))) {
+            assertFalse(present(invalid, false, 0, 0))
+            assertFalse(present(invalid, true, 0, 0))
+        }
+        assertFalse(GalleryViewerState.canPresentSelectedVideo(null, video, false, 0, 0, false))
+    }
+
+    @Test fun initialAndReboundSelectionRequireExactLocatorBeforeNeighborPolicy() {
+        val a = row("a", MediaType.VIDEO)
+        val b = row("b", MediaType.VIDEO)
+        val requested = GalleryViewerState.Selection.of(a)
+        val ids = listOf("a", "b")
+        fun rebind(rows: List<DownloadEntity>, accepted: GalleryViewerState.Selection? = requested,
+            allowNeighbor: Boolean = false) = GalleryViewerState.rebindSelection(requested, accepted, ids, rows, allowNeighbor)
+        assertEquals(a, rebind(listOf(b, a), null))
+        assertNull(rebind(listOf(b), null, true))
+        assertEquals(a, rebind(listOf(b, a)))
+        assertNull(rebind(listOf(b)))
+        assertEquals(b, rebind(listOf(b), allowNeighbor=true))
+        assertNull(rebind(listOf(a.copy(savedUri=b.savedUri), b), allowNeighbor=true))
+        assertNull(rebind(listOf(a.copy(isPrivate=true), b), allowNeighbor=true))
+        assertNull(rebind(listOf(a.copy(hidden=true), b), allowNeighbor=true))
+        assertNull(rebind(listOf(a.copy(state=DownloadState.FAILED), b), allowNeighbor=true))
+        assertNull(rebind(listOf(a, a, b), allowNeighbor=true))
     }
 
     @Test fun tentativeSwipeRetainsExactSettledVideoUntilAnotherPageActuallySettles() {

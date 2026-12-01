@@ -9462,6 +9462,10 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.ui.navigation.ViewerQueueInventoryTest#visualRefreshOnlyRetainsPreviouslyAdmittedUnchangedPublicLocators": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.ui.screens.AiEraserAvailabilityTest#ExistingRealModesRemainSelectableWithoutFalseWarnings": {
     "skipped": false,
     "failed": false
@@ -9779,6 +9783,10 @@
     "failed": false
   },
   "com.domenota.medialoader.ui.screens.GalleryViewerStateTest#downloaderSnapshotAliasesResolveOnlyThroughValidatedPublicReferences": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.screens.GalleryViewerStateTest#initialAndReboundSelectionRequireExactLocatorBeforeNeighborPolicy": {
     "skipped": false,
     "failed": false
   },

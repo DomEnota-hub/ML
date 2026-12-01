@@ -16,6 +16,18 @@ class ViewerQueueInventoryTest {
         assertTrue(old.retainPublicAudio(listOf(a,b),mapOf("b" to SavedFileStatus.MISSING)){it.id!="a"}.audio.isEmpty())
         assertTrue(old.retainPublicAudio(emptyList(),emptyMap()){true}.audio.isEmpty())
     }
+    @Test fun visualRefreshOnlyRetainsPreviouslyAdmittedUnchangedPublicLocators() {
+        val a=row("a",MediaType.VIDEO); val b=row("b",MediaType.PHOTO); val c=row("c",MediaType.VIDEO)
+        val old=ViewerQueueInventory(grid=listOf(a,b),photos=listOf(b))
+        assertEquals(old,old.retainPublicVisual(listOf(c,b,a),emptyMap()){true})
+        assertEquals(ViewerQueueInventory(grid=listOf(a)),old.retainPublicVisual(listOf(a,b.copy(savedUri="content://new/b")),emptyMap()){true})
+        assertEquals(ViewerQueueInventory(grid=listOf(a)),old.retainPublicVisual(listOf(a,b.copy(hidden=true)),emptyMap()){true})
+        assertEquals(ViewerQueueInventory(grid=listOf(a)),old.retainPublicVisual(listOf(a,b.copy(sizeBytes=99)),emptyMap()){true})
+        assertEquals(ViewerQueueInventory(grid=listOf(a)),old.retainPublicVisual(listOf(a,b,b),emptyMap()){true})
+        assertEquals(ViewerQueueInventory(),old.retainPublicVisual(listOf(a.copy(isPrivate=true),b),mapOf("b" to SavedFileStatus.MISSING)){true})
+        assertEquals(ViewerQueueInventory(),old.retainPublicVisual(listOf(a,b),mapOf("a" to SavedFileStatus.INACCESSIBLE)){it.id!="b"})
+        assertEquals(ViewerQueueInventory(),old.retainPublicVisual(emptyList(),emptyMap()){true})
+    }
     private fun row(id:String,type:MediaType)=DownloadEntity(id,"device",id,type,DownloadState.COMPLETED,"content://media/$id",null,0)
     @Test fun audioNeverBuildsVisualQueuesAndPreservesOrderAndVisibility(){
         val a=row("a",MediaType.AUDIO);val b=row("b",MediaType.AUDIO)

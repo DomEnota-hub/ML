@@ -83,41 +83,37 @@ internal fun GalleryMediaViewer(
 ) {
     val photoCache = remember { com.domenota.medialoader.ui.screens.PhotoPreviewCache() }
     DisposableEffect(photoCache) { onDispose { photoCache.clear() } }
-    var currentId by rememberSaveable { mutableStateOf(item.id) }
+    var selection by remember { mutableStateOf<GalleryViewerState.Selection?>(null) }
     val queue = remember(media, item, privateMode) {
         val candidates = media.ifEmpty { listOf(item) }
         GalleryViewerState.queue(candidates.map { it.id }, candidates, privateMode)
     }
     if (queue.isEmpty()) { LaunchedEffect(Unit) { onBack() }; return }
-    val ids = queue.map { it.id }
+    val ids = remember(queue) { queue.map { it.id } }
+    val queueIdentity = remember(queue) { queue.map(GalleryViewerState.Selection::of) }
     var previousIds by remember { mutableStateOf(ids) }
-    val pager = rememberPagerState(initialPage = ids.indexOf(currentId).coerceAtLeast(0), pageCount = { queue.size })
-    var synchronizedQueue by remember(ids) { mutableStateOf(false) }
-    var initialSelectionApplied by remember { mutableStateOf(false) }
+    val pager = rememberPagerState(initialPage = ids.indexOf(item.id).coerceAtLeast(0), pageCount = { queue.size })
+    var synchronizedQueue by remember(queueIdentity) { mutableStateOf(false) }
+    val liveQueue by rememberUpdatedState(queue)
+    val navigationReady by rememberUpdatedState(synchronizedQueue)
     var chrome by rememberSaveable { mutableStateOf(true) }
     var zoomed by remember { mutableStateOf(false) }
-    val current = if (synchronizedQueue) queue.getOrNull(pager.currentPage) ?: item else queue.firstOrNull { it.id == currentId } ?: item
-    // A new background queue generation can change neighbor IDs without
-    // changing the selected source. Keep only the exact previously authorized
-    // video at its unchanged page index until the pager resynchronizes.
-    // Never bridge a changed URI, hidden/private row or missing current index.
-    var acceptedVideo by remember { mutableStateOf<Triple<String,String,Boolean>?>(null) }
-    SideEffect {
-        if (synchronizedQueue) queue.getOrNull(pager.currentPage)
-            ?.takeIf { it.id == currentId && it.mediaType == MediaType.VIDEO &&
-                !it.hidden && !it.savedUri.isNullOrBlank() }
-            ?.let { acceptedVideo = Triple(it.id, requireNotNull(it.savedUri), it.isPrivate) }
+    val selectedRow = remember(queue, selection) { selection?.resolve(queue) }
+    val current = selectedRow ?: item
+    val currentAuthorized = selectedRow != null
+    val selectionSession = remember(selection) {
+        selection?.let { com.domenota.medialoader.core.logging.AppLog.newOperationId("visual") }
     }
-    val retainVideoDuringQueueRebind = !synchronizedQueue && acceptedVideo?.let { (id, source, wasPrivate) ->
-        GalleryViewerState.canRetainCurrentVideoOnQueueRebind(id, source, wasPrivate,
-            pager.currentPage, queue)
-    } == true
+    LaunchedEffect(selectionSession) {
+        if (selectionSession != null) com.domenota.medialoader.core.logging.AppLog.i(
+            "Viewer", "VISUAL_SELECTED session=$selectionSession type=${selection?.type}")
+    }
     // Keep fullscreen when navigating episodes through the player arrows.
     var fullscreen by rememberSaveable { mutableStateOf(false) }
     var locked by rememberSaveable(current.id) { mutableStateOf(false) }
     var playbackOwner by remember { mutableStateOf<Pair<String, String?>?>(null) }
     // Playback ownership is tied to the settled source rather than a tentative pager index.
-    val settledSource = queue.getOrNull(pager.settledPage)?.let { it.id to it.savedUri }
+    val settledSource = selectedRow?.let { it.id to it.savedUri }
     val playbackOwnsPager = playbackOwner != null && playbackOwner == settledSource
     var landscape by rememberSaveable(current.id) { mutableStateOf(false) }
     var audioTrackCount by remember(current.id, current.savedUri) { mutableIntStateOf(0) }
@@ -132,7 +128,7 @@ internal fun GalleryMediaViewer(
     var songSearch by remember(current.id) { mutableStateOf(false) }
     var info by remember(current.id) { mutableStateOf(false) }
     var noteOpen by remember(current.id,current.savedUri) { mutableStateOf(false) }
-    val currentNoteRef = if (!privateMode && !current.isPrivate && !current.hidden && notes?.addressKey != null)
+    val currentNoteRef = if (currentAuthorized && !privateMode && !current.isPrivate && !current.hidden && notes?.addressKey != null)
         noteRef(current) else null
     LaunchedEffect(currentNoteRef, notes?.addressKey) { if (currentNoteRef == null) noteOpen = false }
     if (noteOpen && currentNoteRef != null && notes != null) {
@@ -145,37 +141,47 @@ internal fun GalleryMediaViewer(
     val showEpisodeArrows = remember(videoTypes) { videoTypes.count { it == MediaType.VIDEO } > 1 }
     val isLandscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
         Configuration.ORIENTATION_LANDSCAPE
-    var episodeNavigation by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
-    fun navigateVideo(targetIndex: Int, keepPlaying: Boolean) {
-        val target = queue.getOrNull(targetIndex) ?: return
-        episodeNavigation = target.id to keepPlaying
-        scope.launch { pager.animateScrollToPage(targetIndex) }
+    var episodeNavigation by remember { mutableStateOf<Pair<GalleryViewerState.Selection, Boolean>?>(null) }
+    fun navigateVideo(source: GalleryViewerState.Selection, target: GalleryViewerState.Selection, keepPlaying: Boolean) {
+        scope.launch {
+            if (selection != source || !navigationReady) return@launch
+            val targetIndex = liveQueue.indexOfFirst(target::matches)
+            if (targetIndex < 0) return@launch
+            episodeNavigation = target to keepPlaying
+            pager.animateScrollToPage(targetIndex)
+        }
     }
     fun mutate(action: suspend () -> Unit) { scope.launch {
         try { action(); error = null } catch (e: CancellationException) { throw e }
         catch (e: Exception) { error = e.message ?: "Не удалось выполнить действие" }
     } }
-    LaunchedEffect(ids) {
-        // A saved pager index is not a selection. The route chooses the first
-        // item; only an already-open viewer may advance after a real removal.
-        val target = if (!initialSelectionApplied) item.id.takeIf { it in ids }
-            else if (allowNeighborOnQueueRemoval) GalleryViewerState.neighbor(currentId, previousIds, ids.toSet())
-            else currentId.takeIf { it in ids }
+    LaunchedEffect(queueIdentity) {
+        // Restore the exact route source; a changed locator must never inherit
+        // the old selection. Only a permitted, actual removal can pick a neighbor.
+        val target = GalleryViewerState.rebindSelection(GalleryViewerState.Selection.of(item),
+            selection, previousIds, queue, allowNeighborOnQueueRemoval)
         if (target == null) { onBack(); return@LaunchedEffect }
-        val targetIndex = ids.indexOf(target)
-        pager.scrollToPage(targetIndex)
-        currentId = target
-        zoomed = false
-        onCurrentItemChanged(queue[targetIndex])
+        episodeNavigation = null
+        pager.scrollToPage(ids.indexOf(target.id))
+        val next = GalleryViewerState.Selection.of(target)
+        if (selection != next) {
+            selection = next
+            zoomed = false
+            onCurrentItemChanged(target)
+        }
         previousIds = ids
-        initialSelectionApplied = true
         synchronizedQueue = true
     }
-    LaunchedEffect(ids, synchronizedQueue, pager.settledPage, pager.isScrollInProgress) {
+    LaunchedEffect(queueIdentity, synchronizedQueue, pager.settledPage, pager.isScrollInProgress) {
         if (synchronizedQueue && !pager.isScrollInProgress) queue.getOrNull(pager.settledPage)?.let {
-            if (episodeNavigation?.first != it.id) episodeNavigation = null
-            if (it.mediaType != MediaType.VIDEO) fullscreen = false
-            currentId = it.id; zoomed = false; onCurrentItemChanged(it)
+            val next = GalleryViewerState.Selection.of(it)
+            if (selection != next && next.matches(it)) {
+                if (episodeNavigation?.first != next) episodeNavigation = null
+                if (it.mediaType != MediaType.VIDEO) fullscreen = false
+                selection = next
+                zoomed = false
+                onCurrentItemChanged(it)
+            }
         }
     }
     val context = LocalContext.current
@@ -278,53 +284,58 @@ internal fun GalleryMediaViewer(
             HorizontalPager(state = pager, key = { page -> queue.getOrNull(page)?.id ?: "pending-gallery-page:$page" }, beyondViewportPageCount = 1,
                 userScrollEnabled = VideoGesturePolicy.galleryCanPage(synchronizedQueue, zoomed, locked, playbackOwnsPager),
                 modifier = Modifier.fillMaxSize()) { page ->
-                // Keep the pager measured so scrollToPage can synchronize, but
-                // never construct a player from its old numeric index.
-                if (!synchronizedQueue && !(retainVideoDuringQueueRebind && page == pager.currentPage))
-                    return@HorizontalPager
+                // Keep the pager measured, but only its admitted exact source
+                // may survive a rebind. A stale numeric page is never admission.
                 val row = queue.getOrNull(page) ?: return@HorizontalPager
+                val identity = GalleryViewerState.Selection.of(row)
+                val isSelected = selection?.matches(row) == true
+                if (!synchronizedQueue && !isSelected) return@HorizontalPager
                 val uri = Uri.parse(requireNotNull(row.savedUri))
                 val poster = if (row.mediaType == MediaType.VIDEO) rememberVideoViewerPoster(row.id, uri) else null
-                if (row.mediaType == MediaType.PHOTO) key(row.id) {
+                if (row.mediaType == MediaType.PHOTO) key(identity) {
                     ZoomablePhoto(row, uri, page + 1, queue.size,
-                        onZoomedChanged = { if (page == pager.currentPage) zoomed = it }, modifier = Modifier.fillMaxSize(),
-                        showMetadata = false, onTap = { chrome = !chrome }, photoCache = photoCache, active = page == pager.settledPage,
-                        rotationDegrees = if(row.id==current.id)photoRotation else 0)
-                } else if (GalleryViewerState.canCreateVideo(page, pager.settledPage, pager.isScrollInProgress)) key(row.id) {
+                        onZoomedChanged = { if (selection == identity) zoomed = it }, modifier = Modifier.fillMaxSize(),
+                        showMetadata = false, onTap = { if (selection == identity) chrome = !chrome }, photoCache = photoCache, active = isSelected,
+                        rotationDegrees = if (isSelected) photoRotation else 0)
+                } else if (GalleryViewerState.canPresentSelectedVideo(selection, row, synchronizedQueue,
+                        page, pager.settledPage, pager.isScrollInProgress)) key(identity) {
                     val previousVideo = VideoPlayerUiPolicy.adjacentVideoIndex(videoTypes, page, -1)
                     val nextVideo = VideoPlayerUiPolicy.adjacentVideoIndex(videoTypes, page, 1)
-                    val fromSkipButton = episodeNavigation?.first == row.id
+                    val fromSkipButton = episodeNavigation?.first == identity
                     // Manual swipes stay paused as before; the arrows preserve play/pause intent.
-                    LocalVideoPlayer(row.id, uri, fullscreen, locked, { locked = it }, { fullscreen = it }, { landscape = it },
-                        { onOpenExternal(row) }, allowExternal = true, modifier = Modifier.fillMaxSize(),
+                    LocalVideoPlayer(row.id, uri, fullscreen, locked,
+                        { if (selection == identity) locked = it }, { if (selection == identity) fullscreen = it },
+                        { if (selection == identity) landscape = it }, { if (selection == identity) onOpenExternal(row) },
+                        allowExternal = true, modifier = Modifier.fillMaxSize(),
                         galleryPagingEnabled = true, initialPoster = poster, repeatOne = loopVideo,
-                        requestedSpeed = videoSpeed, onPlaybackSpeedChanged = { videoSpeed = it },
+                        requestedSpeed = videoSpeed, onPlaybackSpeedChanged = { if (selection == identity) videoSpeed = it },
                         showAlbumSkipButton = showEpisodeArrows,
-                        onPreviousVideo = previousVideo?.let { target ->
-                            { playing: Boolean -> navigateVideo(target, playing) }
+                        onPreviousVideo = previousVideo?.let { queue.getOrNull(it) }?.let(GalleryViewerState.Selection::of)?.let { target ->
+                            { playing: Boolean -> navigateVideo(identity, target, playing) }
                         },
-                        onNextVideo = nextVideo?.let { target ->
-                            { playing: Boolean -> navigateVideo(target, playing) }
+                        onNextVideo = nextVideo?.let { queue.getOrNull(it) }?.let(GalleryViewerState.Selection::of)?.let { target ->
+                            { playing: Boolean -> navigateVideo(identity, target, playing) }
                         },
                         startAtBeginning = fromSkipButton,
                         autoplayOnNavigation = fromSkipButton && episodeNavigation?.second == true,
                         onControlsVisibilityChanged = { shown ->
-                            if (page == pager.currentPage) chrome = shown
+                            if (selection == identity) chrome = shown
                         },
-                        floatingWindowRequest = if (page == pager.currentPage) floatingRequest else 0,
+                        floatingWindowRequest = floatingRequest,
                         floatingHandoffToken = floatingHandoffToken.takeIf { !privateMode && !row.isPrivate && row.id == item.id && row.savedUri == item.savedUri },
                         onFloatingHandoffFinished = { token, state ->
-                            if (state != null) {
+                            if (state != null && selection == identity) {
                                 loopVideo = state.repeatMode == androidx.media3.common.Player.REPEAT_MODE_ONE
                                 videoSpeed = state.speed
                             }
                             onFloatingHandoffConsumed(token)
                         },
-                        galleryCommand = if (page == pager.currentPage) playerCommand else null,
-                        onAudioTrackCountChanged = { count -> if (row.id == current.id) audioTrackCount = count },
+                        galleryCommand = playerCommand,
+                        gallerySelectionSession = selectionSession,
+                        onAudioTrackCountChanged = { count -> if (selection == identity) audioTrackCount = count },
                         onPlaybackGestureOwnershipChanged = { owns ->
                             val source = row.id to row.savedUri
-                            if (owns && queue.getOrNull(pager.settledPage)?.let { it.id to it.savedUri } == source) {
+                            if (owns && selection == identity) {
                                 playbackOwner = source
                             } else if (!owns && playbackOwner == source) playbackOwner = null
                         },
@@ -336,7 +347,7 @@ internal fun GalleryMediaViewer(
             }
         // Draw translucent overlays AFTER the pager, so the artwork occupies
         // the same full-screen rectangle whether controls are visible or hidden.
-        if (chrome && !fullscreen && !locked) {
+        if (currentAuthorized && chrome && !fullscreen && !locked) {
             val created = Instant.ofEpochMilli(current.createdAtEpochMillis)
                 .atZone(ZoneId.systemDefault())
             Box(
@@ -401,7 +412,7 @@ internal fun GalleryMediaViewer(
             }
 
         }
-        if (menu) GalleryV10Popup(
+        if (currentAuthorized && menu) GalleryV10Popup(
             isPhoto = current.mediaType == MediaType.PHOTO,
             repeatOne = loopVideo,
             speed = videoSpeed,
@@ -442,7 +453,7 @@ internal fun GalleryMediaViewer(
         error?.let { message -> Snackbar(Modifier.align(Alignment.BottomCenter).padding(12.dp),
             action = { TextButton({ error = null }) { Text("Закрыть") } }) { Text(message) } }
     }
-    if (wallpaperChoice) {
+    if (currentAuthorized && wallpaperChoice) {
         val wallpaperItem = current
         Dialog(onDismissRequest = { wallpaperChoice = false }) {
             Surface(
@@ -481,14 +492,14 @@ internal fun GalleryMediaViewer(
             }
         }
     }
-    photoTool?.let { mode -> PhotoToolsDialog(current, mode) { photoTool = null } }
-    if (songSearch) VideoSongSearchDialog(current.savedUri.orEmpty()) { songSearch = false }
-    if (chooseFolder) AlertDialog(onDismissRequest = { chooseFolder = false }, title = { if(privateMode||current.isPrivate) com.domenota.medialoader.ui.components.PrivateCaptureDialogWindow(); Text("Добавить в альбом") },
+    photoTool?.takeIf { currentAuthorized }?.let { mode -> PhotoToolsDialog(current, mode) { photoTool = null } }
+    if (currentAuthorized && songSearch) VideoSongSearchDialog(current.savedUri.orEmpty()) { songSearch = false }
+    if (currentAuthorized && chooseFolder) AlertDialog(onDismissRequest = { chooseFolder = false }, title = { if(privateMode||current.isPrivate) com.domenota.medialoader.ui.components.PrivateCaptureDialogWindow(); Text("Добавить в альбом") },
         text = { Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
             TextButton({ mutate { onSetFolder(current.id, null); chooseFolder = false } }) { Text("Без папки") }
             folders.forEach { folder -> TextButton({ mutate { onSetFolder(current.id, folder.id); chooseFolder = false } }) { Text(folder.name) } }
         } }, confirmButton = { TextButton({ chooseFolder = false }) { Text("Закрыть") } })
-    if (info) {
+    if (currentAuthorized && info) {
         var dimensions by remember(current.id) { mutableStateOf("Читаем свойства…") }
         LaunchedEffect(current.id) { dimensions = withContext(Dispatchers.IO) {
             runCatching {

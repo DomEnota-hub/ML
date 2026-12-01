@@ -3438,18 +3438,23 @@ fun MediaLoaderApp(
                         if (privateState.unlocked) listOf(true,collectionPrivacyGeneration,fileStatuses) else null
                     } else publicProjectionGuard?.let { listOf(it,visibilityGuard,visibilityScope,collectionViewer,galleryAccessEpoch,musicAccessEpoch,collectionPrivacyGeneration,organizationHidden,fileStatuses) }
                     val queuePrivacy=if(item.isPrivate)emptySet<String>().takeIf{privateState.unlocked} else publicProjectionGuard
+                    // Only the ordinary, public visual route can retain its already
+                    // admitted queue. Scoped collections and Personal stay fail-closed.
+                    val retainPublicVisual = visualRoute && !item.isPrivate && visibilityScope == null && !collectionViewer
                     val queueProjection=com.domenota.medialoader.ui.components.backgroundLibraryProjection(
                         com.domenota.medialoader.ui.navigation.ViewerQueueInventory(),queuePrivacy,
                         snapshot,viewerRows,item.mediaType,item.isPrivate,fileStatuses,
                         if(item.mediaType==MediaType.PHOTO)VkDownloadGroup.key(item.id,item.providerId,item.groupId) else null,
                         accessGuard=viewerGuard,
-                        retentionGuard=if(item.mediaType==MediaType.AUDIO && !item.isPrivate)
+                        retentionGuard=if((item.mediaType==MediaType.AUDIO && !item.isPrivate) || retainPublicVisual)
                             publicRetentionAccess?.let{listOf(it,visibilityScope,collectionViewer,collectionPrivacyGeneration,organizationHidden,fileStatuses,archiveBlocked)} else null,
-                        revalidateRetained=if(item.mediaType==MediaType.AUDIO && !item.isPrivate)({ previous->
-                            previous.retainPublicAudio(viewerRows,fileStatuses){row->
+                        revalidateRetained=if((item.mediaType==MediaType.AUDIO && !item.isPrivate) || retainPublicVisual)({ previous->
+                            val allowed: (com.domenota.medialoader.core.database.DownloadEntity) -> Boolean = { row ->
                                 canOpenFolderMedia(row,visibilityScope) && row.id !in collectionBlocked &&
                                     com.domenota.medialoader.data.playback.PublicMediaIdentity.uriKeys(row.savedUri.orEmpty()).none(collectionBlocked::contains)
                             }
+                            if (retainPublicVisual) previous.retainPublicVisual(viewerRows,fileStatuses,allowed)
+                            else previous.retainPublicAudio(viewerRows,fileStatuses,allowed)
                         }) else null,
                     ) {
                         com.domenota.medialoader.core.logging.DetailedPerformance.measure(com.domenota.medialoader.core.logging.PerfWork.VIEWER_QUEUE){

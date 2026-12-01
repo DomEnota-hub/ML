@@ -1,11 +1,41 @@
 package com.domenota.medialoader.ui.screens.gallery
 
 import com.domenota.medialoader.core.database.DownloadEntity
+import com.domenota.medialoader.core.model.DownloadState
+import com.domenota.medialoader.core.model.MediaType
 import com.domenota.medialoader.data.playback.GridMediaQueue
 import com.domenota.medialoader.data.library.LibraryMediaRef
 import com.domenota.medialoader.data.library.UnifiedMediaLibrary
 
 object GalleryViewerState {
+    /** A selection is the admitted locator, not a mutable pager index. */
+    data class Selection(val id: String, val uri: String?, val privateMedia: Boolean, val type: MediaType) {
+        fun matches(row: DownloadEntity): Boolean =
+            id == row.id && !uri.isNullOrBlank() && uri == row.savedUri &&
+                privateMedia == row.isPrivate && type == row.mediaType && type != MediaType.AUDIO &&
+                !row.hidden && row.state == DownloadState.COMPLETED
+        fun resolve(rows: List<DownloadEntity>): DownloadEntity? = rows.singleOrNull(::matches)
+        companion object {
+            fun of(row: DownloadEntity) = Selection(row.id, row.savedUri, row.isPrivate, row.mediaType)
+        }
+    }
+
+    /** A changed locator under an existing ID is not a deletion or a new selection. */
+    fun rebindSelection(requested: Selection, accepted: Selection?, previousIds: List<String>,
+        rows: List<DownloadEntity>, allowNeighborOnRemoval: Boolean): DownloadEntity? {
+        val selected = accepted ?: requested
+        selected.resolve(rows)?.let { return it }
+        if (accepted == null || !allowNeighborOnRemoval || rows.any { it.id == selected.id }) return null
+        val next = neighbor(selected.id, previousIds, rows.mapTo(hashSetOf()) { it.id })
+        return rows.singleOrNull { it.id == next }?.takeIf { Selection.of(it).matches(it) }
+    }
+
+    /** While a new queue is measured, retain only the previously selected exact source. */
+    fun canPresentSelectedVideo(selected: Selection?, row: DownloadEntity, synchronized: Boolean,
+        page: Int, settledPage: Int, dragging: Boolean): Boolean =
+        selected?.matches(row) == true && row.mediaType == MediaType.VIDEO &&
+            (!synchronized || canCreateVideo(page, settledPage, dragging))
+
     /** Transient identity of the viewer that explicitly requested deletion. */
     data class DeletionOrigin(val entryId: String, val mediaId: String, val uri: String) {
         fun matches(currentEntry: String, currentId: String?, expectedUri: String?): Boolean =
@@ -67,22 +97,6 @@ object GalleryViewerState {
         return snapshot.drop((index + 1).coerceAtLeast(0)).firstOrNull { it in available }
             ?: snapshot.take(index.coerceAtLeast(0)).lastOrNull { it in available }
     }
-    /** Preserve a still-authorized video across a *routine* reorder of other
-     * gallery rows. The caller owns the permission/privacy gate and supplies
-     * only its current authorized queue. A changed URI, ID, privacy class,
-     * visibility or pager index must dispose the old video immediately. */
-    fun canRetainCurrentVideoOnQueueRebind(
-        acceptedId: String?, acceptedUri: String?, acceptedPrivate: Boolean,
-        page: Int, currentQueue: List<DownloadEntity>,
-    ): Boolean {
-        if (acceptedId.isNullOrBlank() || acceptedUri.isNullOrBlank()) return false
-        val row = currentQueue.getOrNull(page) ?: return false
-        return row.id == acceptedId && row.savedUri == acceptedUri &&
-            row.mediaType == com.domenota.medialoader.core.model.MediaType.VIDEO &&
-            row.isPrivate == acceptedPrivate && !row.hidden &&
-            row.state == com.domenota.medialoader.core.model.DownloadState.COMPLETED
-    }
-
     /** A tentative finger drag must not destroy/recreate the same playing video.
      * Release only after the pager settles on a different exact page; the
      * caller still gates the actual file against the current authorized queue. */
