@@ -61,6 +61,7 @@ import androidx.compose.material.icons.rounded.Cookie
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.ColorLens
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.PanTool
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material.icons.rounded.MenuBook
@@ -743,7 +744,7 @@ fun SettingsScreen(
     if (instagramModeDialog) SettingsChoiceDialog(
         title = "Режим загрузки", selected = automaticInstagram,
         options = listOf(
-            SettingsChoice(false,"Ручной","Instagram и YouTube: выбор перед загрузкой",Icons.Rounded.Tune),
+            SettingsChoice(false,"Ручной","Instagram и YouTube: выбор перед загрузкой",Icons.Rounded.PanTool),
             SettingsChoice(true,"Автоматический","Instagram: фото и видео без извлечения музыки. YouTube: видео в приоритетном качестве.",Icons.Rounded.Bolt),
         ), onDismiss = { instagramModeDialog = false },
     ) { automatic ->
