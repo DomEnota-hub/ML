@@ -207,8 +207,8 @@ internal fun TrackLyricsSheet(
                 } else {
                     candidates=result.hits.filter{it.lyrics!=null}
                     message=if(candidates.isEmpty())"Текст не найден" else null
-                        if(candidates.isNotEmpty())settingsOpen=true
-                    }
+                    if(candidates.isNotEmpty())settingsOpen=true
+                }
             }
             is LyricsLookup.RetryLater -> message="LRCLIB временно ограничил запросы. Повтор через ${result.seconds} с или позже."
             LyricsLookup.Unavailable -> message="LRCLIB временно недоступен"
