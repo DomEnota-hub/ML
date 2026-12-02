@@ -5962,6 +5962,10 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.data.playback.AudioQueuePlaybackTest#ordinaryOpenAndPreviewPreserveNativeShuffleAcrossOrderedSources": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.data.playback.AudioQueuePlaybackTest#playlistShuffleStartsAtTraversalHeadAndResetPreservesPosition": {
     "skipped": false,
     "failed": false

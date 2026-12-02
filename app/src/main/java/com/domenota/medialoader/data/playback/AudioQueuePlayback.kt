@@ -249,11 +249,8 @@ internal object AudioQueuePlayback {
             toggle(player, permit)
         } else {
             nextBatches.remove(player)
-            val orderedSource=public[index].mediaMetadata.extras?.let{extras->
-                extras.getString(AudioPlaybackMetadata.PLAYLIST_ID)!=null||
-                    extras.getString(AudioPlaybackMetadata.RESUME_CONTEXT)?.startsWith("folder:")==true
-            }==true
-            if(orderedSource&&player.shuffleModeEnabled)player.shuffleModeEnabled=false
+            // Selecting a track is not an explicit reset of the player's
+            // random playback mode. Source order/reset actions stay separate.
             selectQueue(player,public,index)
             player.play()
         }

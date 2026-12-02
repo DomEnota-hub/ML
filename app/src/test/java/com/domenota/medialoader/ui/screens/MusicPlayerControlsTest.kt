@@ -169,6 +169,12 @@ class MusicPlayerControlsTest {
             } }
             compose.onNodeWithContentDescription("Перемешать").performClick()
             assertTrue(player.shuffleModeEnabled)
+            // Even before the next listener-driven recomposition, a second
+            // explicit press must toggle the live session, not a stale UI value.
+            compose.onNodeWithContentDescription("Перемешать").performClick()
+            assertFalse(player.shuffleModeEnabled)
+            compose.onNodeWithContentDescription("Перемешать").performClick()
+            assertTrue(player.shuffleModeEnabled)
             compose.onNodeWithContentDescription("Повтор выключен").performClick()
             assertEquals(Player.REPEAT_MODE_ALL, player.repeatMode)
             compose.onNodeWithContentDescription("Эквалайзер").performScrollTo().performClick()

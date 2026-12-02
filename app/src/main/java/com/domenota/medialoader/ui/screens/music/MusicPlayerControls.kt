@@ -102,7 +102,7 @@ internal fun MusicPlayerControls(
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 15.dp), horizontalArrangement = Arrangement.SpaceAround,
             verticalAlignment = Alignment.CenterVertically) {
-            IconButton({ player?.shuffleModeEnabled = !shuffle }, enabled = player != null) {
+            IconButton({ player?.let { it.shuffleModeEnabled = !it.shuffleModeEnabled } }, enabled = player != null) {
                 Icon(Icons.Rounded.Shuffle, "Перемешать", tint = if (shuffle) musicPlaybackAccent else MaterialTheme.colorScheme.onSurfaceVariant)
             }
             IconButton({ player?.let{com.domenota.medialoader.data.playback.AudioQueuePlayback.step(it,false)} }, enabled = player!=null && player.mediaItemCount>0) { Icon(Icons.Rounded.SkipPrevious, "Предыдущий трек") }
