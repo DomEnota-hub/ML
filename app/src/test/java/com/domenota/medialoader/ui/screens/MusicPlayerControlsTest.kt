@@ -8,6 +8,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.unit.dp
 import com.domenota.medialoader.ui.screens.music.LyricsExpandablePanel
+import com.domenota.medialoader.ui.screens.music.LyricsLookupProgress
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.SemanticsProperties
 import com.domenota.medialoader.ui.screens.music.PlainLyricsList
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
@@ -92,6 +95,25 @@ class MusicPlayerControlsTest {
         compose.runOnIdle { track=track.copy(id="c", sourceAudioTitle="Short again") }
         title.assertHasNoClickAction()
         assertEquals(collapsed, titleHeight(), 1f)
+    }
+
+    @Test fun lyricsLookupUsesIndeterminateThemedScannerAndDisappearsWhenDone() {
+        var searching by mutableStateOf(true)
+        compose.setContent { MaterialTheme {
+            LyricsExpandablePanel({}, {}) {
+                Column(Modifier.fillMaxSize()) {
+                    Text("Текст песни")
+                    if(searching) LyricsLookupProgress()
+                }
+            }
+        } }
+        val scanner=compose.onNodeWithTag("music-sync-motion")
+        scanner.assertIsDisplayed().assert(SemanticsMatcher.expectValue(
+            SemanticsProperties.ProgressBarRangeInfo,ProgressBarRangeInfo.Indeterminate))
+        compose.onNodeWithText("Текст песни").assertIsDisplayed()
+        compose.runOnIdle{searching=false}
+        scanner.assertDoesNotExist()
+        compose.onNodeWithText("Текст песни").assertIsDisplayed()
     }
 
     @Test fun plainLyricsCanScrollToLastLineInBothPanelHeights() {

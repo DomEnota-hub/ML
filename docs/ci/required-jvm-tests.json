@@ -5254,15 +5254,15 @@
     "skipped": false,
     "failed": false
   },
-  "com.domenota.medialoader.data.library.GalleryOcrIndexTest#preparedInputsKeepPhotoIdentityAcrossUnrelatedRefreshes": {
-    "skipped": false,
-    "failed": false
-  },
   "com.domenota.medialoader.data.library.GalleryOcrIndexTest#privateMovePurgeRemovesPersistentIndexBeforeReuse": {
     "skipped": false,
     "failed": false
   },
   "com.domenota.medialoader.data.library.GalleryOcrIndexTest#privateMoveRetainsUnrelatedOcrAndPurgesEveryPhysicalAlias": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.library.GalleryOcrIndexTest#preparedInputsKeepPhotoIdentityAcrossUnrelatedRefreshes": {
     "skipped": false,
     "failed": false
   },
@@ -9971,6 +9971,10 @@
     "failed": false
   },
   "com.domenota.medialoader.ui.screens.MusicPlayerControlsTest#bookmarksUseHeaderToggleAndCloseOnTrackChange": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.screens.MusicPlayerControlsTest#lyricsLookupUsesIndeterminateThemedScannerAndDisappearsWhenDone": {
     "skipped": false,
     "failed": false
   },

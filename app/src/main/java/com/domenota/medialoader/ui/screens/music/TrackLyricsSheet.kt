@@ -41,6 +41,7 @@ import com.domenota.medialoader.data.library.LibraryMediaRef
 import com.domenota.medialoader.data.playback.*
 import com.domenota.medialoader.data.storage.HistoricalRecoverySignals
 import com.domenota.medialoader.ui.components.InAppNoticeHost
+import com.domenota.medialoader.ui.components.MusicSyncProgress
 import com.domenota.medialoader.ui.theme.musicPlaybackAccent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -139,6 +140,12 @@ internal fun PlainLyricsList(lines:List<String>,state:LazyListState,modifier:Mod
         contentPadding=PaddingValues(top=4.dp,bottom=24.dp),userScrollEnabled=true) {
         itemsIndexed(lines){_,line->Text(line,Modifier.fillMaxWidth().padding(vertical=3.dp),style=MaterialTheme.typography.bodyLarge)}
     }
+}
+
+@Composable
+internal fun LyricsLookupProgress() {
+    // Unknown duration: use the existing themed scanner, not a fake progress bar.
+    MusicSyncProgress(modifier=Modifier.height(44.dp),accent=musicPlaybackAccent)
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -278,7 +285,7 @@ internal fun TrackLyricsSheet(
                     Icon(Icons.Rounded.Settings,"Настройки текста")
                     }
             }
-            if(loading || busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if(loading || busy) LyricsLookupProgress()
             if(settingsOpen) {
                 // One scrolling page; no song lines or nested scrolling in settings.
                 LazyColumn(state=settingsListState,modifier=Modifier.fillMaxWidth().weight(1f),
