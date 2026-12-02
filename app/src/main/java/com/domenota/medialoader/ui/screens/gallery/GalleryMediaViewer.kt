@@ -117,7 +117,8 @@ internal fun GalleryMediaViewer(
     val playbackOwnsPager = playbackOwner != null && playbackOwner == settledSource
     var landscape by rememberSaveable(current.id) { mutableStateOf(false) }
     var audioTrackCount by remember(current.id, current.savedUri) { mutableIntStateOf(0) }
-    var menu by remember(current.id) { mutableStateOf(false) }
+    val notesInScope = !privateMode && !current.isPrivate && !current.hidden && notes != null
+    var menu by remember(selection, currentAuthorized, privateMode, notesInScope) { mutableStateOf(false) }
     var wallpaperChoice by remember(current.id) { mutableStateOf(false) }
     var photoTool by remember(current.id) { mutableStateOf<String?>(null) }
     var loopVideo by rememberSaveable(current.id) { mutableStateOf(false) }
@@ -127,9 +128,14 @@ internal fun GalleryMediaViewer(
     var playerCommandSeq by remember(current.id) { mutableIntStateOf(0) }
     var songSearch by remember(current.id) { mutableStateOf(false) }
     var info by remember(current.id) { mutableStateOf(false) }
-    var noteOpen by remember(current.id,current.savedUri) { mutableStateOf(false) }
-    val currentNoteRef = if (currentAuthorized && !privateMode && !current.isPrivate && !current.hidden && notes?.addressKey != null)
+    var noteOpen by remember(selection, currentAuthorized, privateMode, notesInScope) { mutableStateOf(false) }
+    val currentNoteRef = if (currentAuthorized && notesInScope && notes?.addressKey != null)
         noteRef(current) else null
+    val liveNoteRef by rememberUpdatedState(currentNoteRef)
+    val liveAudioTrackCount by rememberUpdatedState(audioTrackCount)
+    val liveSelection by rememberUpdatedState(selection)
+    val menuSelection = selection
+    val liveAuthorized by rememberUpdatedState(currentAuthorized)
     LaunchedEffect(currentNoteRef, notes?.addressKey) { if (currentNoteRef == null) noteOpen = false }
     if (noteOpen && currentNoteRef != null && notes != null) {
         com.domenota.medialoader.ui.screens.organization.MediaPassportNoteDialog(currentNoteRef,notes) { noteOpen = false }
@@ -419,9 +425,17 @@ internal fun GalleryMediaViewer(
             allowPrivate = !privateMode && current.providerId != "device",
             audioTrackCount = audioTrackCount,
             allowNotes = currentNoteRef != null,
+            showNotes = notesInScope,
             onDismiss = { menu = false },
-            onSpeed = { selected -> videoSpeed = selected; menu = false },
-            onAction = { action ->
+            onSpeed = { selected ->
+                if (liveAuthorized && liveSelection == menuSelection && menuSelection?.resolve(liveQueue) != null) {
+                    videoSpeed = selected; menu = false
+                }
+            },
+            onAction = action@{ action ->
+                if (!liveAuthorized || liveSelection != menuSelection || menuSelection?.resolve(liveQueue) == null) return@action
+                if (action == "notes" && liveNoteRef == null) return@action
+                if (action == "tracks" && !com.domenota.medialoader.ui.screens.GalleryAudioTrackPolicy.showSelector(liveAudioTrackCount)) return@action
                 if (action == "loop") {
                     loopVideo = !loopVideo
                 } else {
@@ -438,7 +452,7 @@ internal fun GalleryMediaViewer(
                         "album" -> chooseFolder = true
                         "wallpaper" -> wallpaperChoice = true
                         "info" -> info = true
-                        "notes" -> if (currentNoteRef != null) noteOpen = true
+                        "notes" -> if (liveNoteRef != null) noteOpen = true
                         "ocr", "cutout", "watermark" -> photoTool = action
                         "edit" -> onEdit(current)
                         "cast" -> mutate { galleryCast(context, current) }

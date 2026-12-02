@@ -25,6 +25,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.draw.alpha
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -262,6 +266,36 @@ internal fun galleryV10SubmenuTop(anchor: androidx.compose.ui.unit.Dp, viewport:
     return (anchor - 8.dp).coerceIn(8.dp, freeEnd)
 }
 
+/** A continuous loss has a visual grace period; this state never grants action access. */
+internal data class GalleryMenuAvailability(
+    val retained: Boolean,
+    val lossStartedMs: Long? = null,
+) {
+    fun observe(available: Boolean, nowMs: Long): GalleryMenuAvailability = when {
+        available -> GalleryMenuAvailability(true)
+        !retained -> this
+        lossStartedMs == null -> copy(lossStartedMs = nowMs)
+        nowMs - lossStartedMs >= 1000L -> GalleryMenuAvailability(false)
+        else -> this
+    }
+
+    fun remainingMs(nowMs: Long): Long =
+        lossStartedMs?.let { (1000L - (nowMs - it)).coerceAtLeast(0L) } ?: 0L
+}
+
+@Composable
+private fun rememberGalleryMenuVisualAvailability(available: Boolean): Boolean {
+    var gate by remember { mutableStateOf(GalleryMenuAvailability(available)) }
+    LaunchedEffect(available) {
+        gate = gate.observe(available, android.os.SystemClock.elapsedRealtime())
+        while (!available && gate.retained) {
+            delay(gate.remainingMs(android.os.SystemClock.elapsedRealtime()).coerceAtLeast(1L))
+            gate = gate.observe(false, android.os.SystemClock.elapsedRealtime())
+        }
+    }
+    return available || gate.retained
+}
+
 /** Actual actions are supplied by the hosting screen; this popup never silently simulates them. */
 @Composable
 internal fun GalleryV10Popup(
@@ -274,7 +308,14 @@ internal fun GalleryV10Popup(
     onAction: (String) -> Unit,
     onSpeed: (Float) -> Unit,
     allowNotes: Boolean = false,
+    showNotes: Boolean = allowNotes,
 ) {
+    val trackAvailable = com.domenota.medialoader.ui.screens.GalleryAudioTrackPolicy.showSelector(audioTrackCount)
+    val notesVisual = rememberGalleryMenuVisualAvailability(allowNotes && showNotes)
+    val tracksVisual = rememberGalleryMenuVisualAvailability(trackAvailable)
+    val liveNotes by rememberUpdatedState(allowNotes && showNotes)
+    val liveTracks by rememberUpdatedState(trackAvailable)
+    val liveAction by rememberUpdatedState(onAction)
     var secondary by remember(isPhoto) { mutableStateOf<String?>(null) }
     val anchorPositions = remember(isPhoto) { mutableStateMapOf<String, Float>() }
     var rootTopPx by remember { mutableStateOf(0f) }
@@ -287,7 +328,7 @@ internal fun GalleryV10Popup(
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .55f)).clickable(onClick = onDismiss))
         val menuWidth = minOf(287.dp, maxWidth - 32.dp)
         val bodyHeight = maxHeight * .65f
-        val menuRows = (if (isPhoto) v10PhotoRows else v10VideoRows).filter { (allowPrivate || it.id != "private") && (allowNotes || it.id != "notes") && (it.id != "tracks" || com.domenota.medialoader.ui.screens.GalleryAudioTrackPolicy.showSelector(audioTrackCount)) }
+        val menuRows = (if (isPhoto) v10PhotoRows else v10VideoRows).filter { (allowPrivate || it.id != "private") && (showNotes || it.id != "notes") }
         Column(
             modifier = Modifier.align(Alignment.TopEnd).offset(x = (-16).dp, y = maxHeight * .23f)
                 .width(menuWidth).heightIn(max = bodyHeight).clip(RoundedCornerShape(17.dp))
@@ -300,15 +341,23 @@ internal fun GalleryV10Popup(
                     Box(Modifier.fillMaxWidth().padding(horizontal = 18.dp).height(1.dp).background(Color(0x66666666)))
                     Spacer(Modifier.height(10.dp))
                 } else {
+                    val visualEnabled = when (row.id) {
+                        "notes" -> notesVisual
+                        "tracks" -> tracksVisual
+                        else -> true
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth().heightIn(min = 55.dp)
+                            .alpha(if (visualEnabled) 1f else .38f)
                             .onGloballyPositioned { coordinates ->
                                 if (row.hasSub) anchorPositions[row.id] = coordinates.positionInRoot().y - rootTopPx
                             }
-                            .clickable {
+                            .clickable(enabled = visualEnabled) {
                                 when (row.id) {
                                     "extract", "speed" -> secondary = row.id
-                                    else -> onAction(row.id)
+                                    "notes" -> if (liveNotes) liveAction(row.id)
+                                    "tracks" -> if (liveTracks) liveAction(row.id)
+                                    else -> liveAction(row.id)
                                 }
                             }
                             .padding(horizontal = 18.dp, vertical = 9.dp),
