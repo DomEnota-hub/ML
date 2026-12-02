@@ -61,7 +61,7 @@ internal fun ResumeMusicScreen(sessions:List<ResolvedResumeQueue>,rows:Map<Strin
         scope.launch {
             try {action();selected=emptySet();problem=null}
             catch(e:CancellationException){throw e}
-            catch(_:Exception){problem="Не удалось сохранить очередь. Открой очередь заново и повтори."}
+            catch(_:Exception){problem="Не удалось сохранить очередь. Требуется повторное открытие очереди."}
             finally {busy=false}
         }
     }

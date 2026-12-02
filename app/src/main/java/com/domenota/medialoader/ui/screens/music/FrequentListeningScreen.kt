@@ -110,7 +110,7 @@ internal fun FrequentListeningScreen(selection: ListeningSelection, rows: Map<St
                 }
                 com.domenota.medialoader.ui.components.LibraryRefreshIndicator(loading,Modifier.padding(horizontal=17.dp))
                 (operationError ?: error)?.let { Text(it,Modifier.padding(17.dp),color=MaterialTheme.colorScheme.error) }
-                if (!loading && ids.isEmpty()) Text("Здесь появятся треки, которые ты прослушал не менее двух раз за выбранный период. Статистика собирается с момента обновления ML.",
+                if (!loading && ids.isEmpty()) Text("Треки с двумя и более прослушиваниями за период. Статистика с момента обновления ML.",
                     Modifier.padding(17.dp),color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
             items(ranked,key={it.trackId}) { entry ->

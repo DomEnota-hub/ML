@@ -199,7 +199,7 @@ fun MuzmoSearchDialog(
                                 val data = decodeMuzmoJs(raw)
                                 if (data == null) {
                                     searching = false
-                                    problem = "Не удалось получить результаты поиска. Попробуй ещё раз."
+                                    problem = "Не удалось получить результаты поиска"
                                     AppLog.w("Muzmo", "DOM probe returned unreadable JSON · op=$operationId · searchId=$id")
                                     return@evaluateJavascript
                                 }
@@ -252,7 +252,7 @@ fun MuzmoSearchDialog(
                                     settledEmptyScans = if (ready == "complete") settledEmptyScans + 1 else 0
                                     if (MuzmoDomProbePolicy.exhausted(ready, settledEmptyScans, links > 0)) {
                                         searching = false
-                                        problem = "Не удалось получить результаты поиска. Попробуй ещё раз."
+                                        problem = "Не удалось получить результаты поиска"
                                         AppLog.w("Muzmo", "Settled search DOM has no usable rows · op=$operationId · searchId=$id · links=$links · scans=$settledEmptyScans")
                                     } else {
                                         AppLog.verboseSampled("Muzmo", "search-awaiting:$id",

@@ -941,7 +941,7 @@ private fun PhotoWorkspaceTools(
                             },label={Text("Круг")})
                     } else Text(
                         if (cropTool == "rotate") "Поворот: " + edit.rotation + "°"
-                        else "Нажми инструмент ещё раз для отражения",
+                        else "Повторное нажатие — отражение",
                         fontSize = 13.sp, color = Color.LightGray)
                 }
                 PhotoWorkspaceTab.LEVELS -> {

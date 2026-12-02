@@ -768,7 +768,7 @@ fun SettingsScreen(
                 Spacer(Modifier.height(8.dp))
                 SettingRow(
                     Icons.Rounded.Cookie, "Cookies YouTube (резерв)",
-                    if (hasYouTubeCookies) "Сессия есть · нажми, чтобы заменить"
+                    if (hasYouTubeCookies) "Сессия сохранена"
                     else "Импорт файла, если вход не сработал",
                     onClick = {
                         spareAuthorizationDialog = false

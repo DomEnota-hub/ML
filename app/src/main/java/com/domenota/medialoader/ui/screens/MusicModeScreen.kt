@@ -909,7 +909,6 @@ internal fun MusicModeScreen(
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             val minutes = browseRows.value.playlistMinutes
                             Text(RussianCounts.tracks(playlist.trackIds.size) + if (minutes > 0) ", $minutes минут" else "", fontSize = 13.sp)
-                            Text("Музыка для тебя", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         if(playlistShuffleOrder!=null)IconButton(::restorePlaylistOrder,enabled=!playlistPlayBusy&&selectedPublicIds.isEmpty()&&browse.usable&&browseRows.usable,
                             modifier=Modifier.size(40.dp).semantics{contentDescription="Восстановить исходный порядок"}){
@@ -1016,7 +1015,7 @@ internal fun MusicModeScreen(
         dismissButton = { TextButton({ deleteTarget = null }, enabled = !busy) { Text("Отмена") } }) }
     addTrack?.let { id -> AlertDialog(onDismissRequest = { addTrack = null }, title = { Text("Добавить в плейлист") },
         text = { Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
-            if (playlists.isEmpty()) Text("Сначала создай плейлист")
+            if (playlists.isEmpty()) Text("Нет плейлистов")
             playlists.forEach { entry -> TextButton(enabled = !busy && id !in entry.trackIds, onClick = { mutate { onAddTracks(entry.id, listOf(id)); addTrack = null } }) { Text(entry.name) } }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         } }, confirmButton = { TextButton({ addTrack = null }) { Text("Закрыть") } }) }

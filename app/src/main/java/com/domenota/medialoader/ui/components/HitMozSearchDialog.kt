@@ -408,7 +408,7 @@ fun HitMozSearchDialog(
             } else {
                 loading = false
                 appendResults = false
-                loadError = "Не удалось получить результаты от музыкального сервиса. Повтори запрос."
+                loadError = "Не удалось получить результаты поиска"
                 AppLog.w("HitMoz", "No usable search results from browser or HTTP fallback · revision=$revision")
             }
         }
@@ -641,7 +641,7 @@ fun HitMozSearchDialog(
                         loading = false
                         searchRevision += 1
                         extractionRevision = -1
-                        loadError = "Не удалось загрузить результаты поиска."
+                        loadError = "Не удалось загрузить результаты поиска"
                         AppLog.e("HitMoz", "Hidden WebView error: ${error.errorCode}")
                     }
                 }

@@ -76,8 +76,6 @@ internal fun PlaylistTracksScreen(
                     LibrarySourceSelector(source, onSource)
                     OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth().padding(vertical = 8.dp), singleLine = true,
                         placeholder = { Text("Название или исполнитель", fontSize = 13.sp) }, shape = RoundedCornerShape(12.dp))
-                    Text("Нажми на трек, чтобы послушать. На +, чтобы выбрать.", Modifier.padding(bottom = 12.dp),
-                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     com.domenota.medialoader.ui.components.LibraryRefreshIndicator(loading)
                     if (source == LibrarySource.PHONE && message != null) {
                         Text(message, fontSize = 12.sp)
