@@ -33,7 +33,7 @@ internal fun PrivateMoveProgressDialog(progress: StateFlow<PrivateMoveProgress>)
     var visible by remember(status.run) { mutableStateOf(false) }
     var details by remember(status.run) { mutableStateOf(false) }
     LaunchedEffect(status.run) { delay(300); visible = true }
-    val showProgress = visible && status.total > 0 && status.processed < status.total
+    val showProgress = visible && status.total > 0 && (status.processed < status.total || status.currentCompleted)
     DisposableEffect(Unit) {
         AppLog.d("Navigation", "PRIVATE_MOVE_SHIELD mounted=true")
         onDispose { AppLog.d("Navigation", "PRIVATE_MOVE_SHIELD mounted=false") }
@@ -59,7 +59,7 @@ internal fun PrivateMoveProgressDialog(progress: StateFlow<PrivateMoveProgress>)
                     Text(if (status.failed == 0) "уже перенесено" else "обработано", style = MaterialTheme.typography.bodySmall)
                 }
                 LinearProgressIndicator(progress = { if (status.total == 0) 0f else (status.processed.toFloat() / status.total).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp))
-                Text(privateMovePhaseLabel(status.phase), style = MaterialTheme.typography.titleMedium)
+                Text(if (status.currentCompleted) "Файл перенесён" else privateMovePhaseLabel(status.phase), style = MaterialTheme.typography.titleMedium)
                 if (status.current > 0) Text("Текущий файл · ${status.current} из ${status.total}", style = MaterialTheme.typography.bodySmall)
                 if (status.failed > 0) Text("Ошибок: ${status.failed}", color = MaterialTheme.colorScheme.error)
                 TextButton({ details = !details }, contentPadding = PaddingValues(0.dp)) {
@@ -67,11 +67,11 @@ internal fun PrivateMoveProgressDialog(progress: StateFlow<PrivateMoveProgress>)
                     Icon(if (details) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown, null)
                 }
                 if (details) {
-                    val copied = status.phase.ordinal >= PrivateMovePhase.VERIFY.ordinal
-                    val verified = status.phase.ordinal >= PrivateMovePhase.PRIVACY.ordinal
+                    val copied = status.currentCompleted || status.phase.ordinal >= PrivateMovePhase.VERIFY.ordinal
+                    val verified = status.currentCompleted || status.phase.ordinal >= PrivateMovePhase.PRIVACY.ordinal
                     PrivateMoveStep("Копия файла сохранена", copied)
                     PrivateMoveStep("Проверяем целостность копии", verified)
-                    PrivateMoveStep("Удаление из общего доступа", false)
+                    PrivateMoveStep("Удаление из общего доступа", status.currentCompleted)
                 }
             }
         }
@@ -81,7 +81,8 @@ internal fun PrivateMoveProgressDialog(progress: StateFlow<PrivateMoveProgress>)
 @Composable
 private fun PrivateMoveStep(label: String, done: Boolean) {
     Row(Modifier.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Icon(if (done) Icons.Rounded.Check else Icons.Rounded.RadioButtonUnchecked, null, Modifier.size(18.dp),
+        Icon(if (done) Icons.Rounded.Check else Icons.Rounded.RadioButtonUnchecked,
+            if (done) "Выполнено: $label" else "Не завершено: $label", Modifier.size(18.dp),
             tint = if (done) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
         Text(label, style = MaterialTheme.typography.bodySmall)
     }

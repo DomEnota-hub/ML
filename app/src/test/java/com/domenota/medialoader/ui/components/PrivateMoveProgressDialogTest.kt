@@ -42,10 +42,13 @@ class PrivateMoveProgressDialogTest {
         compose.onNodeWithText("Что происходит").performClick()
         compose.mainClock.advanceTimeByFrame()
         compose.onNodeWithText("Копия файла сохранена").assertExists()
-        compose.runOnIdle { progress.value = progress.value.copy(processed = 8) }
+        compose.runOnIdle { progress.value = progress.value.copy(processed = 7, current = 8, phase = PrivateMovePhase.DELETE) }
         compose.mainClock.advanceTimeByFrame()
-        compose.onNodeWithTag("private-move-progress").assertDoesNotExist()
-        compose.onNodeWithTag("private-move-input-shield").assertExists()
+        compose.onNodeWithContentDescription("Не завершено: Удаление из общего доступа").assertExists()
+        compose.runOnIdle { progress.value = progress.value.copy(processed = 8, currentCompleted = true) }
+        compose.mainClock.advanceTimeByFrame()
+        compose.onNodeWithContentDescription("Выполнено: Удаление из общего доступа").assertExists()
+        compose.onNodeWithTag("private-move-progress").assertExists()
         compose.runOnIdle { busy = false }
         compose.mainClock.advanceTimeByFrame()
         compose.onNodeWithTag("private-move-progress").assertDoesNotExist()

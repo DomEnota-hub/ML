@@ -49,18 +49,18 @@ class PrivateMoveSession(private val scope: CoroutineScope,
                 runBatch {
                     result = runFileBatch(targets) { id ->
                         currentId=id
-                        mutableProgress.update { it.copy(current = it.processed + 1) }
+                        mutableProgress.update { it.copy(current = it.processed + 1, phase = PrivateMovePhase.WAITING, currentCompleted = false) }
                         enter(PrivateMovePhase.WAITING)
                         try {
                             move(id, ::enter)
-                            mutableProgress.update { it.copy(processed = it.processed + 1) }
+                            mutableProgress.update { it.copy(processed = it.processed + 1, currentCompleted = true) }
                         } catch (cancelled: CancellationException) {
                             privateDiagnosticSession.technical(operation,"CANCELLED","id=$id phase=$phase",cancelled)
                             throw cancelled
                         }
                         catch (error: Exception) {
                             privateDiagnosticSession.technical(operation,"FILE_ERROR","id=$id phase=$phase",error)
-                            mutableProgress.update { it.copy(processed = it.processed + 1, failed = it.failed + 1) }
+                            mutableProgress.update { it.copy(processed = it.processed + 1, failed = it.failed + 1, currentCompleted = false) }
                             throw error
                         }
                     }
