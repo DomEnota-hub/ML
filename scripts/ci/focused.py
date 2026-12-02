@@ -38,7 +38,8 @@ PROFILES['media'] = ' '.join(dict.fromkeys(
        'ui.components.DeleteConfirmationTest', 'ui.model.ExclusiveFilterClickTest',
        'ui.screens.PlaylistTracksScreenTest', 'ui.screens.PhotoEditorStageOneUiTest',
        'data.editor.PhotoEditorIntegratedRegressionTest', 'ui.components.HitMozSearchPageGateTest',
-       'ui.components.HitMozSelectionGuardTest', 'ui.components.MuzmoDomProbePolicyTest']))
+       'ui.components.HitMozSelectionGuardTest', 'ui.components.MuzmoDomProbePolicyTest',
+       'ui.components.ProgressivePreviewTest']))
 RISK_LINT = {'archive', 'privacy', 'storage', 'media'}
 GUARDED_PROFILES = {'archive', 'privacy', 'storage', 'library', 'navigation', 'playback', 'collections', 'media'}
 DEVICE_COMPILE_PROFILES = {'archive', 'privacy', 'storage', 'editors', 'media'}
