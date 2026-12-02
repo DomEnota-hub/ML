@@ -310,7 +310,11 @@ fun BackgroundAudioPlayer(
         val lyricIdentity = durationState.identity
         var artistCredit by remember(lyricIdentity, bookmarkPermissionEpoch) { mutableStateOf<String?>(null) }
         var lyricsOpen by remember(lyricIdentity, bookmarkPermissionEpoch, blockedIdentities) { mutableStateOf(false) }
+        var playlistOpen by remember(lyricIdentity, bookmarkPermissionEpoch, blockedIdentities) { mutableStateOf(false) }
         val blocked = privateSession || currentItem.id in blockedIdentities || currentIdentityKeys.any(blockedIdentities::contains)
+        val playlistAvailable = !blocked && lyricIdentity?.uri != null && lyricIdentity.uri == currentItem.savedUri &&
+            !currentItem.isPrivate && !currentItem.hidden && controller!=null && onBookmarkRef!=null &&
+            (onAddArtistTracks!=null || onSaveQueue!=null)
         if (blocked) Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             Text("Воспроизведение в «Личном»")
             TextButton(onBack) { Text("Назад") }
@@ -326,7 +330,8 @@ fun BackgroundAudioPlayer(
                 }) else null,
                 onLyrics = if (onBookmarkRef != null && controller != null && lyricIdentity != null &&
                     !currentItem.isPrivate && !currentItem.hidden) ({ lyricsOpen = true }) else null,
-                onArtist = if (onEnqueueArtistTracks != null && metadataLookup.isNotEmpty() && !audioArtist(currentItem).isNullOrBlank()) ({ artistCredit = audioArtist(currentItem) }) else null)
+                onArtist = if (onEnqueueArtistTracks != null && metadataLookup.isNotEmpty() && !audioArtist(currentItem).isNullOrBlank()) ({ artistCredit = audioArtist(currentItem) }) else null,
+                onPlaylist = if(playlistAvailable) ({playlistOpen=true}) else null)
         }
         if (artistCredit != null && !blocked) {
             com.domenota.medialoader.ui.screens.music.ArtistTracksSheet(
@@ -346,6 +351,38 @@ fun BackgroundAudioPlayer(
                 controller, lyricIdentity, positionMs, durationMs, seekAvailable,
                 blockedIdentities, bookmarkPermissionEpoch, onBookmarkRef,
                 onDismiss = { lyricsOpen = false })
+        }
+        if(playlistOpen && playlistAvailable) {
+            val active = requireNotNull(controller)
+            val identity = requireNotNull(lyricIdentity)
+            val target = currentItem
+            val resolve = requireNotNull(onBookmarkRef)
+            suspend fun verifiedTarget(): Pair<MediaItem,DownloadEntity> {
+                com.domenota.medialoader.data.storage.HistoricalRecoverySignals.requireIdle()
+                fun current(): MediaItem {
+                    val media=checkNotNull(active.currentMediaItem)
+                    check(AudioPlaybackMetadata.durationIdentity(media)==identity &&
+                        !com.domenota.medialoader.data.playback.PrivatePlaybackPolicy.blocked(media,false,blockedIdentities) &&
+                        !com.domenota.medialoader.data.playback.PrivatePlaybackPolicy.blocked(media,false,
+                            com.domenota.medialoader.data.library.DuplicatePrivacyGuard.currentBlockedKeys()))
+                    return media
+                }
+                val media=current()
+                val ref=checkNotNull(resolve(media))
+                check(ref.item.savedUri==target.savedUri && !ref.item.isPrivate && !ref.item.hidden &&
+                    ref.item.mediaType==com.domenota.medialoader.core.model.MediaType.AUDIO)
+                current()
+                return media to ref.item.copy(id=ref.key)
+            }
+            com.domenota.medialoader.ui.screens.music.TrackPlaylistSheet(
+                artistPlaylists,currentIdentityKeys+target.id+identity.id+requireNotNull(identity.uri),
+                onAdd=onAddArtistTracks?.let { add -> { playlistId ->
+                    val (_,row)=verifiedTarget(); add(playlistId,listOf(row))
+                } },
+                onCreate=onSaveQueue?.let { create -> { name ->
+                    val (media,_)=verifiedTarget(); create(name,listOf(media))
+                } },
+                onDismiss={playlistOpen=false})
         }
         if (queueOpen && !blocked) ModalBottomSheet(onDismissRequest = { queueOpen = false }) {
         com.domenota.medialoader.ui.theme.TransparentWindowNavigation()

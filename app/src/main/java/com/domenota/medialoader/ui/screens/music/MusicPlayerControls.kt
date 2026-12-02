@@ -5,6 +5,11 @@ import com.domenota.medialoader.ui.model.displayAudioTitle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import com.domenota.medialoader.data.library.MediaPlaylist
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -41,6 +46,7 @@ internal fun MusicPlayerControls(
     bookmarks: (@Composable () -> Unit)? = null,
     onLyrics: (() -> Unit)? = null,
     onArtist: (() -> Unit)? = null,
+    onPlaylist: (() -> Unit)? = null,
 ) {
     var scrub by remember(item.id,item.savedUri,durationMs) { mutableStateOf<Float?>(null) }
     var bookmarksOpen by remember(item.id,item.savedUri,bookmarks != null) { mutableStateOf(false) }
@@ -117,13 +123,14 @@ internal fun MusicPlayerControls(
                     tint = if (repeatMode == Player.REPEAT_MODE_OFF) MaterialTheme.colorScheme.onSurfaceVariant else musicPlaybackAccent)
             }
         }
-        Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+        Row(Modifier.fillMaxWidth().padding(horizontal=if(onPlaylist!=null) 8.dp else 16.dp,vertical = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
             IconButton(onClick = { onFavorite?.invoke() }, enabled = onFavorite != null) {
                 Icon(if (favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, "Избранное",
                     tint = if (favorite) androidx.compose.ui.graphics.Color(0xFFF04452) else MaterialTheme.colorScheme.onSurface)
             }
             IconButton(onClick = { onEqualizer?.invoke() }, enabled = onEqualizer != null) { Icon(Icons.Rounded.Equalizer, "Эквалайзер") }
             IconButton(onQueue, enabled = player != null) { Icon(Icons.Rounded.QueueMusic, "Очередь") }
+            if(onPlaylist!=null) IconButton(onPlaylist) { Icon(Icons.Rounded.PlaylistAdd, "Добавить в плейлист", tint=musicPlaybackAccent) }
             if(onRecognize!=null)IconButton(onRecognize){TrackRecognitionIcon()}
             MusicSpeedAction(currentSpeed = speed, enabled = player != null,
                 onSpeedChange = { player?.setPlaybackSpeed(it) })
@@ -144,5 +151,88 @@ internal fun TrackRecognitionIcon(description:String?="Распознать ко
     Box(Modifier.size(24.dp),contentAlignment=Alignment.Center){
         Icon(Icons.Rounded.Search,description,Modifier.fillMaxSize(),tint=tint)
         Icon(Icons.Rounded.GraphicEq,null,Modifier.align(Alignment.TopStart).padding(3.dp).size(10.dp),tint=tint)
+    }
+}
+
+
+internal fun playlistContainsTrack(playlist: MediaPlaylist, keys: Set<String>): Boolean =
+    playlist.trackIds.any { id -> id in keys || playlist.trackReferences[id].orEmpty().any(keys::contains) }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun TrackPlaylistSheet(
+    playlists: List<MediaPlaylist>, keys: Set<String>,
+    onAdd: (suspend (String) -> Unit)?, onCreate: (suspend (String) -> Unit)?,
+    onDismiss: () -> Unit,
+) {
+    var busy by remember { mutableStateOf(false) }
+    var naming by remember { mutableStateOf(false) }
+    var name by remember { mutableStateOf("") }
+    var added by remember { mutableStateOf(setOf<String>()) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val latestAdd by rememberUpdatedState(onAdd)
+    val latestCreate by rememberUpdatedState(onCreate)
+    val sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true,
+        confirmValueChange={ value -> !busy || value!=SheetValue.Hidden })
+    fun save(target: String?) {
+        if(busy || (target!=null && target in added)) return
+        val title=name.trim()
+        if(target==null && title.isBlank()) return
+        busy=true; message=null; failed=false
+        scope.launch {
+            try {
+                if(target!=null) {
+                    checkNotNull(latestAdd)(target)
+                    added=added+target
+                    message="Добавлено в плейлист"
+                } else {
+                    checkNotNull(latestCreate)(title)
+                    naming=false; name=""
+                    message="Плейлист создан"
+                }
+            } catch(cancelled:CancellationException) { throw cancelled }
+            catch(_:Exception) { failed=true; message="Не удалось сохранить плейлист" }
+            finally { busy=false }
+        }
+    }
+    ModalBottomSheet(onDismissRequest={if(!busy)onDismiss()},sheetState=sheetState) {
+        com.domenota.medialoader.ui.theme.TransparentWindowNavigation()
+        Column(Modifier.fillMaxWidth().heightIn(max=520.dp).padding(horizontal=16.dp),
+            verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            Text("Добавить в плейлист",style=MaterialTheme.typography.titleLarge)
+            if(onCreate!=null) {
+                if(naming) {
+                    OutlinedTextField(name,{name=it},Modifier.fillMaxWidth(),singleLine=true,
+                        label={Text("Название плейлиста")},enabled=!busy)
+                    Row {
+                        TextButton({save(null)},enabled=!busy&&name.isNotBlank()){Text("Создать")}
+                        TextButton({naming=false;name=""},enabled=!busy){Text("Отмена")}
+                    }
+                } else TextButton({naming=true;message=null},enabled=!busy) {
+                    Icon(Icons.Rounded.Add,null); Spacer(Modifier.width(8.dp)); Text("Создать плейлист")
+                }
+            }
+            if(busy) CircularProgressIndicator(Modifier.size(24.dp).align(Alignment.CenterHorizontally))
+            message?.let{Text(it,style=MaterialTheme.typography.bodySmall,
+                color=if(failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)}
+            LazyColumn(Modifier.fillMaxWidth().weight(1f,fill=false),
+                contentPadding=PaddingValues(bottom=16.dp)) {
+                items(playlists,key={it.id}) { entry ->
+                    val present=playlistContainsTrack(entry,keys)||entry.id in added
+                    Row(Modifier.fillMaxWidth().heightIn(min=56.dp)
+                        .clickable(enabled=!busy&&!present&&onAdd!=null){save(entry.id)}.padding(horizontal=8.dp),
+                        verticalAlignment=Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.QueueMusic,null,tint=MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.width(12.dp))
+                        Text(entry.name,Modifier.weight(1f),maxLines=2,overflow=TextOverflow.Ellipsis)
+                        Icon(if(present)Icons.Rounded.CheckCircle else Icons.Rounded.AddCircleOutline,
+                            if(present)"Уже добавлено" else "Добавить в ${entry.name}",
+                            tint=if(present)musicPlaybackAccent else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
     }
 }
