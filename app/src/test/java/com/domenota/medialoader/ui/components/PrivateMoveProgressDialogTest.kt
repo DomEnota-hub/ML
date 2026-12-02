@@ -50,7 +50,11 @@ class PrivateMoveProgressDialogTest {
         compose.onNodeWithContentDescription("Выполнено: Удаление из общего доступа").assertExists()
         compose.onNodeWithTag("private-move-progress").assertExists()
         compose.runOnIdle { busy = false }
-        compose.mainClock.advanceTimeByFrame()
+        // The Dialog owns a separate window/composition. Finish all pending UI
+        // work before asserting its disposal, rather than assuming one virtual frame.
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
         compose.onNodeWithTag("private-move-progress").assertDoesNotExist()
+        compose.onNodeWithTag("private-move-input-shield").assertDoesNotExist()
     }
 }
