@@ -779,8 +779,13 @@ internal fun LocalVideoPlayer(
     }
 
     fun seekBy(deltaMs: Long) {
-        val last = player.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
-        player.seekTo((player.currentPosition + deltaMs).coerceIn(0L, last))
+        if (controlsLocked || player.playerError != null ||
+            !player.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM) ||
+            !player.isCurrentMediaItemSeekable) return
+        val last = player.duration.takeIf { it > 0L } ?: playableDurationMs
+        val target = VideoPlayerUiPolicy.doubleTapSeekTarget(player.currentPosition, last, deltaMs) ?: return
+        player.seekTo(target)
+        if (galleryPagingEnabled) galleryDisplayedPositionMs = target
         seekFeedback = seekFeedback.show(deltaMs)
     }
 
@@ -1164,10 +1169,10 @@ internal fun LocalVideoPlayer(
                         onDoubleTap = { tap ->
                             when {
                                 controlsLocked -> unlockVisible = VideoLockVisibility.afterCanvasTap(unlockVisible)
-                                !playbackOwnsGestures() -> toggleChrome()
-                                tap.x < size.width * .42f -> seekBy(-10_000L)
-                                tap.x > size.width * .58f -> seekBy(10_000L)
-                                else -> toggleChrome()
+                                else -> {
+                                    val delta = VideoPlayerUiPolicy.doubleTapSeekDelta(tap.x, size.width)
+                                    if (delta != null) seekBy(delta) else toggleChrome()
+                                }
                             }
                         },
                         // Bind both callbacks to this exact player, never a newly opened video.

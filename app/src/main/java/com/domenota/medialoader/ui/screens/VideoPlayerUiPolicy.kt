@@ -15,6 +15,20 @@ internal object VideoPlayerUiPolicy {
         controlsLocked: Boolean,
     ): Boolean = isPlaying && chromeVisible && !controlsLocked
 
+    /** Double taps are independent of play/pause and horizontal pager ownership. */
+    fun doubleTapSeekDelta(x: Float, width: Int): Long? = when {
+        width <= 0 || !x.isFinite() || x !in 0f..width.toFloat() -> null
+        x < width * .42f -> -10_000L
+        x > width * .58f -> 10_000L
+        else -> null
+    }
+
+    fun doubleTapSeekTarget(positionMs: Long, durationMs: Long, deltaMs: Long): Long? {
+        if (durationMs <= 0L || durationMs >= Long.MAX_VALUE / 2L) return null
+        val position = positionMs.coerceIn(0L, durationMs)
+        return (position + deltaMs.coerceIn(-10_000L, 10_000L)).coerceIn(0L, durationMs)
+    }
+
     fun shouldRestartFromBeginning(playbackEnded: Boolean): Boolean = playbackEnded
 
     /** The second Previous tap after a restart sees a position within the first 3 seconds. */
