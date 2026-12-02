@@ -22,6 +22,8 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.*
@@ -70,7 +72,7 @@ internal object LyricsPanelAnchors {
 }
 
 @Composable
-private fun LyricsExpandablePanel(onDismissRequest:()->Unit,onBackRequest:()->Unit,content:@Composable ()->Unit) {
+internal fun LyricsExpandablePanel(onDismissRequest:()->Unit,onBackRequest:()->Unit,content:@Composable ()->Unit) {
     val latestDismiss by rememberUpdatedState(onDismissRequest)
     val scope=rememberCoroutineScope()
     var settled by rememberSaveable{mutableStateOf(LyricsPanelPosition.NORMAL.name)}
@@ -78,7 +80,9 @@ private fun LyricsExpandablePanel(onDismissRequest:()->Unit,onBackRequest:()->Un
         dismissOnBackPress=true,dismissOnClickOutside=false,usePlatformDefaultWidth=false,decorFitsSystemWindows=false)) {
         com.domenota.medialoader.ui.theme.TransparentWindowNavigation()
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.scrim.copy(alpha=.24f))){
-            BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding()){
+            // This is an independent dialog window. Read its raw safe insets rather
+            // than subtracting any insets already consumed by the parent player.
+            BoxWithConstraints(Modifier.fillMaxSize().padding(WindowInsets.safeDrawing.asPaddingValues())){
                 val density=LocalDensity.current
                 val full=with(density){maxHeight.toPx()}.coerceAtLeast(1f)
                 var height by remember(full){mutableFloatStateOf(LyricsPanelAnchors.height(LyricsPanelPosition.valueOf(settled),full))}
@@ -101,8 +105,8 @@ private fun LyricsExpandablePanel(onDismissRequest:()->Unit,onBackRequest:()->Un
                     Surface(Modifier.fillMaxWidth().height(panelHeight),
                         shape=RoundedCornerShape(topStart=24.dp,topEnd=24.dp),
                         color=MaterialTheme.colorScheme.surfaceContainerHigh) {
-                        Column(Modifier.fillMaxSize()){
-                            Box(Modifier.fillMaxWidth().height(40.dp).draggable(
+                        Column(Modifier.fillMaxSize().clipToBounds()){
+                            Box(Modifier.fillMaxWidth().height(40.dp).testTag("lyrics-panel-handle").draggable(
                                 state=drag,orientation=Orientation.Vertical,
                                 onDragStarted={animation?.cancel()},
                                 onDragStopped={settle(LyricsPanelAnchors.target(height,full))}
@@ -115,15 +119,25 @@ private fun LyricsExpandablePanel(onDismissRequest:()->Unit,onBackRequest:()->Un
                             },contentAlignment=Alignment.Center){
                                 Box(Modifier.width(32.dp).height(4.dp).background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha=.7f),RoundedCornerShape(4.dp)))
                             }
-                            Box(Modifier.fillMaxWidth().weight(1f).clipToBounds()){
+                            Box(Modifier.fillMaxWidth().weight(1f).clipToBounds(),propagateMinConstraints=true){
                                 content()
-                                InAppNoticeHost(Modifier.align(Alignment.BottomCenter),bottomPadding=20.dp)
+                                Box(Modifier.matchParentSize().clipToBounds()) {
+                                    InAppNoticeHost(Modifier.align(Alignment.BottomCenter),bottomPadding=20.dp)
+                                }
                             }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun PlainLyricsList(lines:List<String>,state:LazyListState,modifier:Modifier=Modifier) {
+    LazyColumn(state=state,modifier=modifier.fillMaxWidth().clipToBounds().testTag("lyrics-plain-list"),
+        contentPadding=PaddingValues(top=4.dp,bottom=24.dp),userScrollEnabled=true) {
+        itemsIndexed(lines){_,line->Text(line,Modifier.fillMaxWidth().padding(vertical=3.dp),style=MaterialTheme.typography.bodyLarge)}
     }
 }
 
@@ -383,8 +397,8 @@ internal fun TrackLyricsSheet(
             } else {
                 if(data!=null) {
                     if(data.timed.isNotEmpty()) {
-                        LazyColumn(state=listState,modifier=Modifier.fillMaxWidth().weight(1f),
-                            contentPadding=PaddingValues(bottom=20.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                        LazyColumn(state=listState,modifier=Modifier.fillMaxWidth().weight(1f).clipToBounds().testTag("lyrics-timed-list"),
+                            contentPadding=PaddingValues(top=4.dp,bottom=24.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
                             itemsIndexed(data.timed){index,line->
                                 Text(line.text,
                                     modifier=Modifier.fillMaxWidth().clickable(enabled=seekAvailable && data.seek(index,correction,durationMs)!=null){seek(index)}.padding(vertical=9.dp),
@@ -393,9 +407,7 @@ internal fun TrackLyricsSheet(
                                     fontWeight=if(index==active)FontWeight.SemiBold else FontWeight.Normal)
                             }
                         }
-                    } else LazyColumn(state=plainListState,modifier=Modifier.fillMaxWidth().weight(1f),contentPadding=PaddingValues(bottom=20.dp)) {
-                        itemsIndexed(plainLines){_,line->Text(line,Modifier.padding(vertical=3.dp),style=MaterialTheme.typography.bodyLarge)}
-                    }
+                    } else PlainLyricsList(plainLines,plainListState,Modifier.weight(1f))
                 } else if(!loading && !busy && candidates.isEmpty() && message==null) Text(if(ready)"Текст песни не найден" else "Нет подтверждённого доступа к треку.",
                     color=MaterialTheme.colorScheme.onSurfaceVariant)
                 message?.let{Text(it,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)}

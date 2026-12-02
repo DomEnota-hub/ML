@@ -1,7 +1,14 @@
 package com.domenota.medialoader.ui.screens
 
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.unit.dp
+import com.domenota.medialoader.ui.screens.music.LyricsExpandablePanel
+import com.domenota.medialoader.ui.screens.music.PlainLyricsList
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -85,6 +92,45 @@ class MusicPlayerControlsTest {
         compose.runOnIdle { track=track.copy(id="c", sourceAudioTitle="Short again") }
         title.assertHasNoClickAction()
         assertEquals(collapsed, titleHeight(), 1f)
+    }
+
+    @Test fun plainLyricsCanScrollToLastLineInBothPanelHeights() {
+        val lines=(1..120).map { "Test line $it" }
+        compose.setContent { MaterialTheme {
+            val state=rememberLazyListState()
+            LyricsExpandablePanel({}, {}) {
+                Column(Modifier.fillMaxSize()) {
+                    Text("Текст песни",Modifier.padding(12.dp))
+                    PlainLyricsList(lines,state,Modifier.weight(1f))
+                }
+            }
+        } }
+        val list=compose.onNodeWithTag("lyrics-plain-list")
+        val handle=compose.onNodeWithTag("lyrics-panel-handle")
+        fun resize(label:String) {
+            val action=handle.fetchSemanticsNode().config[SemanticsActions.CustomActions].first{it.label==label}
+            compose.runOnIdle{assertTrue(action.action())}
+            compose.waitForIdle()
+        }
+        fun checkLast() {
+            list.performScrollToIndex(lines.lastIndex)
+            val bounds=list.fetchSemanticsNode().boundsInRoot
+            val last=compose.onNodeWithText(lines.last()).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertTrue(last.bottom<=bounds.bottom)
+            assertTrue(last.top>=bounds.top)
+        }
+        val normalHeight=list.fetchSemanticsNode().boundsInRoot.height
+        list.performTouchInput{swipeUp()}
+        compose.onNodeWithText(lines.first()).assertDoesNotExist()
+        checkLast()
+        resize("Развернуть")
+        assertTrue(list.fetchSemanticsNode().boundsInRoot.height>normalHeight)
+        checkLast()
+        list.performScrollToIndex(0)
+        compose.onNodeWithText(lines.first()).assertIsDisplayed()
+        resize("Свернуть")
+        assertEquals(normalHeight,list.fetchSemanticsNode().boundsInRoot.height,1f)
+        checkLast()
     }
 
     @Test fun playerActionsReachSessionAndSecondaryControlsRemainReachable() {
