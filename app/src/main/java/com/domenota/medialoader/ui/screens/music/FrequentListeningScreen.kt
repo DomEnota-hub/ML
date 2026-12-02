@@ -108,7 +108,7 @@ internal fun FrequentListeningScreen(selection: ListeningSelection, rows: Map<St
                         }
                     }
                 }
-                if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal=17.dp))
+                com.domenota.medialoader.ui.components.LibraryRefreshIndicator(loading,Modifier.padding(horizontal=17.dp))
                 (operationError ?: error)?.let { Text(it,Modifier.padding(17.dp),color=MaterialTheme.colorScheme.error) }
                 if (!loading && ids.isEmpty()) Text("Здесь появятся треки, которые ты прослушал не менее двух раз за выбранный период. Статистика собирается с момента обновления ML.",
                     Modifier.padding(17.dp),color=MaterialTheme.colorScheme.onSurfaceVariant)

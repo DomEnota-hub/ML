@@ -78,7 +78,7 @@ internal fun PlaylistTracksScreen(
                         placeholder = { Text("Название или исполнитель", fontSize = 13.sp) }, shape = RoundedCornerShape(12.dp))
                     Text("Нажми на трек, чтобы послушать. На +, чтобы выбрать.", Modifier.padding(bottom = 12.dp),
                         fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    com.domenota.medialoader.ui.components.LibraryRefreshIndicator(loading)
                     if (source == LibrarySource.PHONE && message != null) {
                         Text(message, fontSize = 12.sp)
                         TextButton(onAccess) { Text("Разрешить доступ") }

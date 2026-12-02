@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.ViewList
 import androidx.compose.ui.platform.LocalContext
@@ -40,6 +41,8 @@ internal fun UnifiedFavoritesScreen(rows:List<DownloadEntity>,ready:Boolean,load
     val visible=remember(rows,type,ready){
         if(ready)com.domenota.medialoader.ui.navigation.filterLibraryMedia(rows,type){it.mediaType}else emptyList()
     }
+    val savedGridState=rememberLazyGridState()
+    val pendingGridState=rememberLazyGridState()
     val queues=remember(visible){visible.groupBy{it.mediaType}.mapValues{(_,v)->v.map{it.id}}}
     Column(Modifier.fillMaxSize().testTag("unified-favorites")){
         Row(Modifier.fillMaxWidth().padding(8.dp),verticalAlignment=Alignment.CenterVertically){
@@ -59,9 +62,10 @@ internal fun UnifiedFavoritesScreen(rows:List<DownloadEntity>,ready:Boolean,load
             TextButton(onGalleryAccess,Modifier.padding(horizontal=8.dp)){Text("Разрешить доступ к фото и видео")}
         if(!musicAccess&&(type==null||type==MediaType.AUDIO))
             TextButton(onMusicAccess,Modifier.padding(horizontal=8.dp)){Text("Разрешить доступ к музыке")}
-        if(loading||!ready)LinearProgressIndicator(Modifier.fillMaxWidth())
+        com.domenota.medialoader.ui.components.LibraryRefreshIndicator(loading||!ready)
         if(ready&&visible.isEmpty()&&!loading)Text("Нет избранных файлов",Modifier.padding(20.dp))
         LazyVerticalGrid(columns=GridCells.Fixed(if(gridMode)4 else 1),modifier=Modifier.weight(1f),
+            state=if(ready) savedGridState else pendingGridState,
             contentPadding=PaddingValues(if(gridMode)4.dp else 16.dp),
             horizontalArrangement=Arrangement.spacedBy(4.dp),
             verticalArrangement=Arrangement.spacedBy(if(gridMode)4.dp else 8.dp)){

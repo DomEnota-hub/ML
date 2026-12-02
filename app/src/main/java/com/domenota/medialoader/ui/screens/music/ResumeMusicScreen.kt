@@ -93,7 +93,7 @@ internal fun ResumeMusicScreen(sessions:List<ResolvedResumeQueue>,rows:Map<Strin
             }
         }
         problem?.let { Text(it,Modifier.padding(horizontal=17.dp,vertical=4.dp),color=MaterialTheme.colorScheme.error) }
-        if(loading||busy)LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal=17.dp))
+        com.domenota.medialoader.ui.components.LibraryRefreshIndicator(loading||busy,Modifier.padding(horizontal=17.dp))
         if(error)Text("Не удалось проверить сохранённые сеансы",Modifier.padding(horizontal=17.dp,vertical=4.dp),color=MaterialTheme.colorScheme.error)
         if(editing!=null){
             val saved=editing.session

@@ -2625,7 +2625,7 @@ fun MediaLoaderApp(
                 }
                 val favorites=com.domenota.medialoader.ui.components.addressedLibraryProjection(
                     emptyList<com.domenota.medialoader.core.database.DownloadEntity>(),favoriteGuard,
-                    publicLibraryRefs,libraryCatalogAssignments,organizationHidden,
+                    publicLibraryRefs,libraryCatalogAssignments,organizationHidden,serial=true,
                     revalidateRetained={previous->
                         val safeRefs=previous.mapNotNull{row->
                             libraryRefsByAlias[row.id]?.takeIf{ref->
@@ -2635,8 +2635,9 @@ fun MediaLoaderApp(
                         }
                         // A retained projection may only shrink. In particular
                         // an unfavorite must disappear before the new worker pass.
-                        com.domenota.medialoader.ui.navigation.publicFavoriteRows(
+                        val safeRows=com.domenota.medialoader.ui.navigation.publicFavoriteRows(
                             safeRefs,libraryCatalogAssignments,collectionBlocked,organizationHidden)
+                        if(safeRows==previous) previous else safeRows
                     }
                 ){
                     com.domenota.medialoader.ui.navigation.publicFavoriteRows(

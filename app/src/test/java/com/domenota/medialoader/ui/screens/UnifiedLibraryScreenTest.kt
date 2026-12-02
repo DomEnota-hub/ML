@@ -45,14 +45,20 @@ class UnifiedLibraryScreenTest{
         val rows=listOf(row("image-item",MediaType.PHOTO),row("video-item",MediaType.VIDEO),
             row("song-one",MediaType.AUDIO),row("song-two",MediaType.AUDIO))
         var ready by mutableStateOf(true)
+        var loading by mutableStateOf(false)
         var opened:Pair<String,List<String>>?=null
         compose.setContent{MaterialTheme{
-            UnifiedFavoritesScreen(rows,ready,false,true,true,{}, {},{},
+            UnifiedFavoritesScreen(rows,ready,loading,true,true,{}, {},{},
                 {id,ids->opened=id to ids},{})
         }}
         compose.onNodeWithText("Музыка",substring=false).performScrollTo().performClick()
         compose.onNodeWithTag("favorite-row-image-item").assertDoesNotExist()
         compose.onNodeWithTag("favorite-row-video-item").assertDoesNotExist()
+        val initialBounds=compose.onNodeWithTag("favorite-row-song-one").fetchSemanticsNode().boundsInRoot
+        compose.runOnIdle{loading=true}
+        assertEquals(initialBounds,compose.onNodeWithTag("favorite-row-song-one").fetchSemanticsNode().boundsInRoot)
+        compose.runOnIdle{loading=false}
+        assertEquals(initialBounds,compose.onNodeWithTag("favorite-row-song-one").fetchSemanticsNode().boundsInRoot)
         compose.onNodeWithTag("favorite-row-song-one").performClick()
         compose.runOnIdle{assertEquals("song-one" to listOf("song-one","song-two"),opened)}
         compose.runOnIdle{ready=false}
