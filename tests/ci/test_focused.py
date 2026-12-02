@@ -83,6 +83,11 @@ class FocusedTest(unittest.TestCase):
         self.assertTrue(any('LastCollectionCoverPresentationTest' in c for c,m in methods))
         library, _, _ = focused.make_plan(('library',),runner)
         self.assertTrue(any('MusicDurationBackfillTest#' in k for k in library))
+        media, _, _ = focused.make_plan(('media',), runner)
+        for cls in ('ui.screens.PlaylistTracksScreenTest', 'ui.screens.PhotoEditorStageOneUiTest',
+                    'data.editor.PhotoEditorIntegratedRegressionTest', 'ui.components.HitMozSearchPageGateTest',
+                    'ui.components.HitMozSelectionGuardTest', 'ui.components.MuzmoDomProbePolicyTest'):
+            self.assertTrue(any(k.startswith(focused.PREFIX+cls+'#') for k in media), cls)
         for name in focused.GUARDED_PROFILES:
             required, _, _ = focused.make_plan((name,),runner)
             self.assertTrue(all(any(k.startswith(focused.PREFIX+c+'#') for k in required) for c in focused.GUARDS))
