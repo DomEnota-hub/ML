@@ -12,6 +12,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
+import com.domenota.medialoader.data.editor.VideoGesturePolicy
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
