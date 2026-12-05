@@ -3,6 +3,9 @@ package com.domenota.medialoader.data.download
 import com.domenota.medialoader.data.search.MusicOrigins
 import com.domenota.medialoader.data.search.MusicOriginProvider
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.SystemClock
 import com.domenota.medialoader.core.logging.AppLog
 import com.domenota.medialoader.core.model.DownloadTask
 import com.domenota.medialoader.data.storage.StorageManager
@@ -122,6 +125,21 @@ class HitMozDownloadEngine(
     private val storage: StorageManager,
 ) : DownloadEngine {
     private val cdnHealth = HitMozCdnHealth()
+    private data class NetworkRoute(val key:Long?,val kind:String,val validated:Boolean)
+    private fun networkRoute():NetworkRoute = runCatching {
+        val manager=context.getSystemService(ConnectivityManager::class.java)
+        val network=manager?.activeNetwork
+        val capabilities=network?.let { manager?.getNetworkCapabilities(it) }
+        val kind=when {
+            capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_VPN)==true -> "vpn"
+            capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)==true -> "wifi"
+            capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)==true -> "cellular"
+            capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)==true -> "ethernet"
+            capabilities!=null -> "other"
+            else -> "unknown"
+        }
+        NetworkRoute(network?.networkHandle,kind,capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)==true)
+    }.getOrDefault(NetworkRoute(null,"unknown",false))
     override suspend fun download(
         task: DownloadTask,
         onProgress: suspend (Long, Long?) -> Unit,
@@ -170,6 +188,12 @@ class HitMozDownloadEngine(
                 val reason = HitMozNetworkFailure.classify(error)
                 networkFailures += reason
                 AppLog.i("HitMoz", "MP3 attempt diagnostic · attempt=$attempt · reason=${reason.logName}")
+                if (reason == HitMozNetworkFailure.Kind.TLS_HANDSHAKE) {
+                    throw DownloadFailure(HitMozNetworkFailure.failedMessage(setOf(reason)),error)
+                }
+                if (!HitMozNetworkFailure.isNetworkFailure(reason)) {
+                    throw DownloadFailure("Не удалось получить MP3. Причина ввода-вывода не подтверждена как сетевая.",error)
+                }
                 if (!preferPlatformTransport) {
                     preferPlatformTransport = true
                     AppLog.w("HitMoz", "Cronet network error · next retry uses Android HTTP transport")
@@ -201,8 +225,18 @@ class HitMozDownloadEngine(
     ): DownloadResult {
         var current = URL(task.item.downloadUrl)
         var connection: HttpURLConnection? = null
+        var route = networkRoute()
+        var phase = "headers"
+        var requestStartedAt = SystemClock.elapsedRealtime()
         try {
             for (hop in 0..MAX_REDIRECTS) {
+                route=networkRoute()
+                phase="headers"
+                requestStartedAt=SystemClock.elapsedRealtime()
+                if(cdnHealth.coolingDown(current.host,requestStartedAt,route.key)) {
+                    AppLog.w("HitMoz", "CDN temporarily avoided · host=${current.host.lowercase()} · reason=repeated-network-failures")
+                    throw DownloadFailure("На текущем подключении сервер MP3 несколько раз не ответил. Повтор позже или после смены сети.")
+                }
                 // User-tested MP3 links work when pasted into a browser address bar.
                 // Such a top-level navigation has no originating Referer; sending
                 // search-page cookies and an audio-only Accept was different from that
@@ -217,7 +251,7 @@ class HitMozDownloadEngine(
                     "HitMoz",
                     "MP3 request · id=${task.id} · hop=$hop · method=GET · host=${current.host.lowercase()} · ${HitMozDownloadUrls.diagnosticAddress(current.toString())} · " +
                         "requestProfile=browser-direct · cookiesSent=false · refererSent=false · alignedBrowserAgent=${alignedAgent != DEFAULT_HTTP_UA} · " +
-                        "accept=navigation · languageHeader=true · rangeHeader=false",
+                        "accept=navigation · languageHeader=true · rangeHeader=false · network=${route.kind} · validated=${route.validated}",
                 )
                 val active = HitMozHttpTransport.open(context, current, preferPlatformTransport).apply {
                     instanceFollowRedirects = false
@@ -280,10 +314,6 @@ class HitMozDownloadEngine(
                                 targetHost + "). Загрузка остановлена.",
                         )
                     }
-                    if (cdnHealth.coolingDown(targetHost, System.currentTimeMillis())) {
-                        AppLog.w("HitMoz", "CDN temporarily avoided · host=$targetHost · reason=repeated-network-failures")
-                        throw DownloadFailure("Сервис повторно направил файл на сервер, который несколько раз не ответил. Попробуйте позже.")
-                    }
                     if (hop == MAX_REDIRECTS) {
                         throw RetryableHitMozFailure("Слишком много перенаправлений при получении MP3.")
                     }
@@ -296,7 +326,7 @@ class HitMozDownloadEngine(
                 if (code == 403) {
                     // Retrying the same denied request five times cannot repair a
                     // missing browser session or a rejected user action.
-                    throw DownloadFailure("Сервер отказал в доступе к ссылке загрузки (HTTP 403). Проверьте расширенный журнал.")
+                    throw DownloadFailure("Сервер отказал в доступе к ссылке загрузки (HTTP 403). Проверь расширенный журнал.")
                 }
                 if (code == 408 || code == 425 || code == 429 ||
                     code in 500..599
@@ -327,6 +357,7 @@ class HitMozDownloadEngine(
                     throw DownloadFailure("Недостаточно места для MP3.")
                 }
 
+                phase="body"
                 var read = 0L
                 active.inputStream.use { input ->
                     temp.outputStream().use { output ->
@@ -355,24 +386,29 @@ class HitMozDownloadEngine(
                     throw RetryableHitMozFailure("Сайт не вернул корректный MP3.")
                 }
 
-                cdnHealth.recovered(current.host)
+                if(networkRoute().key==route.key) cdnHealth.recovered(current.host,route.key)
                 com.domenota.medialoader.core.logging.AppLog.i(
                     "HitMoz",
                     "MP3 stream verified · host=" + current.host.lowercase() + " · bytes=" + read,
                 )
+                phase="publish"
                 task.publishAfter?.await()
                 val published = storage.publish(temp, task.fileName, "audio/mpeg")
                 return DownloadResult(published.uri.toString(), read, published.fileName)
             }
             throw RetryableHitMozFailure("Не удалось получить MP3 из-за перенаправлений.")
+        } catch (retryable: RetryableHitMozFailure) {
+            throw retryable // HTTP/format refusal is not a connection failure.
         } catch (error: IOException) {
+            if(phase=="publish") throw DownloadFailure("Не удалось сохранить проверенный MP3.",error)
             val reason = HitMozNetworkFailure.classify(error)
-            if (HitMozNetworkFailure.isNetworkFailure(reason)) {
-                cdnHealth.failed(current.host, System.currentTimeMillis())
+            val sameNetwork=networkRoute().key==route.key
+            if (HitMozNetworkFailure.isNetworkFailure(reason) && sameNetwork) {
+                cdnHealth.failed(current.host,SystemClock.elapsedRealtime(),route.key)
             }
             AppLog.verbose(
                 "HitMoz",
-                "MP3 network failure · host=${current.host.lowercase()} · reason=${reason.logName} · category=${error.javaClass.simpleName}",
+                "MP3 network failure · host=${current.host.lowercase()} · reason=${reason.logName} · category=${error.javaClass.simpleName} · phase=$phase · network=${route.kind} · validated=${route.validated} · networkChanged=${!sameNetwork} · elapsedMs=${SystemClock.elapsedRealtime()-requestStartedAt}",
             )
             throw error
         } finally {

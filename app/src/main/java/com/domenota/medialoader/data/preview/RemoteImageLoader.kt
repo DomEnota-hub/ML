@@ -17,9 +17,15 @@ import java.util.concurrent.ConcurrentHashMap
 
 /** One bounded cache for publication covers. UI receives only decoded images. */
 object RemoteImageLoader {
-    private val cache = object : LruCache<String, Bitmap>(12 * 1024 * 1024) {
-        override fun sizeOf(key: String, value: Bitmap) = value.byteCount
+    private const val CACHE_BYTES = 12 * 1024 * 1024
+    private val cache = object : LruCache<String, Bitmap>(CACHE_BYTES) {
+        override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
     }
+    internal fun resizeMemory(divisor:Int,allowGrowth:Boolean) {
+        val target=CACHE_BYTES/divisor
+        cache.resize(if(allowGrowth)target else minOf(target,cache.maxSize()))
+    }
+    internal fun memoryLimitBytes():Int=cache.maxSize()
     // Repeated thumbnails should not flood the user's diagnostic log.
     private val recentErrors = ConcurrentHashMap<String, Long>()
     private val retryPolicy = ThumbnailRetryPolicy()
@@ -172,7 +178,7 @@ object RemoteImageLoader {
     }
 
     private fun cacheBitmap(key: String, bitmap: Bitmap) {
-        if (bitmap.byteCount <= 4 * 1024 * 1024) cache.put(key, bitmap)
+        if (bitmap.allocationByteCount <= 4 * 1024 * 1024) cache.put(key, bitmap)
     }
 
     private fun decodeSampled(bytes: ByteArray, maxDimension: Int): Bitmap? {

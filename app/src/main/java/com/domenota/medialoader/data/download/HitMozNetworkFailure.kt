@@ -3,6 +3,9 @@ package com.domenota.medialoader.data.download
 import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import javax.net.ssl.SSLException
+import javax.net.ssl.SSLPeerUnverifiedException
+import java.security.cert.CertificateException
 
 /**
  * Small offline classifier for connectivity failures observed during HitMoz
@@ -13,6 +16,8 @@ internal object HitMozNetworkFailure {
     enum class Kind(val logName: String) {
         DNS("DNS_LOOKUP_FAILED"),
         TIMEOUT("NETWORK_TIMEOUT"),
+        TLS_TIMEOUT("TLS_TIMEOUT"),
+        TLS_HANDSHAKE("TLS_HANDSHAKE_FAILED"),
         RESET("CONNECTION_RESET"),
         OTHER("OTHER_IO"),
     }
@@ -21,6 +26,8 @@ internal object HitMozNetworkFailure {
         var cause: Throwable? = error
         var timeout = false
         var reset = false
+        var tls = false
+        var certificate = false
         val seen = HashSet<Throwable>()
         repeat(12) {
             val current = cause ?: return@repeat
@@ -33,6 +40,13 @@ internal object HitMozNetworkFailure {
             ) {
                 return Kind.DNS
             }
+            if (current is SSLPeerUnverifiedException || current is CertificateException ||
+                description.contains("ERR_CERT_", ignoreCase = true)) certificate = true
+            if (current is SSLException || current is SSLPeerUnverifiedException ||
+                description.contains("SSL handshake", ignoreCase = true) ||
+                description.contains("TLS handshake", ignoreCase = true) ||
+                description.contains("ERR_SSL_", ignoreCase = true) ||
+                description.contains("ERR_CERT_", ignoreCase = true)) tls = true
             if (current is SocketTimeoutException ||
                 description.contains("ERR_TIMED_OUT", ignoreCase = true) ||
                 description.contains("timed out", ignoreCase = true)
@@ -44,6 +58,9 @@ internal object HitMozNetworkFailure {
             cause = current.cause
         }
         return when {
+            certificate -> Kind.TLS_HANDSHAKE
+            timeout && tls -> Kind.TLS_TIMEOUT
+            tls -> Kind.TLS_HANDSHAKE
             timeout -> Kind.TIMEOUT
             reset -> Kind.RESET
             else -> Kind.OTHER
@@ -51,17 +68,23 @@ internal object HitMozNetworkFailure {
     }
 
     /** A failed connection, not an HTTP rejection or invalid MP3 response. */
-    fun isNetworkFailure(kind: Kind): Boolean = kind != Kind.OTHER
+    fun isNetworkFailure(kind: Kind): Boolean = kind in setOf(Kind.DNS, Kind.TIMEOUT, Kind.TLS_TIMEOUT, Kind.RESET)
 
     fun failedMessage(kinds: Set<Kind>): String {
-        if (kinds.isEmpty()) return "Не удалось начать загрузку после нескольких попыток. Повторите позже."
+        if (kinds.isEmpty()) return "Не удалось начать загрузку после нескольких попыток. Повтори позже."
         return when {
             kinds == setOf(Kind.DNS) ->
-                "Не удалось определить сетевой адрес сервера MP3. Проверьте подключение и попробуйте позже."
+                "Не удалось определить сетевой адрес сервера MP3. Проверь подключение и попробуй позже."
             kinds == setOf(Kind.TIMEOUT) ->
-                "Сервер MP3 не ответил за отведённое время. Повторите позже."
+                "Сервер MP3 не ответил за отведённое время. Повтори позже."
+            kinds == setOf(Kind.TLS_TIMEOUT) ->
+                "Не удалось завершить защищённое соединение с сервером MP3 вовремя. Повтори позже."
+            kinds == setOf(Kind.TLS_HANDSHAKE) ->
+                "Защищённое соединение с сервером MP3 не установлено. Проверка TLS не отключена."
+            kinds.all { it == Kind.TIMEOUT || it == Kind.TLS_TIMEOUT } ->
+                "Соединение с сервером MP3 не установлено вовремя. Повтори позже или проверь подключение."
             kinds == setOf(Kind.RESET) ->
-                "Сетевое соединение было сброшено. Попробуйте позже."
+                "Сетевое соединение было сброшено. Попробуй позже."
             else ->
                 "Не удалось подключиться к серверу MP3 после нескольких попыток. Проверьте расширенный журнал."
         }

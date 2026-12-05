@@ -44,15 +44,56 @@ class MusicFolderScreenTest{
             DownloadState.COMPLETED,"content://media/external/audio/media/22",1024,1)
         var played=0
         var chosen=emptyList<String>()
-        compose.setContent { MaterialTheme {
+        val drawer=com.domenota.medialoader.ui.components.DrawerAdmission()
+        compose.setContent { CompositionLocalProvider(com.domenota.medialoader.ui.components.LocalDrawerAdmission provides drawer) { MaterialTheme {
+            com.domenota.medialoader.ui.components.ReportDrawerScreen(true)
             MusicFolderScreen("Folder",listOf(row),false,null,false,{}, {},{}, {played++},
                 onAddCollection={chosen=it}) {}
-        } }
+        } } }
+        compose.runOnIdle { assertTrue(drawer.admitted) }
         compose.onNodeWithTag("music-artwork-folder-track").performTouchInput { longClick() }
         compose.onNodeWithTag("music-folder-selection-footer").assertExists()
+        compose.runOnIdle { assertFalse(drawer.admitted) }
         compose.onNodeWithTag("music-folder-selected-collection").performClick()
+        compose.runOnIdle { assertTrue(drawer.admitted) }
         assertEquals(listOf("folder-track"),chosen)
         assertEquals(0,played)
     }
 
+    @Test fun restoreOrderOnlyChangesDisplayAndNeverRequestsPlayback() {
+        val rows=listOf("a","b","c").map { id -> DownloadEntity(id,"device","$id.mp3",MediaType.AUDIO,
+            DownloadState.COMPLETED,null,1024,1) }
+        var displayed by mutableStateOf(rows.reversed())
+        var shuffled by mutableStateOf(true)
+        var requests=0
+        compose.setContent { MaterialTheme {
+            MusicFolderScreen("Folder",displayed,false,"b",true,{}, {},{requests++}, {requests++},
+                onRestoreOrder=if(shuffled){{displayed=rows;shuffled=false}}else null) {}
+        } }
+        compose.onNodeWithContentDescription("Восстановить исходный порядок").performClick()
+        compose.onNodeWithContentDescription("Восстановить исходный порядок").assertDoesNotExist()
+        assertEquals(rows,displayed)
+        assertEquals(0,requests)
+        compose.onNodeWithTag("music-track-a").assertExists()
+    }
+
+    @Test fun folderMenuAddsAllVisibleTracksWithoutPlayback() {
+        val rows=listOf("a","b").map { id -> DownloadEntity(id,"device","$id.mp3",MediaType.AUDIO,
+            DownloadState.COMPLETED,null,1024,1) }
+        var played=0
+        var added=emptyList<String>()
+        val drawer=com.domenota.medialoader.ui.components.DrawerAdmission()
+        compose.setContent { CompositionLocalProvider(com.domenota.medialoader.ui.components.LocalDrawerAdmission provides drawer) { MaterialTheme {
+            com.domenota.medialoader.ui.components.ReportDrawerScreen(true)
+            MusicFolderScreen("Folder",rows,false,null,false,{}, {},{played++}, {played++},
+                onAddAllToPlaylist={added=it}) {}
+        } } }
+        compose.runOnIdle { assertTrue(drawer.admitted) }
+        compose.onNodeWithContentDescription("Настройки папки").performClick()
+        compose.runOnIdle { assertFalse(drawer.admitted) }
+        compose.onNodeWithText("Добавить все треки в плейлист").performClick()
+        compose.runOnIdle { assertTrue(drawer.admitted) }
+        assertEquals(listOf("a","b"),added)
+        assertEquals(0,played)
+    }
 }

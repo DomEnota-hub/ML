@@ -62,8 +62,21 @@ class InstagramProvider(
     private suspend fun resolvePost(link: InstagramLink): List<MediaItem> {
         val code = link.id
         var loginWall = false
+        var confirmedPublicFailures = 0
+        suspend fun publicAttempt(url: String): String? = try {
+            pageSource(url)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: ProviderException) {
+            if (error.reason == ProviderException.Reason.RATE_LIMITED) throw error
+            if (error.reason == ProviderException.Reason.ACCESS_REQUIRED) loginWall = true
+            if (error.reason == ProviderException.Reason.TEMPORARY_FAILURE && error.allowGapiReserve) confirmedPublicFailures++
+            null
+        } catch (_: Exception) {
+            null
+        }
         // 1) Public access first, without any account. The page keeps the URL kind (p / reel / tv).
-        val page = attempt({ pageSource(link.pageUrl()) }) { loginWall = true }
+        val page = publicAttempt(link.pageUrl())
         if (page != null) {
             val publicItems = extractEmbeddedMedia(page, code).ifEmpty {
                 listOfNotNull(mediaFromMeta(page, code))
@@ -80,7 +93,7 @@ class InstagramProvider(
                 return enrichMissingCaption(verifiedItems, link)
             }
         }
-        val embedPage = attempt({ pageSource(link.embedUrl()) }) { loginWall = true }
+        val embedPage = publicAttempt(link.embedUrl())
         if (embedPage != null) {
             extractEmbedMedia(embedPage, code)
                 ?.takeUnless { link.type == InstagramLinkType.REEL && it.type != MediaType.VIDEO }
@@ -92,8 +105,13 @@ class InstagramProvider(
         // 2) Public access failed: use the saved session if the user already signed in.
         val session = cookies()?.takeIf { it.isNotBlank() }
         if (session != null) {
-            return parseApiResponse(apiClient.mediaInfo(mediaId(code), session), code).also {
-                if (it.isNotEmpty()) onSessionMediaResolved()
+            try {
+                return parseApiResponse(apiClient.mediaInfo(mediaId(code), session), code).also {
+                    if (it.isNotEmpty()) onSessionMediaResolved()
+                }
+            } catch (error: ProviderException) {
+                if (loginWall && error.allowGapiReserve) throw ProviderException(error.reason, error.message.orEmpty(), error.providerId)
+                throw error
             }
         }
         // 3) Otherwise ask the UI to offer sign-in.
@@ -102,6 +120,7 @@ class InstagramProvider(
             else ProviderException.Reason.ACCESS_REQUIRED,
             "Не удалось получить медиа без входа. Страница может требовать авторизации или формат ответа изменился.",
             ID,
+            allowGapiReserve = confirmedPublicFailures == 2 && !loginWall,
         )
     }
 

@@ -2,17 +2,20 @@ package com.domenota.medialoader.data.library
 
 import android.content.Context
 import android.util.AtomicFile
+import android.util.JsonWriter
 import com.domenota.medialoader.core.database.DownloadEntity
 import com.domenota.medialoader.core.model.DownloadState
 import com.domenota.medialoader.core.model.MediaType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.OutputStreamWriter
 import java.security.MessageDigest
 
 internal data class PhoneStoreStamp(val versions: String?, val generation: String?)
@@ -58,23 +61,40 @@ internal class PhoneLibraryCache(context: Context) {
 
     suspend fun write(mode: AppMode, access: String, privacy: String, stamp: PhoneStoreStamp, snapshot: PhoneMediaSnapshot, complete: Boolean = true) = withContext(Dispatchers.IO) {
         mutex.withLock {
-            val entries = JSONArray()
-            snapshot.items.forEach { row ->
-                if (row.isPrivate || row.hidden || row.savedUri == null) return@forEach
-                entries.put(JSONObject().put("id", row.id).put("uri", row.savedUri).put("name", row.originalName)
-                    .put("type", row.mediaType.name).put("size", row.sizeBytes).put("date", row.createdAtEpochMillis)
-                    .put("album", row.groupId).put("bucket", row.bulkMediaKey).put("duration", row.durationMs)
-                    .put("title", row.sourceAudioTitle).put("artist", row.sourceAudioArtist)
-                    .put("aliases", JSONArray(snapshot.identities[row.savedUri].orEmpty().toList()))
-                    .put("fingerprint", snapshot.fingerprints[row.savedUri]))
-            }
-            val root = JSONObject().put("schema", if (mode == AppMode.MUSIC) 2 else 1).put("access", access).put("privacy", privacy)
-                .put("versions", stamp.versions).put("generation", stamp.generation).put("entries", entries).put("complete", complete)
             directory.mkdirs()
             val target = file(mode)
             val output = target.startWrite()
             try {
-                output.write(root.toString().toByteArray(Charsets.UTF_8))
+                // Same schema and AtomicFile transaction, but no full in-memory
+                // JSONArray + serialized String + UTF-8 copy for 10k+ rows.
+                val json=JsonWriter(OutputStreamWriter(output,Charsets.UTF_8).buffered(64*1024))
+                fun string(name:String,value:String?){if(value!=null)json.name(name).value(value)}
+                fun number(name:String,value:Long?){if(value!=null)json.name(name).value(value)}
+                json.beginObject()
+                json.name("schema").value(if(mode==AppMode.MUSIC)2L else 1L)
+                string("access",access);string("privacy",privacy)
+                string("versions",stamp.versions);string("generation",stamp.generation)
+                json.name("entries").beginArray()
+                for(row in snapshot.items) {
+                    currentCoroutineContext().ensureActive()
+                    val uri=row.savedUri?:continue
+                    if(row.isPrivate||row.hidden)continue
+                    json.beginObject()
+                    string("id",row.id);string("uri",uri);string("name",row.originalName)
+                    string("type",row.mediaType.name);number("size",row.sizeBytes);number("date",row.createdAtEpochMillis)
+                    string("album",row.groupId);string("bucket",row.bulkMediaKey);number("duration",row.durationMs)
+                    string("title",row.sourceAudioTitle);string("artist",row.sourceAudioArtist)
+                    json.name("aliases").beginArray()
+                    for(alias in snapshot.identities[uri].orEmpty())json.value(alias)
+                    json.endArray()
+                    string("fingerprint",snapshot.fingerprints[uri])
+                    json.endObject()
+                }
+                json.endArray()
+                json.name("complete").value(complete)
+                json.endObject()
+                json.flush()
+                currentCoroutineContext().ensureActive()
                 target.finishWrite(output)
             } catch (e: Exception) { target.failWrite(output); throw e }
         }

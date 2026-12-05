@@ -75,6 +75,40 @@ internal object AudioQueuePlayback {
             player.play()
         } else if (player.playWhenReady) player.pause() else player.play()
     }
+    /** Manual navigation in the existing service-owned queue. A seek cannot
+     * recover an idle/failed decoder by itself; retain the user's play/pause intent. */
+    fun step(player:Player,next:Boolean):Boolean {
+        if(player.mediaItemCount==0 || (next && !player.hasNextMediaItem()))return false
+        val command=if(next)Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM else Player.COMMAND_SEEK_TO_PREVIOUS
+        if(!player.isCommandAvailable(command))return false
+        val requested=player.playWhenReady
+        if(next)player.seekToNextMediaItem() else player.seekToPrevious()
+        val prepare=player.playbackState==Player.STATE_IDLE || player.playbackState==Player.STATE_ENDED || player.playerError!=null
+        if(prepare){player.prepare();player.playWhenReady=requested}
+        com.domenota.medialoader.core.logging.AppLog.i("Audio","Manual skip · next=$next · prepare=$prepare · state=${player.playbackState} · requestedPlaying=$requested")
+        return true
+    }
+    /** Capture actual playback traversal, including shuffle, ignoring repeat and position. */
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    fun playlistSnapshot(player: Player): List<MediaItem> {
+        require(player.isCommandAvailable(Player.COMMAND_GET_TIMELINE))
+        val timeline = player.currentTimeline
+        val count = player.mediaItemCount
+        val shuffle = player.shuffleModeEnabled
+        require(count > 0 && timeline.windowCount == count)
+        val seen = HashSet<Int>()
+        val ordered = ArrayList<MediaItem>(count)
+        var index = timeline.getFirstWindowIndex(shuffle)
+        while (index in 0 until count && seen.add(index)) {
+            val item = player.getMediaItemAt(index)
+            require(!PrivatePlaybackPolicy.isPrivate(item) && item.mediaId.isNotBlank())
+            ordered.add(item)
+            index = timeline.getNextWindowIndex(index, Player.REPEAT_MODE_OFF, shuffle)
+        }
+        check(ordered.size == count && index == androidx.media3.common.C.INDEX_UNSET)
+        return ordered
+    }
+
     fun move(player: Player, from: Int, to: Int): Boolean {
         if (from !in 0 until player.mediaItemCount || to !in 0 until player.mediaItemCount) return false
         nextBatches.remove(player)
@@ -109,7 +143,9 @@ internal object AudioQueuePlayback {
     }
     /** An explicit Play/Shuffle action starts a frozen selection, even if its
      * first track is currently playing. Ordinary preview/toggle stays unchanged. */
-    fun startSelection(player: Player, items: List<MediaItem>, shuffle: Boolean, requestedId: String? = null, permit: AudioQueueReadPermit? = null): Boolean {
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    fun startSelection(player: Player, items: List<MediaItem>, shuffle: Boolean, requestedId: String? = null, permit: AudioQueueReadPermit? = null,
+        startAtShuffleHead:Boolean=false): Boolean {
         requireAudioQueueRead(items, permit)
         val public = items.filterNot { PrivatePlaybackPolicy.isPrivate(it) }.distinctBy { it.mediaId }
         if (public.isEmpty()) return false
@@ -117,8 +153,61 @@ internal object AudioQueuePlayback {
         if(start<0)return false
         nextBatches.remove(player)
         player.shuffleModeEnabled = shuffle
-        selectQueue(player,public,start)
+        if(shuffle && startAtShuffleHead && requestedId==null) {
+            // Keep the physical timeline in playlist order. Start at the first
+            // native shuffled window so repeat-off can traverse every track.
+            val same=sameOrderedQueue(player,public)
+            if(!same)DetailedPerformance.measure(PerfWork.PLAYER_QUEUE_REPLACE){player.setMediaItems(public,0,0L)}
+            val first=player.currentTimeline.getFirstWindowIndex(true).takeIf { it in public.indices } ?: start
+            DetailedPerformance.measure(PerfWork.PLAYER_QUEUE_REUSE){player.seekTo(first,0L)}
+            if(!same || player.playbackState==Player.STATE_IDLE || player.playbackState==Player.STATE_ENDED || player.playerError!=null)player.prepare()
+        }else selectQueue(player,public,start)
         player.play()
+        return true
+    }
+    /** Reorder the actual timeline, only for the identified active source.
+     * Moving existing MediaItems retains the current period and decoder. Never
+     * replace, prepare, seek, play or pause; a different source is untouched.
+     * Reject membership/URI changes before the first move rather than silently
+     * dropping manual queue additions or introducing unavailable media. */
+    fun reorderSource(player:Player,sourceId:String,desired:List<Pair<String,String>>,permit:AudioQueueReadPermit?=null):Boolean {
+        val items=(0 until player.mediaItemCount).map(player::getMediaItemAt)
+        fun source(item:MediaItem):String? {
+            val extras=item.mediaMetadata.extras
+            return extras?.getString(AudioPlaybackMetadata.PLAYLIST_ID)?.let{"playlist:$it"}
+                ?:extras?.getString(AudioPlaybackMetadata.RESUME_CONTEXT)?.takeIf{it.startsWith("folder:")}
+        }
+        if(items.none{source(it)==sourceId})return true
+        if(player.currentMediaItem==null||items.any{PrivatePlaybackPolicy.isPrivate(it)||source(it)!=sourceId})return false
+        requireAudioQueueRead(items,permit)
+        val actual=items.map{item->
+            val uri=item.mediaMetadata.extras?.getString(AudioPlaybackMetadata.PUBLIC_URI)
+                ?:item.localConfiguration?.uri?.toString()?:return false
+            item.mediaId to uri
+        }
+        val moves=SourceQueueOrder.moves(actual,desired)?:return false
+        if(!player.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)||
+            !player.isCommandAvailable(Player.COMMAND_SET_SHUFFLE_MODE))return false
+        nextBatches.remove(player)
+        for(move in moves){
+            if(player.mediaItemCount!=items.size)return false
+            player.moveMediaItems(move.from,move.from+move.count,move.to)
+        }
+        if(player.shuffleModeEnabled)player.shuffleModeEnabled=false
+        return player.mediaItemCount==desired.size&&desired.indices.all{i->
+            val item=player.getMediaItemAt(i)
+            val uri=item.mediaMetadata.extras?.getString(AudioPlaybackMetadata.PUBLIC_URI)
+                ?:item.localConfiguration?.uri?.toString()
+            item.mediaId==desired[i].first&&uri==desired[i].second
+        }
+    }
+
+    /** Reset only the active public playlist; no seek, play/pause or database mutation. */
+    fun resetPlaylistShuffle(player:Player,playlistId:String):Boolean {
+        val current=player.currentMediaItem ?: return false
+        if(PrivatePlaybackPolicy.isPrivate(current) ||
+            current.mediaMetadata.extras?.getString(AudioPlaybackMetadata.PLAYLIST_ID)!=playlistId)return false
+        player.shuffleModeEnabled=false
         return true
     }
     /** A deliberate resume never toggles/replaces by a stale UI index. */
@@ -160,6 +249,8 @@ internal object AudioQueuePlayback {
             toggle(player, permit)
         } else {
             nextBatches.remove(player)
+            // Selecting a track is not an explicit reset of the player's
+            // random playback mode. Source order/reset actions stay separate.
             selectQueue(player,public,index)
             player.play()
         }

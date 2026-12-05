@@ -1,5 +1,7 @@
 package com.domenota.medialoader.data
 
+import com.domenota.medialoader.core.model.RussianQuantity
+
 import com.domenota.medialoader.data.search.MusicOrigins
 import com.domenota.medialoader.data.search.MusicOriginProvider
 import kotlinx.coroutines.ensureActive
@@ -116,8 +118,6 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import com.domenota.medialoader.core.model.PreferredVideoQuality
-import com.domenota.medialoader.data.preferences.VideoPreferences
 import com.domenota.medialoader.data.preview.RemoteImageLoader
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -251,6 +251,7 @@ class MediaRepository private constructor(context: Context) {
 
     private val gapiKeys = com.domenota.medialoader.data.gapi.GapiKeyStore(appContext)
     private val gapiRequests = com.domenota.medialoader.data.gapi.GapiRequestCoordinator()
+    private val gapiYouTube = com.domenota.medialoader.data.gapi.GapiYouTubeReserve(gapiKeys, gapiRequests, ::networkAvailable)
     private fun networkAvailable(): Boolean {
         val manager = appContext.getSystemService(android.content.Context.CONNECTIVITY_SERVICE)
             as? android.net.ConnectivityManager
@@ -287,10 +288,14 @@ class MediaRepository private constructor(context: Context) {
         referer = com.domenota.medialoader.core.provider.VkDirectMedia.REFERER)
     private val recognitionAudioPreprocessor = RecognitionAudioPreprocessor(appContext)
     private val sourceCoverGate = Semaphore(2)
-    private val videoPreferences = VideoPreferences(appContext)
+    private val sourceProfiles = com.domenota.medialoader.data.download.SourceDownloadProfiles(appContext)
     private val recognitionScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val waveformGate = Semaphore(1)
     private val musicPostProcessGate = Semaphore(1)
+    private val privateMoveBatch = com.domenota.medialoader.data.privatevault.PrivateMoveBatch()
+    internal val privateMoveBatchActive = privateMoveBatch.active
+    internal suspend fun withPrivateMoveBatch(action: suspend () -> Unit) = privateMoveBatch.run(action)
+    internal suspend fun committedPrivateIds(): Set<String> = history.observePrivate().first().mapTo(hashSetOf()) { it.id }
     private val recognitionRetries = ConcurrentHashMap<String, Int>()
     private val _recognitionActive = MutableStateFlow(0)
     val recognitionActive: StateFlow<Int> = _recognitionActive.asStateFlow()
@@ -302,18 +307,24 @@ class MediaRepository private constructor(context: Context) {
         preprocessor = recognitionAudioPreprocessor,
         metadataWriter = Mp3MetadataWriter(appContext),
     )
+    private val downloadNetwork = com.domenota.medialoader.data.download.DownloadNetworkPreferences(appContext)
     private val queue = DownloadQueue(
         history = history,
         engine = RoutingDownloadEngine(
             media = HttpDownloadEngine(appContext, storage, sessions::cookies),
             audio = AudioDownloadEngine(AudioExtractor(appContext, storage, sessions::cookies)),
-            youtube = YouTubeDownloadEngine(appContext, storage, youtubeDl),
+            youtube = YouTubeDownloadEngine(appContext, storage, youtubeDl, gapiYouTube),
             vk = VkDownloadEngine(appContext, storage, vkDl),
             rutube = RutubeDownloadEngine(appContext, storage, rutubeDl),
             hitmoz = HitMozDownloadEngine(appContext, storage),
             muzmo = MuzmoDownloadEngine(appContext, storage),
         ),
         existingNames = storage::existingNames,
+        destinationFor = { item -> sourceProfiles.folderPath(item.providerId, storage.usesSelectedFolder) },
+        networkWait = downloadNetwork::waitFor,
+        networkUpdates = downloadNetwork.changes(),
+        restoreWaitingAllowed = resolver::canDownload,
+        onDeferredRestored = { ActiveDownloadService.start(appContext) },
         scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
         onBatchChanged = { id, items -> notifier.update(id, items) },
         onCompleted = { task, result ->
@@ -464,8 +475,13 @@ class MediaRepository private constructor(context: Context) {
                 ?: error("Возвращённый файл не открывается для проверки размера")
             fd.use { it.statSize.takeIf { bytes -> bytes >= 0 } }
         },
+        importCopyWithProgress = privateFiles::importUri,
+        clearPrivateSource = history::clearPrivateSourceWhenCurrent,
     ) }
-    suspend fun moveToPrivate(id: String) = musicPostProcessGate.withPermit {
+    suspend fun moveToPrivate(id: String) = withPrivateMoveBatch { moveToPrivate(id) {} }
+
+    internal suspend fun moveToPrivate(id: String, onPhase: (com.domenota.medialoader.data.privatevault.PrivateMovePhase) -> Unit) = musicPostProcessGate.withPermit {
+        onPhase(com.domenota.medialoader.data.privatevault.PrivateMovePhase.IDENTITY)
         folderVisibility.requireVisibleMember(id)
         val original = history.byId(id)
         val source = when {
@@ -476,7 +492,7 @@ class MediaRepository private constructor(context: Context) {
         val aliases = source?.let { PublicMediaIdentity.capture(appContext, it) }.orEmpty()
         movingPublicAliases[id] = aliases
         try {
-            privateOperations.move(id)
+            privateOperations.move(id, onPhase)
         } finally {
             // A copy may have committed before cancellation or public-source cleanup failure.
             // Publish only after checking the actual committed row; failed copies stay public.
@@ -518,6 +534,51 @@ class MediaRepository private constructor(context: Context) {
     suspend fun setDownloadFavorite(id: String, favorite: Boolean) { history.byId(id)?.let(::requireMediaAccess); catalog.setFavorite(id, favorite) }
     suspend fun toggleDownloadFavorite(id: String) { history.byId(id)?.let(::requireMediaAccess); catalog.toggleFavorite(id) }
     val bulk by lazy { BulkCoordinator(appContext, this, CoroutineScope(SupervisorJob() + Dispatchers.IO)) }
+    private val taskFeedScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    init {
+        com.domenota.medialoader.data.tasks.TaskCenter.initialize(appContext)
+        com.domenota.medialoader.data.tasks.observeDuplicateTasks(appContext, taskFeedScope)
+        taskFeedScope.launch {
+            combine(downloads, com.domenota.medialoader.data.tasks.TaskHistoryStore.settings, bulk.state) { rows, settings, job -> Triple(rows,settings,job) }.collect { (rows, settings, job) ->
+                val feed = com.domenota.medialoader.data.tasks.DownloadTaskFeed
+                val cutoff = if(settings.retention==0) 0L else System.currentTimeMillis() - settings.retention * 86_400_000L
+                val bulkFeed=com.domenota.medialoader.data.tasks.BulkTaskFeed
+                val taskRegistry=com.domenota.medialoader.data.tasks.TaskCenter.registry
+                val bulkRow=bulkFeed.snapshot(job,rows)
+                taskRegistry.publish(com.domenota.medialoader.data.tasks.TaskOwner.BULK,listOfNotNull(bulkRow)) { id, action ->
+                    val live=bulk.state.value
+                    if(id==com.domenota.medialoader.data.tasks.taskId(com.domenota.medialoader.data.tasks.TaskOwner.BULK,live.jobId)) {
+                        when(action) {
+                            com.domenota.medialoader.data.tasks.TaskCommand.PAUSE -> bulk.pause()
+                            com.domenota.medialoader.data.tasks.TaskCommand.RESUME -> bulk.resume()
+                            com.domenota.medialoader.data.tasks.TaskCommand.CANCEL -> if(live.phase==com.domenota.medialoader.data.bulk.BulkPhase.ANALYZING)bulk.stopAnalysis() else bulk.stop()
+                            com.domenota.medialoader.data.tasks.TaskCommand.RETRY -> bulk.retryFailed()
+                            else -> Unit
+                        }
+                    }
+                }
+                val relevant = rows.filter { it.createdAtEpochMillis >= cutoff ||
+                    it.state == DownloadState.RUNNING || it.state == DownloadState.QUEUED }
+                com.domenota.medialoader.data.tasks.TaskCenter.registry.publish(
+                    com.domenota.medialoader.data.tasks.TaskOwner.DOWNLOADS, feed.groups(relevant.filterNot { com.domenota.medialoader.data.tasks.BulkTaskFeed.belongs(it,job) })
+                ) { id, action ->
+                    taskFeedScope.launch {
+                        val targets = feed.commandTargets(history.all(), id, action)
+                        targets.forEach { target ->
+                            try {
+                                when (action) {
+                                    com.domenota.medialoader.data.tasks.TaskCommand.CANCEL -> cancel(target)
+                                    com.domenota.medialoader.data.tasks.TaskCommand.RETRY -> retry(target)
+                                    else -> Unit
+                                }
+                            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                              catch (_: Exception) { }
+                        }
+                    }
+                }
+            }
+        }
+    }
     val hiddenCount: Flow<Int> = history.observeHiddenCount()
     val hiddenItems: Flow<List<DownloadEntity>> = history.observeHidden()
     fun trashedUri(id: String): String? = storage.trashedUri(id)
@@ -743,6 +804,8 @@ class MediaRepository private constructor(context: Context) {
                 val version=TrackRecognitionVersion(source.id,uri,TrackRecognitionCache.sha256(appContext,uri),epoch)
                 val initial=withContext(Dispatchers.IO){TrackRecognitionCache.loadRetry(appContext,version)}
                     ?:TrackRetryState(RecognitionWindowPlanner.playbackStarts(recognitionAudioPreprocessor.savedDurationMs(uri),positionMs))
+                if(initial.candidate==null)com.domenota.medialoader.data.recognition.ShazamClient.cooldownRemainingMs()
+                    .takeIf{it>0}?.let{throw com.domenota.medialoader.data.recognition.ShazamRateLimitException(it,requestSent=false)}
                 val found=withContext(Dispatchers.Default){
                     TrackRecognitionRetry.search(initial,if(initial.rejected.isNotEmpty())maxOf(maxAttempts,5) else maxAttempts,
                         {at->recognitionAudioPreprocessor.decodeTrackWindow(uri,at)},liveMusicRecognizer,
@@ -1035,13 +1098,19 @@ class MediaRepository private constructor(context: Context) {
     /** Uses the same provider extractor without changing saved sessions on a diagnostic failure. */
     suspend fun diagnosticResolve(url: String): List<MediaItem> = resolver.resolve(url)
 
-    /** GAPI first for Instagram and ordinary VK links; existing extractors and saved sessions remain per-request fallbacks. */
-    suspend fun resolve(url: String): List<MediaItem> = try {
+    /** Paid YouTube analysis is available only through the explicit interactive operation. */
+    suspend fun resolve(url: String, allowPaidYouTubeAnalysis: Boolean = false): List<MediaItem> = try {
+        val reserveAtStart = allowPaidYouTubeAnalysis && gapiYouTube.enabled
         val startedAt = android.os.SystemClock.elapsedRealtime()
         val sourceHost = runCatching { android.net.Uri.parse(url).host.orEmpty() }.getOrDefault("")
         AppLog.verbose("Resolve", "Begin · host=$sourceHost")
         coroutineScope {
-            resolver.resolve(url).map { item -> async {
+            val resolved = try { resolver.resolve(url) } catch (error: ProviderException) {
+                if (!reserveAtStart || !gapiYouTube.enabled || error.providerId != YouTubeProvider.ID ||
+                    error.reason != ProviderException.Reason.TEMPORARY_FAILURE || !error.allowGapiReserve) throw error
+                gapiYouTube.analyze(url)
+            }
+            resolved.map { item -> async {
                 if (item.providerId == YouTubeProvider.ID || item.providerId == VkProvider.ID ||
                     item.providerId == RutubeProvider.ID) item
                 else if (item.type == MediaType.AUDIO) item.copy(
@@ -1060,7 +1129,7 @@ class MediaRepository private constructor(context: Context) {
             } }.awaitAll().map { item ->
                 item.copy(sourcePageUrl = item.sourcePageUrl ?: if (item.providerId == VkProvider.ID) item.downloadUrl else url)
             }
-        }.let { PreferredVideoQuality.apply(it, videoPreferences.preferredHeight, videoPreferences.qualityDirection) }.also { results ->
+        }.let(sourceProfiles::defaults).also { results ->
             AppLog.verbose(
                 "Resolve",
                 "Completed · items=${results.size} · sources=${results.map { it.providerId }.distinct().joinToString(",")} · elapsedMs=${android.os.SystemClock.elapsedRealtime() - startedAt}",
@@ -1890,7 +1959,7 @@ class MediaRepository private constructor(context: Context) {
             }
         }
         AppLog.i("Trash", "Permanent deletion ended · removed=$removed · failed=$failed")
-        if (failed > 0) throw java.io.IOException("Не удалось удалить $failed файлов. Остальные записи сохранены.")
+        if (failed > 0) throw java.io.IOException("Не удалось удалить ${RussianQuantity.FILE.count(failed)}. Остальные записи сохранены.")
         return removed
     }
 
@@ -1916,6 +1985,12 @@ class MediaRepository private constructor(context: Context) {
         requireMediaAccess(previous)
         require(!previous.isPrivate)
         if (previous.sourceUrl == null) return
+        if (com.domenota.medialoader.data.download.DownloadNetworkWait.from(previous.state, previous.errorMessage) ==
+            com.domenota.medialoader.data.download.DownloadNetworkWait.WIFI) {
+            ActiveDownloadService.start(appContext)
+            queue.downloadNow(id)
+            return
+        }
         if (previous.state != com.domenota.medialoader.core.model.DownloadState.FAILED &&
             previous.state != com.domenota.medialoader.core.model.DownloadState.CANCELLED) return
         ActiveDownloadService.start(appContext)

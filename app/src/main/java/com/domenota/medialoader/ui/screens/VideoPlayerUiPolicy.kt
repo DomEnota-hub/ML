@@ -4,11 +4,30 @@ internal object VideoPlayerUiPolicy {
     const val CONTROLS_TIMEOUT_MS = 3_000L
     const val NATIVE_CONTROLLER_TIMEOUT_MS = 3_000
 
+    val playbackSpeeds = listOf(.25f, .5f, .75f, 1f, 1.25f, 1.5f, 2f)
+
+    fun nextPlaybackSpeed(current: Float): Float = if (!current.isFinite() || current <= 0f) 1f
+        else playbackSpeeds.firstOrNull { it > current } ?: playbackSpeeds.first()
+
     fun shouldScheduleHide(
         isPlaying: Boolean,
         chromeVisible: Boolean,
         controlsLocked: Boolean,
     ): Boolean = isPlaying && chromeVisible && !controlsLocked
+
+    /** Double taps are independent of play/pause and horizontal pager ownership. */
+    fun doubleTapSeekDelta(x: Float, width: Int): Long? = when {
+        width <= 0 || !x.isFinite() || x !in 0f..width.toFloat() -> null
+        x < width * .42f -> -10_000L
+        x > width * .58f -> 10_000L
+        else -> null
+    }
+
+    fun doubleTapSeekTarget(positionMs: Long, durationMs: Long, deltaMs: Long): Long? {
+        if (durationMs <= 0L || durationMs >= Long.MAX_VALUE / 2L) return null
+        val position = positionMs.coerceIn(0L, durationMs)
+        return (position + deltaMs.coerceIn(-10_000L, 10_000L)).coerceIn(0L, durationMs)
+    }
 
     fun shouldRestartFromBeginning(playbackEnded: Boolean): Boolean = playbackEnded
 

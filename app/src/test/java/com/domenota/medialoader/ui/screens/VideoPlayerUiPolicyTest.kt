@@ -5,6 +5,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VideoPlayerUiPolicyTest {
+    @Test fun speedMenuAndCycleIncludeQuarterSpeedWithoutDroppingExistingOptions() {
+        val policy = VideoPlayerUiPolicy
+        val speeds = listOf(.25f, .5f, .75f, 1f, 1.25f, 1.5f, 2f)
+        org.junit.Assert.assertEquals(speeds, policy.playbackSpeeds)
+        speeds.forEachIndexed { index, speed ->
+            org.junit.Assert.assertEquals(speeds[(index + 1) % speeds.size], policy.nextPlaybackSpeed(speed))
+        }
+        org.junit.Assert.assertEquals(1f, policy.nextPlaybackSpeed(Float.NaN))
+        org.junit.Assert.assertEquals(1f, policy.nextPlaybackSpeed(0f))
+        org.junit.Assert.assertEquals(.5f, policy.nextPlaybackSpeed(.3f))
+    }
+
     @Test fun nativeControllerOwnsTheThreeSecondTimeout() {
         assertTrue(VideoPlayerUiPolicy.NATIVE_CONTROLLER_TIMEOUT_MS == 3_000)
     }

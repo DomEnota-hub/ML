@@ -1,5 +1,7 @@
 package com.domenota.medialoader.ui.screens
 
+import com.domenota.medialoader.core.model.RussianQuantity
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -235,7 +237,7 @@ internal fun HistoricalRecoverySection(activeDownloadCount: Int) {
             confirmButton = { NeutralTextButton(enabled = canBatch, onClick = {
                 batchConfirmation = null
                 run(ids, trial = false)
-            }) { Text("Начать замену ${ids.size} файлов") } },
+            }) { Text("Начать замену ${RussianQuantity.FILE.genitive(ids.size)}") } },
             dismissButton = { NeutralTextButton(onClick = { batchConfirmation = null }) { Text("Отмена") } })
     }
     if (resumeConfirmation) AlertDialog(

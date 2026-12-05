@@ -46,17 +46,25 @@ class PrivateMediaOperationsTest {
     @Test fun failedPublicRemovalRetainsVerifiedCopyAndRetryState() = runBlocking {
         var saved = row()
         var allowDelete = false
+        var cleared = 0
         val deleted = mutableListOf<String>()
         val ops = PrivateMediaOperations({}, { saved }, { saved = it }, {},
             { _, _ -> "file:///private/id.mp4" }, { deleted += it; true },
-            { allowDelete }, { error("unused") })
+            { allowDelete }, { error("unused") }, clearPrivateSource = { pending ->
+                assertTrue(allowDelete)
+                assertEquals(saved, pending)
+                cleared++
+                saved = saved.copy(privateSourceUri = null)
+            })
         assertTrue(runCatching { ops.move("id") }.isFailure)
         assertTrue(saved.isPrivate)
         assertEquals("content://public/1", saved.privateSourceUri)
         assertTrue(deleted.isEmpty())
+        assertEquals(0, cleared)
         allowDelete = true
         ops.finishMove("id")
         assertNull(saved.privateSourceUri)
+        assertEquals(1, cleared)
     }
 
     @Test fun databaseFailureKeepsPublicSourceAndCleansCopy() = runBlocking {
@@ -138,4 +146,5 @@ class PrivateMediaOperationsTest {
         assertEquals("locked", runCatching { ops.restore("id") }.exceptionOrNull()?.message)
         assertEquals("locked", runCatching { ops.delete("id") }.exceptionOrNull()?.message)
     }
+
 }

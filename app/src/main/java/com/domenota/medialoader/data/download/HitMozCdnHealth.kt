@@ -14,23 +14,25 @@ internal class HitMozCdnHealth(
     private val failureWindowMs: Long = 5 * 60_000L,
 ) {
     private data class Failure(val count: Int, val at: Long)
-    private val failures = ConcurrentHashMap<String, Failure>()
+    private data class Route(val host:String,val network:Long?)
+    // Network handles are process-local diagnostic keys only. Never log them.
+    private val failures = ConcurrentHashMap<Route, Failure>()
 
-    fun failed(host: String, now: Long) {
+    fun failed(host: String, now: Long, network:Long?=null) {
         if (!isMediaCdn(host)) return
         val name = host.lowercase(Locale.ROOT)
-        failures.compute(name) { _, previous ->
+        failures.compute(Route(name,network)) { _, previous ->
             if (previous == null || now - previous.at > failureWindowMs) Failure(1, now)
             else Failure((previous.count + 1).coerceAtMost(10), now)
         }
         if (failures.size > 80) failures.entries.removeIf { now - it.value.at > failureWindowMs }
     }
 
-    fun recovered(host: String) { failures.remove(host.lowercase(Locale.ROOT)) }
+    fun recovered(host: String, network:Long?=null) { failures.remove(Route(host.lowercase(Locale.ROOT),network)) }
 
-    fun coolingDown(host: String, now: Long): Boolean {
+    fun coolingDown(host: String, now: Long, network:Long?=null): Boolean {
         if (!isMediaCdn(host)) return false
-        val record = failures[host.lowercase(Locale.ROOT)] ?: return false
+        val record = failures[Route(host.lowercase(Locale.ROOT),network)] ?: return false
         return record.count >= 2 && now - record.at in 0 until cooldownMs
     }
 

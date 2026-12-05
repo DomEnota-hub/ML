@@ -39,21 +39,24 @@ class GalleryAlbumNavigationTest {
         val restoration = StateRestorationTester(compose)
         val photo = DownloadEntity("a", "device", "Photo.jpg", MediaType.PHOTO, DownloadState.COMPLETED, "file:///a.jpg", null, 0)
         var detail = false
+        val drawer=com.domenota.medialoader.ui.components.DrawerAdmission()
         val selectedTab = mutableIntStateOf(1)
-        restoration.setContent { MaterialTheme {
+        restoration.setContent { androidx.compose.runtime.CompositionLocalProvider(
+            com.domenota.medialoader.ui.components.LocalDrawerAdmission provides drawer) { MaterialTheme {
             GalleryModeScreen(listOf(photo), LibrarySource.APP, false, null,
                 listOf(CatalogFolderEntity("f", "Отпуск", "отпуск", 0)), listOf(CatalogAssignmentEntity("a", "f", false)),
                 { Text("Главная шапка") }, { _, _ -> }, {}, { _, _ -> }, { _, _ -> }, { "new" }, {}, {}, { _, _ -> }, {},
                 searchVisible = false, tabOverride = selectedTab.intValue,
                 onTabChange = { selectedTab.intValue = it },
                 onDetailChange = { detail = it })
-        } }
+        } } }
         compose.onNodeWithText("Мои папки").assertExists()
         compose.onNodeWithText("Отпуск").performClick()
         compose.onNodeWithText("Главная шапка").assertDoesNotExist()
         compose.onNodeWithText("Мои папки").assertDoesNotExist()
         compose.onNodeWithContentDescription("Photo.jpg").assertIsDisplayed()
         assertTrue(detail)
+        compose.runOnIdle { assertTrue(drawer.admitted) }
         restoration.emulateSavedInstanceStateRestore()
         compose.onNodeWithText("Отпуск").assertExists()
         compose.onNodeWithContentDescription("Photo.jpg").assertIsDisplayed()
