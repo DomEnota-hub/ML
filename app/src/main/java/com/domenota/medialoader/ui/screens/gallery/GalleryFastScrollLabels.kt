@@ -28,3 +28,16 @@ internal fun galleryFastScrollLabels(rows: List<DownloadEntity>, grouped: Boolea
         }else rows.forEach{add(label(it))}
     }
 }
+
+/** Labels for removal-only copies: every retained row already has a verified day. */
+internal fun galleryLabelsFromKnownDates(ids: List<String>, sections: Map<java.time.LocalDate,List<DownloadEntity>>,
+    dateById: Map<String,java.time.LocalDate>, grouped: Boolean): List<String> {
+    if (ids.isEmpty()) return listOf("")
+    val format = DateTimeFormatter.ofPattern("dd.MM.yyyy", Locale.ROOT)
+    val labels = sections.keys.associateWith { it.format(format) }
+    return buildList(ids.size + sections.size + 1) {
+        add(labels.getValue(dateById.getValue(ids.first())))
+        if (grouped) sections.forEach { (day, rows) -> repeat(rows.size + 1) { add(labels.getValue(day)) } }
+        else ids.forEach { add(labels.getValue(dateById.getValue(it))) }
+    }
+}

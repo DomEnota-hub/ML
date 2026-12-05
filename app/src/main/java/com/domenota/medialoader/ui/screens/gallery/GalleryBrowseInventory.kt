@@ -17,6 +17,11 @@ internal class GalleryBrowseInventory private constructor(
     val favorites: List<DownloadEntity>,
     private val hiddenFolders: Set<String>,
 ) {
+    // Index constructed with the browse generation, normally on the projection worker.
+    private val allowedRows = items.associate { it.id to it.savedUri }
+    fun containsAddress(row:DownloadEntity):Boolean =
+        allowedRows.containsKey(row.id) && allowedRows[row.id]==row.savedUri
+
     /** Content equivalence across routine MediaStore/catalog re-emissions.
      * Preserve the previously verified grid and date-group cache if the actual
      * public album/media identity has not changed. Checked on Default, off UI. */
@@ -41,31 +46,35 @@ internal class GalleryBrowseInventory private constructor(
     /** Visibility-only transition: remove rows, preserving ordering and warm grids.
      * No provider lookup, identity resolution, sort, decode or bitmap copy. */
     fun retainAllowed(allowed: (DownloadEntity) -> Boolean): GalleryBrowseInventory {
-        if (items.all(allowed)) return this
         val kept = items.filter(allowed)
+        if (kept.size == items.size) return this
         val ids = kept.mapTo(HashSet()) { it.id }
-        val byFolder = GalleryLibraryState.filter(kept, assignments, "all", "", buckets).groupBy { catalog[it.id]?.folderId }
-        val byDevice = media.filter { it.id in ids }.groupBy { buckets[it.id]?.id }
+        val keptMedia = media.filter { it.id in ids }
+        val byFolder = kept.asSequence().filter { !it.hidden && !it.isPrivate &&
+            it.state == com.domenota.medialoader.core.model.DownloadState.COMPLETED &&
+            (it.mediaType == com.domenota.medialoader.core.model.MediaType.PHOTO || it.mediaType == com.domenota.medialoader.core.model.MediaType.VIDEO) }
+            .groupBy { catalog[it.id]?.folderId }
+        val byDevice = keptMedia.groupBy { buckets[it.id]?.id }
         val nextAlbums = albums.map { album ->
             val rows = if (album.key.startsWith("folder:")) byFolder[album.key.removePrefix("folder:")].orEmpty()
                 else byDevice[album.key.removePrefix("device:")].orEmpty()
             album.copy(count = rows.size, cover = rows.firstOrNull().takeIf { album.cover != null })
         }
         val next = GalleryBrowseInventory(kept, assignments.filter { it.downloadId in ids },
-            catalog.filterKeys { it in ids }, buckets.filterKeys { it in ids }, media.filter { it.id in ids },
+            catalog.filterKeys { it in ids }, buckets.filterKeys { it in ids }, keptMedia,
             nextAlbums, videos.filter { it.id in ids }, favorites.filter { it.id in ids }, hiddenFolders)
         synchronized(gridCache) {
             gridCache.forEach { (key, value) -> next.gridCache[key] = value.retainAllowed(key) { it.id in ids } }
         }
         return next
     }
-    fun select(selection: String, search: String): List<DownloadEntity> {
+    fun select(selection: String, search: String, noteMatches: Set<String> = emptySet()): List<DownloadEntity> {
         if (search.isBlank()) when (selection) {
             "all" -> return media
             "videos" -> return videos
             "favorites" -> return favorites
         }
-        return GalleryLibraryState.filter(items, assignments, selection, search, buckets, hiddenFolders)
+        return GalleryLibraryState.filter(items, assignments, selection, search, buckets, hiddenFolders, noteMatches)
     }
     companion object {
         val EMPTY = build(emptyList(), emptyList(), emptyList(), LibrarySource.APP, emptyMap(), emptySet())

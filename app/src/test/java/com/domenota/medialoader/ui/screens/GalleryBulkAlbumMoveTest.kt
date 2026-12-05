@@ -67,7 +67,7 @@ class GalleryBulkAlbumMoveTest {
         compose.onNodeWithText("Переместить 2").performClick()
         compose.waitForIdle()
         assertEquals(listOf("a" to "work", "b" to "work"), moved)
-        compose.onNodeWithContentDescription("Переместить выбранные в альбом").assertDoesNotExist()
+        compose.onNodeWithTag("gallery-selection-toolbar").assertDoesNotExist()
     }
 
     @Test fun newPhoneAlbumNamesCannotEscapeThePhotoDirectory() {

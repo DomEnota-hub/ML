@@ -4,8 +4,23 @@ import kotlin.math.abs
 
 internal enum class VideoGestureMode { NONE, SEEK, BRIGHTNESS, VOLUME }
 
+internal enum class GalleryHorizontalMode { NONE, SEEK, SWITCH_VIDEO }
+
 internal object VideoGesturePolicy {
     fun inlineGallerySeekFraction(): Float = .45f
+
+    fun galleryHorizontalMode(startY: Float, height: Float, navigationReady: Boolean): GalleryHorizontalMode {
+        if (!startY.isFinite() || !height.isFinite() || height <= 0f || startY !in 0f..height) return GalleryHorizontalMode.NONE
+        if (startY >= height * (1f - inlineGallerySeekFraction())) return GalleryHorizontalMode.SEEK
+        return if (navigationReady) GalleryHorizontalMode.SWITCH_VIDEO else GalleryHorizontalMode.NONE
+    }
+
+    /** One intentional swipe, committed on release. No switch from a short drag. */
+    fun gallerySwipeDirection(delta: Float, width: Float, threshold: Float, vertical: Float = 0f): Int? {
+        if (!delta.isFinite() || !width.isFinite() || !threshold.isFinite() || width <= 0f || threshold <= 0f) return null
+        if (!vertical.isFinite() || abs(delta) < abs(vertical) * 1.5f || abs(delta) < maxOf(threshold, width * .12f)) return null
+        return if (delta < 0f) 1 else -1
+    }
 
     /** Buffering preserves play intent. Pause, idle, end, and failure release paging. */
     fun playbackOwnsGestures(playWhenReady: Boolean, readyOrBuffering: Boolean, failed: Boolean): Boolean =

@@ -32,4 +32,15 @@ class HitMozCdnHealthTest {
         health.failed("cdn12.deliciousoranges.com", 400_000)
         assertFalse(health.coolingDown("cdn12.deliciousoranges.com", 400_000))
     }
+    @Test fun cooldownIsScopedToCurrentNetworkAndDoesNotPoisonAnotherConnection() {
+        val health=HitMozCdnHealth()
+        val host="cdn8.deliciousoranges.com"
+        health.failed(host,10_000,1L);health.failed(host,11_000,1L)
+        assertTrue(health.coolingDown(host,11_000,1L))
+        assertFalse(health.coolingDown(host,11_000,2L))
+        health.recovered(host,2L)
+        assertTrue(health.coolingDown(host,12_000,1L))
+        health.recovered(host,1L)
+        assertFalse(health.coolingDown(host,12_000,1L))
+    }
 }

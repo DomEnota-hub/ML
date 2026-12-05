@@ -5,7 +5,7 @@ import org.junit.Test
 
 class VideoHoldSpeedTest {
     @Test fun boostRestoresEveryOriginalSpeedAndOnlyAppliesTwice() {
-        for (original in listOf(.75f, 1f, 1.25f, 1.5f, 2f)) {
+        for (original in VideoPlayerUiPolicy.playbackSpeeds) {
             val state = VideoHoldSpeedSession()
             val calls = mutableListOf<Float>()
             assertTrue(state.begin(original, true) {

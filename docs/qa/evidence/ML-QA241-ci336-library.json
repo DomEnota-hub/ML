@@ -1,0 +1,49 @@
+{
+  "run": 46260662229,
+  "sha": "753cf2bef0307134a9fba9c64be45d21b55007b1",
+  "artifact_sha256": "59e88679af5ad041110b78e0c9dfb7e2b0022d995ae635354fb2b5d48f43bbae",
+  "coverage": {
+    "total": 1144,
+    "passed": 1144,
+    "skipped": [],
+    "profiles": [
+      "library"
+    ],
+    "isolated_methods": 39,
+    "workers_observed": 40,
+    "qualification": false
+  },
+  "xml_report": {
+    "total": 1144,
+    "passed": 1144,
+    "skipped": []
+  },
+  "terminal_conclusion": "success",
+  "qualification": "quick only; no APK or device qualification",
+  "selected_cases": [
+    {
+      "id": "com.domenota.medialoader.ui.screens.LibraryModeScreensTest#favoritesSystemBackClearsFilterBeforeLeavingMusic",
+      "status": "passed"
+    },
+    {
+      "id": "com.domenota.medialoader.ui.screens.LibraryModeScreensTest#playlistOpeningAndOverviewAddressSurviveColdProjectionAndLateTopRequest",
+      "status": "passed"
+    },
+    {
+      "id": "com.domenota.medialoader.ui.screens.MusicPlayerControlsTest#artistHasAnAccessibleActionOnlyWithKnownCredit",
+      "status": "passed"
+    },
+    {
+      "id": "com.domenota.medialoader.ui.screens.music.ArtistTrackPolicyTest#inaccessibleRowsAndUriAliasesNeverAppearAndPhysicalAddressIsDeduplicated",
+      "status": "passed"
+    },
+    {
+      "id": "com.domenota.medialoader.ui.screens.music.ArtistTrackPolicyTest#transliterationAndCollaborationMatchWholeArtistCreditsInBothDirections",
+      "status": "passed"
+    },
+    {
+      "id": "com.domenota.medialoader.ui.screens.music.ArtistTracksSheetTest#listActionsUseAllMatchingAliasesAndRevocationDisablesThem",
+      "status": "passed"
+    }
+  ]
+}

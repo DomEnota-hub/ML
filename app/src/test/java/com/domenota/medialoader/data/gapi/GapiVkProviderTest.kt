@@ -36,6 +36,7 @@ class GapiVkProviderTest {
         val ui = context.getSharedPreferences("gapi-vk-ui-test", 0)
         prefs.edit().clear().commit(); ui.edit().clear().commit()
         store = GapiKeyStore(prefs, ui, emptyList(), { clock })
+        store.primaryMethod = GapiKeyStore.PrimaryMethod.GAPI
         store.add("First", "fake-first"); store.add("Second", "fake-second")
     }
     private fun provider(reply: suspend (String) -> GapiResponse) = GapiVkProvider(old, store,

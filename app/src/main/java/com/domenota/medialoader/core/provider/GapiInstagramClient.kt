@@ -192,7 +192,8 @@ private const val MAX_GAPI_MEDIA = 1000
 /** Only relative API routes are accepted and redirects never receive the API key. */
 internal suspend fun fetchGapi(path: String, key: String): GapiResponse = withContext(Dispatchers.IO) {
     if (!path.startsWith("/v2/instagram/media?url=") && !path.startsWith("/v2/instagram/stories?username=") &&
-        !path.startsWith("/v2/vk?url=")) {
+        !path.startsWith("/v2/vk?url=") && !path.startsWith("/v2/youtube/info?url=") &&
+        !path.startsWith("/v2/youtube?url=")) {
         throw GapiException(GapiFailureKind.UNSUPPORTED)
     }
     val connection = URI("https://api.gapi.dev$path").toURL().openConnection() as HttpURLConnection

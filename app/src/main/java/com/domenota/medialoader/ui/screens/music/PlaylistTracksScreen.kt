@@ -76,9 +76,7 @@ internal fun PlaylistTracksScreen(
                     LibrarySourceSelector(source, onSource)
                     OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth().padding(vertical = 8.dp), singleLine = true,
                         placeholder = { Text("Название или исполнитель", fontSize = 13.sp) }, shape = RoundedCornerShape(12.dp))
-                    Text("Нажми на трек, чтобы послушать. На +, чтобы выбрать.", Modifier.padding(bottom = 12.dp),
-                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    com.domenota.medialoader.ui.components.LibraryRefreshIndicator(loading)
                     if (source == LibrarySource.PHONE && message != null) {
                         Text(message, fontSize = 12.sp)
                         TextButton(onAccess) { Text("Разрешить доступ") }
@@ -122,6 +120,6 @@ internal fun PlaylistTracksScreen(
                     catch (e: Exception) { error = e.message ?: "Не удалось добавить треки" }
                     finally { busy = false }
                 }
-            }) { Text("Добавить · ${pending.addedKeys.size}", fontSize = 13.sp) }
+            }) { Text("Добавить: ${pending.addedKeys.size}", fontSize = 13.sp) }
     }
 }

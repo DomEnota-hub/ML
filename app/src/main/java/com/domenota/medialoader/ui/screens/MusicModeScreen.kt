@@ -5,11 +5,13 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import com.domenota.medialoader.ui.components.NeutralTextButton as TextButton
@@ -19,6 +21,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.domenota.medialoader.data.playback.SourceQueueOrder
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -38,6 +43,9 @@ import com.domenota.medialoader.data.playback.SmartTrackCandidate
 import com.domenota.medialoader.data.playback.SmartStatsPeriod
 import com.domenota.medialoader.data.playback.SmartMusicPolicy
 import com.domenota.medialoader.data.playback.ResumeQueueStore
+import com.domenota.medialoader.data.playback.ResumeQueuePolicy
+import com.domenota.medialoader.core.logging.MusicRefreshBlock
+import com.domenota.medialoader.core.logging.MusicRefreshTrace
 import com.domenota.medialoader.data.playback.ResolvedResumeQueue
 import com.domenota.medialoader.ui.components.*
 import com.domenota.medialoader.ui.model.toUi
@@ -47,6 +55,24 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 
+/** The home route owns playlist navigation independently of transient row
+ * projections and changes to detail chrome. */
+internal class MusicPlaylistNavigationState(
+    val selection: MutableState<String?>,
+    val overview: LazyListState,
+    val handledTopRequest: MutableIntState,
+)
+
+@Composable
+internal fun rememberMusicPlaylistNavigationState(): MusicPlaylistNavigationState {
+    val selection = rememberSaveable { mutableStateOf<String?>(null) }
+    val overview = rememberLazyListState()
+    val handledTopRequest = rememberSaveable { mutableIntStateOf(0) }
+    return remember(selection, overview, handledTopRequest) {
+        MusicPlaylistNavigationState(selection, overview, handledTopRequest)
+    }
+}
+
 @Composable
 internal fun MusicModeScreen(
     items: List<DownloadEntity>, allAudio: List<DownloadEntity>, playlists: List<MediaPlaylist>, header: @Composable () -> Unit,
@@ -55,6 +81,7 @@ internal fun MusicModeScreen(
     onAddTracks: suspend (String, List<String>) -> Unit, onRemoveTrack: suspend (String, String) -> Unit,
     onMoveTrack: suspend (String, String, Int) -> Unit, onShare: (String) -> Unit, onDeleteFile: (String) -> Unit,
     searchVisible: Boolean? = null, tabOverride: Int? = null, scrollToTopRequest: Int = 0, onTabChange: (Int) -> Unit = {},
+    onShareSelected: ((List<String>) -> Unit)? = null,
     onPreview: ((String, List<String>) -> Unit)? = null, onAddPlaylistTracks: ((String) -> Unit)? = null,
     onEnqueue: ((String, Boolean) -> Unit)? = null,
     onDetailChange: (Boolean) -> Unit = {}, currentPlayingId: String? = null, playing: Boolean = false,
@@ -88,14 +115,29 @@ internal fun MusicModeScreen(
     analyticsItems: List<DownloadEntity> = allAudio,
     analyticsAccess: Any? = Unit,
     analyticsReady: Boolean = !loading,
+    resumeCatalogReady: Boolean = analyticsReady,
     onAnalyticsPreview: (String,List<String>)->Unit = onPreview ?: onOpen,
     onAnalyticsOpen: (String,List<String>)->Unit = onOpen,
+    onSaveFolderPlaylist: (suspend (String?,String,List<String>)->Unit)? = null,
+    onFolderPlayExact: (suspend (String,List<String>)->Boolean)? = null,
+    onCloseSearch: (() -> Unit)? = null,
+    playlistNavigation: MusicPlaylistNavigationState? = null,
+    onPlaylistPlay: (suspend (String,List<String>,Boolean)->Unit)? = null,
+    onSourceOrderChange: (suspend (String,List<String>)->Boolean)? = null,
+    onPreviewFromFolder: ((String,List<String>,String)->Unit)? = null,
+    onOpenFromFolder: ((String,List<String>,String)->Unit)? = null,
+    retainedSourceOrders: MutableMap<String,List<String>>? = null,
 ) {
     var localTab by rememberSaveable { mutableIntStateOf(0) }
     var favoritesOnly by rememberSaveable { mutableStateOf(false) }
     val tab = tabOverride ?: localTab
-    fun selectTab(value: Int) { localTab = value; onTabChange(value) }
-    var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
+    val navigation = playlistNavigation ?: rememberMusicPlaylistNavigationState()
+    var selectedId by navigation.selection
+    fun selectTab(value: Int) {
+        if (value == 0) selectedId = null
+        localTab = value
+        if (tab != value) onTabChange(value)
+    }
     // A small, transient selection. Never serialize 3000+ IDs in SavedState.
     // The public library is revalidated by the root collection action.
     var selectedTrackIds by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -120,10 +162,10 @@ internal fun MusicModeScreen(
         return
     }
     val tracksListState = rememberLazyListState()
-    val overviewListState = rememberLazyListState()
+    val overviewListState = navigation.overview
     val playlistListState = key(selectedId) { rememberLazyListState() }
     val listState = if (tab == 0) tracksListState else if (selectedId != null) playlistListState else overviewListState
-    var handledTopRequest by rememberSaveable { mutableIntStateOf(0) }
+    var handledTopRequest by navigation.handledTopRequest
     var creating by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<MediaPlaylist?>(null) }
     var deleteTarget by remember { mutableStateOf<MediaPlaylist?>(null) }
@@ -142,6 +184,14 @@ internal fun MusicModeScreen(
     val context = androidx.compose.ui.platform.LocalContext.current
     val folderPrefs = remember(context) { context.getSharedPreferences("music_folder_visibility", 0) }
     var foldersGrid by remember { mutableStateOf(folderPrefs.getBoolean("folders_grid", false)) }
+    var folderSort by remember(folderPrefs) {
+        mutableStateOf(MusicFolderSort.fromPreference(folderPrefs.getString("folder_sort", null)))
+    }
+    var folderSortMenu by remember { mutableStateOf(false) }
+    fun setFolderSort(value: MusicFolderSort) {
+        folderSort = value
+        folderPrefs.edit().putString("folder_sort", value.name).apply()
+    }
     fun setFoldersGrid(grid: Boolean) {
         foldersGrid = grid
         folderPrefs.edit().putBoolean("folders_grid", grid).apply()
@@ -153,6 +203,17 @@ internal fun MusicModeScreen(
         folderPrefs.edit().putStringSet("hidden_tracks", hiddenTrackKeys).apply()
     }
     var folderOpen by rememberSaveable { mutableStateOf<String?>(null) }
+    // Session-local ordering only; changing the library access guard discards old identities.
+    val localSourceOrders=remember(browseAccess){mutableStateMapOf<String,List<String>>()}
+    val sourceOrders=retainedSourceOrders?:localSourceOrders
+    suspend fun changeSourceOrder(source:String,original:List<String>,shuffle:Boolean){
+        // Read the latest accepted order, not a possibly stale composed list after a fast tap.
+        val order=if(shuffle)MusicFolderRules.shuffledOrder(MusicFolderRules.visibleOrder(original,sourceOrders[source]))else original
+        if(order.isEmpty())return
+        if(onSourceOrderChange?.invoke(source,order)!=false){
+            if(shuffle)sourceOrders[source]=order else sourceOrders.remove(source)
+        }
+    }
     var showExcluded by rememberSaveable { mutableStateOf(false) }
     val largeBrowse = items.size > 128 || allAudio.size > 128
     val browse = preparedBrowse ?: if(largeBrowse) addressedLibraryProjection(MusicBrowseCatalog.EMPTY,browseAccess,items,allAudio,deviceMusicFolders,serial=true) {
@@ -182,6 +243,7 @@ internal fun MusicModeScreen(
     val frequentKeys = eligibleProjection.value.keys
     val smartCandidates = eligibleProjection.value.candidates
     val analyticsUsable = analyticsReady && eligibleProjection.usable
+    val resumeReady = resumeCatalogReady && analyticsUsable && eligibleProjection.ready
     val historyGeneration by listeningStore.visibilityRevision.collectAsState()
     val displayEpoch = eligibleProjection.value.displayEpoch
     val rankDigest = eligibleProjection.value.rankDigest
@@ -262,36 +324,42 @@ internal fun MusicModeScreen(
     val smartRevision by listeningStore.smartRevision.collectAsState()
     val resumeStore=remember(context){ResumeQueueStore.get(context)}
     val resumeSessions by resumeStore.sessions.collectAsState()
-    val resumeMembership = remember(resumeSessions) { resumeSessions.map { Triple(it.id,it.entries,it.occurrenceIds) } }
+    val resumeMembership = remember(resumeSessions) { ResumeQueuePolicy.membership(resumeSessions) }
     val resumeFailed by resumeStore.failed.collectAsState()
-    var resolvedMappings by remember(analyticsGuard,historyGeneration,resumeMembership,displayEpoch){mutableStateOf<List<ResolvedResumeQueue>>(emptyList())}
-    var resumeHasData by remember(analyticsGuard,historyGeneration,resumeMembership,displayEpoch){mutableStateOf(false)}
+    // Reordering or editing one saved queue must not empty all other queues.
+    // Identity changes (including new alias ambiguity), exclusion and privacy
+    // still invalidate every mapping immediately. Favorites are not identity.
+    var resolvedMappings by remember(analyticsGuard,historyGeneration,rankDigest,displayEpoch){mutableStateOf<List<ResolvedResumeQueue>>(emptyList())}
+    var resumeResolved by remember(analyticsGuard,historyGeneration,rankDigest,displayEpoch){mutableStateOf(false)}
     var resumeLoading by remember{mutableStateOf(false)}
-    var resumeError by remember(analyticsGuard,historyGeneration,resumeMembership,displayEpoch){mutableStateOf(false)}
-    // Position changes do not alter the identity mapping. Bind the cached ids to
-    // the latest scalar session state without rerunning SQLite or rebuilding keys.
+    var resumeRecheckNonce by remember{mutableIntStateOf(0)}
+    var completedResumeRecheck by remember{mutableIntStateOf(0)}
+    var resumeError by remember(analyticsGuard,historyGeneration,resumeMembership,rankDigest,displayEpoch){mutableStateOf(false)}
     val resolvedSessions=remember(resolvedMappings,resumeSessions){
-        val mappings=resolvedMappings.associateBy{it.session.id}
-        resumeSessions.mapNotNull{session->mappings[session.id]?.takeIf{it.session.entries==session.entries&&it.session.occurrenceIds==session.occurrenceIds}
-            ?.let{ResolvedResumeQueue(session,it.ids)}}
+        ResumeQueuePolicy.rebindResolved(resolvedMappings,resumeSessions)
     }
-    LaunchedEffect(resumeOpen,resumeMembership,candidateDigest,analyticsGuard,analyticsUsable,historyGeneration) {
-        if(!resumeOpen||onResumeSelection==null||!analyticsUsable)return@LaunchedEffect
-        resumeLoading=!resumeHasData;resumeError=false
+    val resumeHasData=resumeResolved&&resolvedSessions.size==resumeSessions.size
+    LaunchedEffect(resumeOpen,resumeMembership,rankDigest,displayEpoch,analyticsGuard,resumeReady,historyGeneration,resumeRecheckNonce) {
+        if(!resumeOpen||onResumeSelection==null||!resumeReady)return@LaunchedEffect
+        val requestedRecheck=resumeRecheckNonce
+        val forceResolve=requestedRecheck!=completedResumeRecheck
+        resumeLoading=!resumeHasData||forceResolve;resumeError=false
+        val trace=MusicRefreshTrace.begin(MusicRefreshBlock.RESUME,resumeHasData,historyGeneration,resumeSessions.size)
         try {
             val sessions=resumeSessions
-            val key=withContext(Dispatchers.Default){ListeningProjectionCodec.resumeKey(sessions,candidateDigest)}
+            val key=withContext(Dispatchers.Default){ListeningProjectionCodec.resumeKey(sessions,rankDigest)}
             val cached=listeningStore.readProjection(key,ListeningProjectionDomain.RESUME){ListeningProjectionCodec.resume(it,sessions)}
             val revision=cached?.currentRevision ?: listeningStore.persistedProjectionRevision(ListeningProjectionDomain.RESUME)
-            val reusable=cached!=null&&cached.revision==revision
+            val reusable=!forceResolve&&cached!=null&&cached.revision==revision
             val result=if(reusable)requireNotNull(cached).value else listeningStore.resolveResume(sessions,smartCandidates)
             if(listeningStore.visibilityRevision.value!=historyGeneration || listeningStore.persistedProjectionRevision(ListeningProjectionDomain.RESUME)!=revision)return@LaunchedEffect
-            resolvedMappings=result;resumeHasData=true;resumeLoading=false
+            resolvedMappings=result;resumeResolved=true;completedResumeRecheck=requestedRecheck;resumeLoading=false
+            trace?.outcome=if(reusable)MusicRefreshTrace.Outcome.CACHE else MusicRefreshTrace.Outcome.PUBLISHED
             if(!reusable)try{listeningStore.writeProjection(key,ListeningProjectionDomain.RESUME,revision,System.currentTimeMillis(),withContext(Dispatchers.Default){ListeningProjectionCodec.encodeResume(result)})}
             catch(e:CancellationException){throw e}catch(_:Exception){/* derived cache */}
-        } catch(e:CancellationException){throw e}
-        catch(_:Exception){if(!resumeHasData)resumeError=true}
-        finally{resumeLoading=false}
+        } catch(e:CancellationException){trace?.outcome=MusicRefreshTrace.Outcome.CANCELLED;throw e}
+        catch(_:Exception){trace?.outcome=MusicRefreshTrace.Outcome.ERROR;if(!resumeHasData||forceResolve)resumeError=true}
+        finally{resumeLoading=false;trace?.close()}
     }
     var smartSnapshot by remember(analyticsGuard,historyGeneration,displayEpoch,smartStatsPeriod,statsIntervals,mixDiversity,forgottenDays,mixNonce,smartDay,smartZone) { mutableStateOf(SmartMusicSnapshot()) }
     var smartHasData by remember(analyticsGuard,historyGeneration,displayEpoch,smartStatsPeriod,statsIntervals,mixDiversity,forgottenDays,mixNonce,smartDay,smartZone) { mutableStateOf(false) }
@@ -303,6 +371,7 @@ internal fun MusicModeScreen(
     LaunchedEffect(smartPage,candidateDigest,smartRefresh,smartStatsPeriod,statsIntervals,mixDiversity,forgottenDays,mixNonce,smartDay,smartZone,analyticsGuard,analyticsUsable,historyGeneration) {
         if(smartPage==null||!listeningEnabled||!analyticsUsable) return@LaunchedEffect
         smartLoading=!smartHasData;smartError=null
+        val trace=MusicRefreshTrace.begin(MusicRefreshBlock.SMART,smartHasData,historyGeneration,smartCandidates.size)
         try {
             val now=System.currentTimeMillis()
             val seed=smartDay+mixNonce
@@ -328,12 +397,13 @@ internal fun MusicModeScreen(
             }
             if(listeningStore.visibilityRevision.value!=historyGeneration || (listeningStore.persistedProjectionRevision(ListeningProjectionDomain.STATS)!=revision && smartPage==SmartMusicPage.STATS))return@LaunchedEffect
             smartSnapshot=result;smartHasData=true;smartLoading=false
+            trace?.outcome=if(reusable)MusicRefreshTrace.Outcome.CACHE else MusicRefreshTrace.Outcome.PUBLISHED
             if(!reusable && candidates==smartCandidates) try {
                 listeningStore.writeProjection(cacheKey,ListeningProjectionDomain.STATS,revision,now,withContext(Dispatchers.Default){ListeningProjectionCodec.encode(result)})
             } catch(e:CancellationException){throw e} catch(_:Exception){/* derived cache can be rebuilt */}
-        } catch(e:CancellationException){throw e}
-        catch(_:Exception){if(!smartHasData)smartError="Не удалось загрузить подборку"}
-        finally{smartLoading=false}
+        } catch(e:CancellationException){trace?.outcome=MusicRefreshTrace.Outcome.CANCELLED;throw e}
+        catch(_:Exception){trace?.outcome=MusicRefreshTrace.Outcome.ERROR;if(!smartHasData)smartError="Не удалось загрузить подборку"}
+        finally{smartLoading=false;trace?.close()}
     }
     // Store already has a persistent SQLite rank cache; seed the first Compose
     // frame from the last *validated* in-process result before background IO.
@@ -344,6 +414,7 @@ internal fun MusicModeScreen(
     LaunchedEffect(listeningEnabled,listeningRevision,listeningPeriod,rankDigest,analyticsGuard,analyticsUsable,historyGeneration,rankTimeRevision,smartZone) {
         if (!listeningEnabled || !analyticsUsable) return@LaunchedEffect
         listeningLoading = !listeningHasData; listeningError = null
+        val trace=MusicRefreshTrace.begin(MusicRefreshBlock.RANK,listeningHasData,historyGeneration,frequentKeys.size)
         try {
             var eligible = frequentKeys
             val now = System.currentTimeMillis()
@@ -363,14 +434,28 @@ internal fun MusicModeScreen(
             }
             if(listeningStore.visibilityRevision.value!=historyGeneration || listeningStore.persistedProjectionRevision(ListeningProjectionDomain.RANK)!=revision)return@LaunchedEffect
             listeningSelection = result;rankingBoundary=result.validUntil;listeningHasData=true;listeningLoading=false
+            trace?.outcome=if(reusable)MusicRefreshTrace.Outcome.CACHE else MusicRefreshTrace.Outcome.PUBLISHED
             warmRankKey?.let { key -> listeningStore.warmRanks.put(key,result,now) }
             if(!reusable && eligible==frequentKeys) try {
                 listeningStore.writeProjection(cacheKey,ListeningProjectionDomain.RANK,revision,now,withContext(Dispatchers.Default){ListeningProjectionCodec.encode(result)})
             } catch(e:CancellationException){throw e} catch(_:Exception){/* derived cache can be rebuilt */}
-        } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { if(!listeningHasData)listeningError = "Не удалось загрузить статистику" }
-        finally { listeningLoading = false }
+        } catch (e: CancellationException) { trace?.outcome=MusicRefreshTrace.Outcome.CANCELLED;throw e }
+        catch (_: Exception) { trace?.outcome=MusicRefreshTrace.Outcome.ERROR;if(!listeningHasData)listeningError = "Не удалось загрузить статистику" }
+        finally { listeningLoading = false;trace?.close() }
     }
+    if(resumeOpen) MusicReadModelTrace(MusicRefreshBlock.RESUME,resumeResolved&&resolvedSessions.size==resumeSessions.size,
+        resumeHasData,!resumeReady||!resumeHasData&&(resumeLoading||!resumeError),resumeFailed||resumeError,
+        resolvedSessions.size,analyticsGuard!=null,privacyEpoch=historyGeneration,
+        reasonMask=(if(!resumeReady)1 else 0) or (if(!resumeResolved)2 else 0) or
+            (if(resolvedSessions.size!=resumeSessions.size)4 else 0))
+    if(smartPage!=null) MusicReadModelTrace(MusicRefreshBlock.SMART,smartHasData,smartHasData&&analyticsGuard!=null,
+        !smartHasData&&(smartLoading||!analyticsUsable||smartError==null),smartError!=null,
+        smartSnapshot.playedTracks.size+smartSnapshot.forgotten.size+smartSnapshot.mix.size,
+        analyticsGuard!=null,privacyEpoch=historyGeneration,reasonMask=if(!analyticsUsable)1 else 0)
+    if(listeningEnabled) MusicReadModelTrace(MusicRefreshBlock.RANK,listeningHasData,listeningHasData&&analyticsGuard!=null,
+        !listeningHasData&&(listeningLoading||!analyticsUsable||listeningError==null),listeningError!=null,
+        listeningSelection.ranked.size,analyticsGuard!=null,privacyEpoch=historyGeneration,
+        reasonMask=if(!analyticsUsable)1 else 0)
     // Card and detail consume exactly the same currently eligible rows.
     val visibleSelection=remember(listeningSelection,frequentRows){listeningSelection.copy(ranked=listeningSelection.ranked.filter{it.rowId in frequentRows})}
     val tracks = browse.value.tracks
@@ -405,11 +490,41 @@ internal fun MusicModeScreen(
             }
         } }, confirmButton = { TextButton(onClick = onDismissHiddenTracks) { Text("Готово") } })
     val folders = browse.value.folders
+    val folderCounts = remember(folders) { folders.entries.mapNotNull { (key, rows) -> key?.let { it to rows.size } }.toMap() }
+    val sortedFolderKeys = remember(folderCounts, folderSort) {
+        MusicFolderRules.sortedKeys(folderCounts.keys, folderCounts, folderSort)
+    }
     val playlist = playlists.firstOrNull { it.id == selectedId }.takeIf { tab == 1 }
+    com.domenota.medialoader.ui.components.ReportDrawerScreen(
+        addingPlaylist==null && !frequentOpen && smartPage==null &&
+            !resumeOpen && !recentOpen && selectedTrackIds.isEmpty() &&
+            !duplicatesOpen && !creating && renameTarget==null && deleteTarget==null &&
+            addTrack==null && !busy && !sortMenu && !folderSortMenu && !hiddenTracksOpen)
     LaunchedEffect(searchVisible) { if (searchVisible == false) search = "" }
     LaunchedEffect(playlist?.id, addingPlaylist, frequentOpen,smartPage,resumeOpen,folderOpen,recentOpen) { onDetailChange(playlist != null || addingPlaylist != null || frequentOpen || smartPage != null || resumeOpen || folderOpen != null || recentOpen) }
     DisposableEffect(Unit) { onDispose { onDetailChange(false) } }
-    BackHandler(folderOpen != null || resumeOpen || smartPage != null || frequentOpen || playlist != null || recentOpen || tab == 1) { if(recentOpen)recentOpen=false else if(folderOpen!=null)folderOpen=null else if(resumeOpen)resumeOpen=false else if(smartPage==SmartMusicPage.STATS&&statsIntervals.isNotEmpty()) statsIntervals=statsIntervals.dropLast(1) else if(smartPage!=null) smartPage=null else if (frequentOpen) frequentOpen = false else if (playlist != null) selectedId = null else selectTab(0) }
+    BackHandler(folderOpen != null || resumeOpen || smartPage != null || frequentOpen ||
+        recentOpen || tab == 1 || (tab == 0 && favoritesOnly)) {
+        when {
+            recentOpen -> recentOpen = false
+            folderOpen != null -> folderOpen = null
+            resumeOpen -> resumeOpen = false
+            smartPage == SmartMusicPage.STATS && statsIntervals.isNotEmpty() -> statsIntervals = statsIntervals.dropLast(1)
+            smartPage != null -> smartPage = null
+            frequentOpen -> frequentOpen = false
+            tab == 1 && selectedId != null -> selectedId = null
+            tab == 1 -> selectTab(0)
+            favoritesOnly -> favoritesOnly = false
+        }
+    }
+    val searchFocus = androidx.compose.ui.platform.LocalFocusManager.current
+    BackHandler(searchVisible == true && onCloseSearch != null && playlist == null && addingPlaylist == null &&
+        folderOpen == null && !resumeOpen && smartPage == null && !frequentOpen && !recentOpen &&
+        !duplicatesOpen && selectedTrackIds.isEmpty() && !hiddenTracksOpen) {
+        search = ""
+        searchFocus.clearFocus()
+        onCloseSearch?.invoke()
+    }
     val toAdd = playlists.firstOrNull { it.id == addingPlaylist }
     if (toAdd != null) {
         PlaylistTracksScreen(toAdd, fallbackSource, { fallbackSource = it }, tracks, browse.value.allRows, emptyMap(),
@@ -431,12 +546,35 @@ internal fun MusicModeScreen(
         if (scrollToTopRequest != handledTopRequest) {
             handledTopRequest = scrollToTopRequest
             if (tab == 1) {
-                selectedId=null; folderOpen=null; recentOpen=false; frequentOpen=false; resumeOpen=false; smartPage=null
-                overviewListState.scrollToItem(0)
+                // A scroll request, including a delayed request from the home
+                // switcher, is not permission to close a newly opened playlist.
+                // Preserve its overview return address.
+                if (selectedId == null) {
+                    folderOpen=null; recentOpen=false; frequentOpen=false; resumeOpen=false; smartPage=null
+                    overviewListState.scrollToItem(0)
+                }
             } else tracksListState.scrollToItem(0)
         }
     }
-    val displayedIds=browseRows.value.displayedIds
+    val playlistSource=playlist?.let{"playlist:${it.id}"}
+    val playlistShuffleOrder=playlistSource?.let(sourceOrders::get)
+    val playlistOriginalIds=remember(playlist,available,currentHidden) {
+        playlist?.trackIds.orEmpty().mapNotNull(available::get)
+            .filterNot { MusicTrackVisibility.hidden(it,currentHidden) }.map { it.id }.distinct()
+    }
+    val playlistPlayIds=remember(playlistOriginalIds,playlistShuffleOrder){
+        MusicFolderRules.visibleOrder(playlistOriginalIds,playlistShuffleOrder)
+    }
+    val displayedIds=remember(browseRows.value.displayedIds,playlistShuffleOrder){
+        if(playlistShuffleOrder==null)browseRows.value.displayedIds
+        else MusicFolderRules.visibleOrder(browseRows.value.displayedIds,playlistShuffleOrder)
+    }
+    // A restored scroll address must never be measured against the temporary
+    // controls-only list while the guarded projection rebuilds after navigation.
+    // Keep the real saved state idle; pending/revoked content gets its own state.
+    val pendingTrackRows = needsRows && (!browse.usable || !browseRows.usable ||
+        loading && displayedIds.isEmpty())
+    val contentListState = if (pendingTrackRows) rememberLazyListState() else listState
     val selectableIds=remember(browseRows.value,tab) {
         if(tab==0) displayed.mapTo(mutableSetOf()) { it.id }
         else displayedIds.filterTo(mutableSetOf()) { it in available }
@@ -453,7 +591,32 @@ internal fun MusicModeScreen(
         if(id in selectableIds) selectedTrackIds=if(id in selectedTrackIds) selectedTrackIds-id
             else selectedTrackIds+id
     }
-    val queue=browseRows.value.queue
+    val queue=if(playlist!=null)playlistPlayIds else browseRows.value.queue
+    var playlistPlayBusy by remember(playlist?.id) { mutableStateOf(false) }
+    com.domenota.medialoader.ui.components.ReportDrawerOverlay(
+        playlist != null && (playlistPlayBusy || !browse.usable || !browseRows.usable))
+    fun playPlaylist(shuffle:Boolean) {
+        val id=playlist?.id ?: return
+        val source=playlistSource?:return
+        if(playlistPlayBusy || playlistPlayIds.isEmpty() || !browse.usable || !browseRows.usable)return
+        val action=onPlaylistPlay
+        if(shuffle){
+            playlistPlayBusy=true
+            scope.launch{try{changeSourceOrder(source,playlistOriginalIds,true)}finally{playlistPlayBusy=false}}
+        }else if(action==null){
+            if(onPreviewFromPlaylist!=null)onPreviewFromPlaylist(playlistPlayIds.first(),playlistPlayIds,id)
+            else (onPreview?:onOpen)(playlistPlayIds.first(),playlistPlayIds)
+        }else{
+            playlistPlayBusy=true
+            scope.launch{try{action(id,playlistPlayIds,false)}finally{playlistPlayBusy=false}}
+        }
+    }
+    fun restorePlaylistOrder(){
+        val source=playlistSource?:return
+        if(playlistPlayBusy||!browse.usable||!browseRows.usable)return
+        playlistPlayBusy=true
+        scope.launch{try{changeSourceOrder(source,playlistOriginalIds,false)}finally{playlistPlayBusy=false}}
+    }
     fun preview(id: String) {
         if (playlist != null && onPreviewFromPlaylist != null) onPreviewFromPlaylist(id,queue,playlist.id)
         else (onPreview ?: onOpen)(id, queue)
@@ -481,19 +644,88 @@ internal fun MusicModeScreen(
         val folderView=if(largeBrowse) addressedLibraryProjection(emptyList<DownloadEntity>(),folderGuard,browse.value,serial=true) {
             withContext(Dispatchers.Default){sortMusicRows(folders[folder].orEmpty().filterNot{MusicTrackVisibility.hidden(it,currentHidden)},sort)}
         } else BackgroundLibraryValue(remember(folders,folder,hiddenTrackKeys,sort){sortMusicRows(folders[folder].orEmpty().filterNot{MusicTrackVisibility.hidden(it,hiddenTrackKeys)},sort)},true)
-        val folderTracks=folderView.value
+        val originalFolderTracks=folderView.value
+        val folderSource=remember(folder){SourceQueueOrder.folderSource(folder)}
+        val shuffledFolderOrder=sourceOrders[folderSource]
+        val folderTracks=remember(originalFolderTracks,shuffledFolderOrder){
+            val byId=originalFolderTracks.associateBy{it.id}
+            MusicFolderRules.visibleOrder(originalFolderTracks.map{it.id},shuffledFolderOrder).mapNotNull(byId::get)
+        }
         val folderIds=remember(folderTracks){folderTracks.map{it.id}}
+        val folderPlayScope=rememberCoroutineScope()
+        var folderPlayBusy by remember(folder){mutableStateOf(false)}
+        fun playFolder(shuffle:Boolean){
+            if(folderPlayBusy||folderIds.isEmpty()||!folderView.usable)return
+            if(shuffle){
+                folderPlayBusy=true
+                folderPlayScope.launch{
+                    try{changeSourceOrder(folderSource,originalFolderTracks.map{it.id},true)}
+                    finally{folderPlayBusy=false}
+                }
+            }else{
+                val exact=onFolderPlayExact
+                if(exact==null){
+                    if(onFolderPlay!=null)onFolderPlay(folderIds,false)
+                    else (onPreview?:onOpen)(folderIds.first(),folderIds)
+                }else{
+                    folderPlayBusy=true
+                    folderPlayScope.launch{try{exact(folderSource,folderIds)}finally{folderPlayBusy=false}}
+                }
+            }
+        }
+        fun restoreFolderOrder(){
+            if(folderPlayBusy||!folderView.usable)return
+            folderPlayBusy=true
+            folderPlayScope.launch{
+                try{changeSourceOrder(folderSource,originalFolderTracks.map{it.id},false)}
+                finally{folderPlayBusy=false}
+            }
+        }
+        var folderPlaylistIds by remember(folder){mutableStateOf<List<String>?>(null)}
+        var newFolderPlaylist by remember(folder){mutableStateOf(false)}
+        var folderPlaylistError by remember(folder){mutableStateOf<String?>(null)}
+        var folderPlaylistBusy by remember(folder){mutableStateOf(false)}
+        com.domenota.medialoader.ui.components.ReportDrawerOverlay(
+            folderPlaylistIds != null || newFolderPlaylist || folderPlaylistBusy || !folderView.usable)
+        val liveFolderIds by rememberUpdatedState(folderIds)
+        suspend fun saveFolderPlaylist(target:String?,name:String,ids:List<String>) {
+            check(ids.isNotEmpty() && ids.toSet()==liveFolderIds.toSet()) { "Состав папки изменился. Повтори действие" }
+            requireNotNull(onSaveFolderPlaylist)(target,name,ids)
+            folderPlaylistIds=null;newFolderPlaylist=false;folderPlaylistError=null
+        }
         MusicFolderScreen(MusicFolderRules.title(folder),folderTracks,folder in excludedFolders,currentPlayingId,playing,{folderOpen=null},
             onToggleVisibility={val exclude=folder !in excludedFolders;excludedFolders=if(exclude)excludedFolders+folder else excludedFolders-folder;folderPrefs.edit().putStringSet("excluded",excludedFolders).apply()},
-            onPlay={shuffle->if(folderIds.isNotEmpty()){if(onFolderPlay!=null)onFolderPlay(folderIds,shuffle) else {val order=if(shuffle)folderIds.shuffled() else folderIds;(onPreview?:onOpen)(order.first(),order)}}},
-            onPreview={id->(onPreview?:onOpen)(id,folderIds)},
+            onPlay=::playFolder,
+            onRestoreOrder=if(shuffledFolderOrder!=null)::restoreFolderOrder else null,
+            playBusy=folderPlayBusy,
+            onPreview={id->if(onPreviewFromFolder!=null)onPreviewFromFolder(id,folderIds,folderSource)else(onPreview?:onOpen)(id,folderIds)},
             onAddCollection=onAddCollection,
             onSimpleArchive=onSimpleArchive,
-            actions={track->val id=track.id;MusicTrackActions(track,onEnqueue?.let{action->{next:Boolean->action(id,next)}},{onOpen(id,folderIds)},{addTrack=id},{onShare(id)},{onDeleteFile(id)},null,null,null,MusicTrackVisibility.hidden(track,hiddenTrackKeys),{toggleHidden(track)},
+            onAddAllToPlaylist=onSaveFolderPlaylist?.let{{ids:List<String>->folderPlaylistError=null;folderPlaylistIds=ids}},
+            actions={track->val id=track.id;MusicTrackActions(track,onEnqueue?.let{action->{next:Boolean->action(id,next)}},{if(onOpenFromFolder!=null)onOpenFromFolder(id,folderIds,folderSource)else onOpen(id,folderIds)},{addTrack=id},{onShare(id)},{onDeleteFile(id)},null,null,null,MusicTrackVisibility.hidden(track,hiddenTrackKeys),{toggleHidden(track)},
                 favorite=id in favoriteIds,onFavorite=onFavorite?.let{action->{mutate{action(id,id !in favoriteIds)}}},onCollection=onAddCollection?.let{action->{action(listOf(id))}},onPassport=onPassport?.let{action->{action(id)}},onRecognize=onRecognize?.let{action->{action(id)}})})
+        folderPlaylistIds?.let { ids ->
+            if(newFolderPlaylist) LibraryNameDialog("Новый плейлист", MusicFolderRules.title(folder),
+                {newFolderPlaylist=false}) { name -> saveFolderPlaylist(null,name,ids) }
+            else AlertDialog(onDismissRequest={if(!folderPlaylistBusy)folderPlaylistIds=null},
+                title={Text("Добавить в плейлист")},
+                text={Column(Modifier.heightIn(max=320.dp).verticalScroll(rememberScrollState())) {
+                    playlists.forEach { entry -> TextButton(enabled=!folderPlaylistBusy,onClick={
+                        if(!folderPlaylistBusy){folderPlaylistBusy=true;folderPlaylistError=null;scope.launch {
+                            try {saveFolderPlaylist(entry.id,"",ids)}
+                            catch(e:CancellationException){throw e}
+                            catch(e:Exception){folderPlaylistError=e.message?:"Не удалось сохранить плейлист"}
+                            finally {folderPlaylistBusy=false}
+                        }}
+                    }) {Text(entry.name)} }
+                    TextButton(enabled=!folderPlaylistBusy,onClick={newFolderPlaylist=true}) {Icon(Icons.Rounded.Add,null);Text("Новый плейлист")}
+                    folderPlaylistError?.let{Text(it,color=MaterialTheme.colorScheme.error)}
+                }},confirmButton={TextButton({folderPlaylistIds=null},enabled=!folderPlaylistBusy){Text("Отмена")}})
+        }
     } else if(resumeOpen&&onResumeSelection!=null) {
-        ResumeMusicScreen(resolvedSessions,frequentRows,playlists.associate{it.id to it.name},(!resumeHasData && (resumeLoading||!analyticsUsable||!resumeError)),
-            resumeFailed||resumeError,{resumeOpen=false},onResumeSelection,store=resumeStore)
+        ResumeMusicScreen(resolvedSessions,frequentRows,playlists.associate{it.id to it.name},(!resumeReady||resumeLoading||!resumeHasData && !resumeError),
+            resumeFailed||resumeError,{resumeOpen=false},onResumeSelection,store=resumeStore,
+            onRecheck=if(resumeReady){{resumeLoading=true;resumeRecheckNonce++}}else null)
     } else if(smartPage!=null && onPlayFrequent!=null && onSaveFrequent!=null) {
         SmartMusicScreen(smartPage!!,smartSnapshot,frequentRows,smartStatsPeriod,{smartStatsPeriod=it;statsIntervals=emptyList()},
             mixDiversity,{mixDiversity=it;smartPrefs.edit().putInt("diversity",it).apply()},
@@ -513,8 +745,9 @@ internal fun MusicModeScreen(
             onAnalyticsPreview,onAnalyticsOpen,onSaveFrequent,{addTrack=it},onShare,onDeleteFile,onEnqueue,onFavorite,onAddCollection,onPassport,onRecognize=onRecognize)
     } else Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
-        val fastLabels=browseRows.value.fastLabels
-        LazyColumn(Modifier.fillMaxSize().padding(end = if (tab == 0 && displayed.size > 5 || playlist != null && displayedIds.size > 5) musicFastScrollLaneWidth else 0.dp).testTag("music-library"), state = listState, contentPadding = PaddingValues(bottom = 12.dp)) {
+        val fastLabels=if(playlist!=null)listOf("","")+displayedIds.map{id->available[id]?.let{musicGroupLetter(musicDisplayTitle(it))}.orEmpty()}
+            else browseRows.value.fastLabels
+        LazyColumn(Modifier.fillMaxSize().padding(end = if (tab == 0 && displayed.size > 5 || playlist != null && displayedIds.size > 5) musicFastScrollLaneWidth else 0.dp).testTag("music-library"), state = contentListState, contentPadding = PaddingValues(bottom = 12.dp)) {
             item(key = "music-controls") {
                 Column {
                     if (playlist == null) header() else Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -524,8 +757,9 @@ internal fun MusicModeScreen(
                     }
                     if (searchVisible != false && playlist == null) OutlinedTextField(search, { search = it },
                         Modifier.fillMaxWidth().padding(horizontal = 17.dp).padding(bottom = 12.dp), singleLine = true,
-                        label = { Text("Поиск музыки") }, leadingIcon = { Icon(Icons.Rounded.Search, null) }, shape = RoundedCornerShape(12.dp))
-                    if (searchVisible == true && playlist == null && onOpenDuplicates != null && onTrashDuplicates != null)
+                        label = { Text("Поиск музыки") }, leadingIcon = { Icon(Icons.Rounded.Search, null) }, shape = RoundedCornerShape(12.dp),
+                        trailingIcon = if (search.isNotEmpty()) ({ IconButton({ search = "" }) { Icon(Icons.Rounded.Close, "Очистить поиск") } }) else null)
+                    if (tab == 0 && searchVisible == true && playlist == null && onOpenDuplicates != null && onTrashDuplicates != null)
                         DuplicateSearchShortcut(::openDuplicates, Modifier.fillMaxWidth().padding(horizontal = 17.dp, vertical = 4.dp))
                     if (tab == 0) BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 17.dp)) {
                         val wide = !listeningEnabled || maxWidth >= 480.dp
@@ -579,7 +813,7 @@ internal fun MusicModeScreen(
                     item(key="frequent-playlist") { FrequentListeningCard(visibleSelection.ranked.size.takeIf{listeningHasData},listeningPeriod) { frequentOpen=true } }
                     listOf(SmartMusicPage.FORGOTTEN,SmartMusicPage.MIX).forEach { page -> item(key="smart-${page.name}") { SmartMusicCard(page){smartPage=page} } }
                     if(onOpenCollections!=null)item(key="music-collections"){
-                        MusicOverviewCard("Коллекции","Музыка из коллекций",Icons.Rounded.CollectionsBookmark,"music-collections",onOpenCollections)
+                        MusicOverviewCard("Коллекции","",Icons.Rounded.CollectionsBookmark,"music-collections",onOpenCollections)
                     }
                     item(key="smart-${SmartMusicPage.STATS.name}"){SmartMusicCard(SmartMusicPage.STATS){smartPage=SmartMusicPage.STATS}}
                 }
@@ -614,17 +848,25 @@ internal fun MusicModeScreen(
                     Row(Modifier.fillMaxWidth().padding(start = 17.dp, end = 8.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Text("Папки с музыкой", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-                        IconButton(onClick = { setFoldersGrid(false) }) {
-                            Icon(Icons.Rounded.List, "Список папок", tint = if (!foldersGrid)
-                                MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                        Box {
+                            IconButton(onClick = { folderSortMenu = true }) {
+                                Icon(Icons.Rounded.Sort, "Сортировка папок",
+                                    tint = com.domenota.medialoader.ui.theme.musicPlaybackAccent)
+                            }
+                            DropdownMenu(expanded = folderSortMenu, onDismissRequest = { folderSortMenu = false }) {
+                                MusicFolderSort.entries.forEach { option ->
+                                    DropdownMenuItem(
+                                        text = { Text(option.label) },
+                                        leadingIcon = { if (folderSort == option) Icon(Icons.Rounded.Check, null,
+                                            tint = com.domenota.medialoader.ui.theme.musicPlaybackAccent) },
+                                        onClick = { setFolderSort(option); folderSortMenu = false })
+                                }
+                            }
                         }
-                        IconButton(onClick = { setFoldersGrid(true) }) {
-                            Icon(Icons.Rounded.GridView, "Сетка папок", tint = if (foldersGrid)
-                                MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
+                        MusicFolderViewToggle(foldersGrid, ::setFoldersGrid)
                     }
                 }
-                val visibleFolders = folders.keys.filterNotNull().filter { it !in excludedFolders }.sorted()
+                val visibleFolders = sortedFolderKeys.filter { it !in excludedFolders }
                 if (foldersGrid) {
                     items(visibleFolders.chunked(2), key = { "folder-grid:${it.first()}" }) { pair ->
                         Row(Modifier.fillMaxWidth().padding(horizontal = 17.dp, vertical = 5.dp),
@@ -647,17 +889,13 @@ internal fun MusicModeScreen(
                         }
                     }
                 } else items(visibleFolders, key = { "folder:$it" }) { folder ->
-                    TextButton(onClick = { folderOpen = folder }, modifier = Modifier.fillMaxWidth()) {
-                        Icon(Icons.Rounded.Folder, null)
-                        Text("${MusicFolderRules.title(folder)} · ${RussianCounts.tracks(folders[folder].orEmpty().size)}",
-                            Modifier.weight(1f).padding(start = 12.dp), maxLines = 2, color = MaterialTheme.colorScheme.onSurface)
-                    }
+                    MusicFolderListRow(MusicFolderRules.title(folder), RussianCounts.tracks(folders[folder].orEmpty().size)) { folderOpen = folder }
                 }
                 if (folders.keys.any { it in excludedFolders }) {
                     item(key = "excluded-folders") {
                         TextButton(onClick = { showExcluded = !showExcluded }) { Text("Исключённые папки") }
                     }
-                    if (showExcluded) items(folders.keys.filterNotNull().filter { it in excludedFolders }.sorted(),
+                    if (showExcluded) items(sortedFolderKeys.filter { it in excludedFolders },
                         key = { "excluded:$it" }) { folder ->
                         TextButton(onClick = { folderOpen = folder }) { Text(MusicFolderRules.title(folder), color = MaterialTheme.colorScheme.onSurface) }
                     }
@@ -670,11 +908,20 @@ internal fun MusicModeScreen(
                         PlaylistCover(playlist, available, Modifier.size(100.dp))
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             val minutes = browseRows.value.playlistMinutes
-                            Text(RussianCounts.tracks(playlist.trackIds.size) + if (minutes > 0) " · $minutes минут" else "", fontSize = 13.sp)
-                            Text("Музыка для тебя", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Button(enabled = displayed.isNotEmpty(), onClick = { displayed.firstOrNull()?.let { preview(it.id) } }, shape = RoundedCornerShape(18.dp)) {
-                                Icon(Icons.Rounded.PlayArrow, null); Text("Слушать", fontSize = 13.sp)
-                            }
+                            Text(RussianCounts.tracks(playlist.trackIds.size) + if (minutes > 0) ", $minutes минут" else "", fontSize = 13.sp)
+                        }
+                        if(playlistShuffleOrder!=null)IconButton(::restorePlaylistOrder,enabled=!playlistPlayBusy&&selectedPublicIds.isEmpty()&&browse.usable&&browseRows.usable,
+                            modifier=Modifier.size(40.dp).semantics{contentDescription="Восстановить исходный порядок"}){
+                            FolderOrderRestoreIcon()
+                        }
+                    }
+                    val canPlay=playlistPlayIds.isNotEmpty() && browse.usable && browseRows.usable && !playlistPlayBusy && selectedPublicIds.isEmpty()
+                    Row(Modifier.fillMaxWidth().padding(horizontal=17.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                        Button({playPlaylist(false)},Modifier.weight(1f),enabled=canPlay,shape=RoundedCornerShape(18.dp),contentPadding=PaddingValues(horizontal=8.dp,vertical=10.dp)) {
+                            Icon(Icons.Rounded.PlayArrow,null,Modifier.size(18.dp));Spacer(Modifier.width(4.dp));Text("Слушать",fontSize=12.sp)
+                        }
+                        OutlinedButton({playPlaylist(true)},Modifier.weight(1f),enabled=canPlay,shape=RoundedCornerShape(18.dp),contentPadding=PaddingValues(horizontal=8.dp,vertical=10.dp)) {
+                            Icon(Icons.Rounded.Shuffle,null,Modifier.size(18.dp));Spacer(Modifier.width(4.dp));Text("Перемешать",fontSize=12.sp)
                         }
                     }
                     OutlinedButton({ if (onAddPlaylistTracks != null) onAddPlaylistTracks(playlist.id) else addingPlaylist = playlist.id },
@@ -726,7 +973,7 @@ internal fun MusicModeScreen(
                 }
             }
         }
-        if (tab == 0 || playlist != null) MusicFastScroll(listState, fastLabels, Modifier.align(Alignment.CenterEnd))
+        if (tab == 0 || playlist != null) MusicFastScroll(contentListState, fastLabels, Modifier.align(Alignment.CenterEnd))
         }
         if (selectedPublicIds.isNotEmpty()) {
             Surface(Modifier.fillMaxWidth().testTag("music-selection-bottom"),
@@ -734,28 +981,21 @@ internal fun MusicModeScreen(
                 Column(Modifier.fillMaxWidth().padding(horizontal=12.dp, vertical=4.dp)) {
                     Row(verticalAlignment=Alignment.CenterVertically) {
                         Text("Выбрано: ${selectedPublicIds.size}", Modifier.weight(1f),fontWeight=FontWeight.SemiBold)
+                        TextButton({selectedTrackIds=if(selectedPublicIds==selectableIds)emptySet() else selectableIds}){
+                            Text(if(selectedPublicIds==selectableIds)"Снять всё" else "Выбрать всё")
+                        }
                         IconButton({selectedTrackIds=emptySet()}) { Icon(Icons.Rounded.Close,"Отменить выбор") }
                     }
-                    Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically,
-                        horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick={
-                        // No stale ID or hidden row can reach the collection picker.
-                        val confirmed=selectedTrackIds.intersect(selectableIds).toList()
-                        if(confirmed.isNotEmpty() && onAddCollection!=null) {
-                            onAddCollection(confirmed)
-                            selectedTrackIds=emptySet()
-                        }
-                    },enabled=onAddCollection!=null,
-                        modifier=Modifier.testTag("music-selected-collection")) {
-                        Icon(Icons.Rounded.CollectionsBookmark,null,Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Коллекция")
-                    }
-                    if (onSimpleArchive != null) TextButton({ onSimpleArchive(selectedPublicIds.toList()) },
-                        modifier=Modifier.testTag("music-selected-archive")) {
-                        com.domenota.medialoader.ui.components.ArchiveActionIcon(null)
-                        Spacer(Modifier.width(6.dp)); Text("В архив")
-                    }
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(2.dp)) {
+                        BulkSelectionAction("Коллекция","Добавить в коллекцию",Modifier.weight(1f).testTag("music-selected-collection"),onAddCollection!=null,{
+                            val confirmed=selectedTrackIds.intersect(selectableIds).toList()
+                            if(confirmed.isNotEmpty()&&onAddCollection!=null){onAddCollection(confirmed);selectedTrackIds=emptySet()}
+                        }){Icon(Icons.Rounded.CollectionsBookmark,null,Modifier.size(22.dp))}
+                        if(onShareSelected!=null)BulkSelectionAction("Поделиться","Поделиться выбранными",Modifier.weight(1f).testTag("music-selected-share"),true,
+                            {onShareSelected(selectedPublicIds.toList())}){Icon(Icons.Rounded.Share,null,Modifier.size(22.dp))}
+                        if(onSimpleArchive!=null)BulkSelectionAction("В архив","В архив",Modifier.weight(1f).testTag("music-selected-archive"),true,
+                            {onSimpleArchive(selectedPublicIds.toList())}){ArchiveActionIcon(null,tint=MaterialTheme.colorScheme.primary)}
+                        Spacer(Modifier.weight(1f))
                     }
                 }
             }
@@ -775,7 +1015,7 @@ internal fun MusicModeScreen(
         dismissButton = { TextButton({ deleteTarget = null }, enabled = !busy) { Text("Отмена") } }) }
     addTrack?.let { id -> AlertDialog(onDismissRequest = { addTrack = null }, title = { Text("Добавить в плейлист") },
         text = { Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
-            if (playlists.isEmpty()) Text("Сначала создайте плейлист")
+            if (playlists.isEmpty()) Text("Нет плейлистов")
             playlists.forEach { entry -> TextButton(enabled = !busy && id !in entry.trackIds, onClick = { mutate { onAddTracks(entry.id, listOf(id)); addTrack = null } }) { Text(entry.name) } }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         } }, confirmButton = { TextButton({ addTrack = null }) { Text("Закрыть") } }) }
@@ -874,6 +1114,7 @@ private fun UnavailablePlaylistTrackRow(position: Int, onRemove: () -> Unit) {
 @Composable
 private fun PlaylistActions(playlist: MediaPlaylist, onRename: () -> Unit, onDelete: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
+    com.domenota.medialoader.ui.components.ReportDrawerOverlay(menu)
     Box {
         IconButton({ menu = true }) { Icon(Icons.Rounded.MoreVert, "Действия с плейлистом ${playlist.name}") }
         DropdownMenu(menu, { menu = false }) {
@@ -891,6 +1132,7 @@ internal fun MusicTrackActions(track: DownloadEntity, onEnqueue: ((Boolean) -> U
                               onCollection: (() -> Unit)? = null,onPassport: (() -> Unit)? = null,onRecognize:(()->Unit)?=null) {
     var menu by remember { mutableStateOf(false) }
     var properties by remember { mutableStateOf(false) }
+    com.domenota.medialoader.ui.components.ReportDrawerOverlay(menu||properties)
     if (properties) MusicFilePropertiesDialog(track) { properties = false }
     Box {
         IconButton({ menu = true }) { Icon(Icons.Rounded.MoreVert, "Действия: ${track.originalName}") }
@@ -933,4 +1175,28 @@ private class MusicAnalyticsRows(val rows: Map<String,DownloadEntity>, val keys:
     val candidateDigest: String=ListeningProjectionCodec.candidateDigest(candidates)) {
     fun withEpoch(epoch:Any)=MusicAnalyticsRows(rows,keys,candidates,epoch,rankDigest,candidateDigest)
     companion object { val EMPTY = MusicAnalyticsRows(emptyMap(),emptyMap(),emptyList()) }
+}
+
+@Composable
+internal fun MusicFolderViewToggle(grid:Boolean, onChange:(Boolean)->Unit) {
+    IconButton(onClick={onChange(!grid)}) {
+        Icon(if(grid) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView,
+            if(grid) "Показать списком" else "Показать сеткой", tint=MaterialTheme.colorScheme.primary)
+    }
+}
+
+@Composable
+internal fun MusicFolderListRow(title:String,count:String,onOpen:()->Unit) {
+    Surface(Modifier.fillMaxWidth().padding(horizontal=17.dp,vertical=4.dp).clickable(onClick=onOpen),
+        color=MaterialTheme.colorScheme.surfaceVariant,shape=RoundedCornerShape(14.dp)) {
+        Row(Modifier.fillMaxWidth().heightIn(min=56.dp).padding(horizontal=12.dp,vertical=8.dp),
+            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+            Icon(Icons.Rounded.Folder,null,Modifier.size(28.dp),tint=MaterialTheme.colorScheme.primary)
+            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
+                Text(title,fontWeight=FontWeight.SemiBold,color=MaterialTheme.colorScheme.primary,maxLines=2,overflow=TextOverflow.Ellipsis)
+                Text(count,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Icon(Icons.Rounded.ChevronRight,null,tint=MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
 }

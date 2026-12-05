@@ -15,8 +15,54 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class AudioQueuePlaybackTest {
+    @Test fun manualSkipRecoversStoppedQueueWithoutChangingPlayIntentOrOrder() {
+        val player=ExoPlayer.Builder(RuntimeEnvironment.getApplication()).build()
+        try {
+            player.setMediaItems(listOf(item("a"),item("b"),item("c")))
+            player.playWhenReady=true;player.stop()
+            assertEquals(androidx.media3.common.Player.STATE_IDLE,player.playbackState)
+            assertTrue(AudioQueuePlayback.step(player,true))
+            assertEquals("b",player.currentMediaItem?.mediaId)
+            assertNotEquals(androidx.media3.common.Player.STATE_IDLE,player.playbackState)
+            assertTrue(player.playWhenReady)
+            player.pause();player.stop()
+            assertTrue(AudioQueuePlayback.step(player,false))
+            assertEquals("a",player.currentMediaItem?.mediaId)
+            assertFalse(player.playWhenReady)
+            assertEquals(listOf("a","b","c"),(0 until player.mediaItemCount).map{player.getMediaItemAt(it).mediaId})
+        }finally{player.release()}
+    }
     private fun item(id: String, private: Boolean = false) = MediaItem.Builder().setMediaId(id).setUri("file:///missing-$id.mp3")
         .setMediaMetadata(MediaMetadata.Builder().setExtras(Bundle().apply { putBoolean("private_media", private) }).build()).build()
+    @Test fun playlistSnapshotRespectsManualOrderAndDoesNotChangePlayback() {
+        val player = ExoPlayer.Builder(RuntimeEnvironment.getApplication()).build()
+        try {
+            player.setMediaItems(listOf(item("a"), item("b"), item("c")))
+            player.seekTo(1, 4567)
+            player.pause()
+            AudioQueuePlayback.move(player, 2, 0)
+            player.repeatMode = androidx.media3.common.Player.REPEAT_MODE_ONE
+            assertEquals(listOf("c", "a", "b"), AudioQueuePlayback.playlistSnapshot(player).map { it.mediaId })
+            assertEquals("b", player.currentMediaItem?.mediaId)
+            assertEquals(4567L, player.currentPosition)
+            assertFalse(player.playWhenReady)
+        } finally { player.release() }
+    }
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    @Test fun playlistSnapshotRespectsShuffleTraversalAndRejectsPrivateQueue() {
+        val player = ExoPlayer.Builder(RuntimeEnvironment.getApplication()).build()
+        try {
+            player.setMediaItems(listOf(item("a"), item("b"), item("c")))
+            player.setShuffleOrder(androidx.media3.exoplayer.source.ShuffleOrder.DefaultShuffleOrder(intArrayOf(2,0,1), 1L))
+            player.shuffleModeEnabled = true
+            player.repeatMode = androidx.media3.common.Player.REPEAT_MODE_ALL
+            assertEquals(listOf("c", "a", "b"), AudioQueuePlayback.playlistSnapshot(player).map { it.mediaId })
+            player.setMediaItems(listOf(item("a"), item("secret", true)))
+            assertTrue(runCatching { AudioQueuePlayback.playlistSnapshot(player) }.isFailure)
+            player.clearMediaItems()
+            assertTrue(runCatching { AudioQueuePlayback.playlistSnapshot(player) }.isFailure)
+        } finally { player.release() }
+    }
     @Test fun explicitResumeRestoresIndexAndPositionWithoutToggling() {
         val player=ExoPlayer.Builder(RuntimeEnvironment.getApplication()).build()
         try {
@@ -45,6 +91,43 @@ class AudioQueuePlaybackTest {
             assertEquals(2,player.mediaItemCount)
         } finally { player.release() }
     }
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    @Test fun playlistShuffleStartsAtTraversalHeadAndResetPreservesPosition() {
+        val player=ExoPlayer.Builder(RuntimeEnvironment.getApplication()).build()
+        try {
+            val items=listOf("a","b","c").map { id ->
+                item(id).buildUpon().setMediaMetadata(MediaMetadata.Builder().setExtras(Bundle().apply {
+                    putString(AudioPlaybackMetadata.PLAYLIST_ID,"p")
+                }).build()).build()
+            }
+            assertTrue(AudioQueuePlayback.startSelection(player,items,true,startAtShuffleHead=true))
+            assertEquals(items.map{it.mediaId},(0 until player.mediaItemCount).map{player.getMediaItemAt(it).mediaId})
+            assertEquals(player.currentTimeline.getFirstWindowIndex(true),player.currentMediaItemIndex)
+            val current=player.currentMediaItem?.mediaId
+            player.seekTo(player.currentMediaItemIndex,1234L);player.pause()
+            assertFalse(AudioQueuePlayback.resetPlaylistShuffle(player,"other"))
+            assertTrue(player.shuffleModeEnabled)
+            assertTrue(AudioQueuePlayback.resetPlaylistShuffle(player,"p"))
+            assertFalse(player.shuffleModeEnabled)
+            assertEquals(current,player.currentMediaItem?.mediaId)
+            assertEquals(1234L,player.currentPosition)
+            assertFalse(player.playWhenReady)
+            assertEquals(items.map{it.mediaId},(0 until player.mediaItemCount).map{player.getMediaItemAt(it).mediaId})
+            val target=items.reversed().map{it.mediaId to requireNotNull(it.localConfiguration).uri.toString()}
+            assertTrue(AudioQueuePlayback.reorderSource(player,"playlist:other",target))
+            assertEquals(items.map{it.mediaId},(0 until player.mediaItemCount).map{player.getMediaItemAt(it).mediaId})
+            assertFalse(AudioQueuePlayback.reorderSource(player,"playlist:p",target.dropLast(1)))
+            assertTrue(AudioQueuePlayback.reorderSource(player,"playlist:p",target))
+            assertEquals(target.map{it.first},(0 until player.mediaItemCount).map{player.getMediaItemAt(it).mediaId})
+            assertEquals(current,player.currentMediaItem?.mediaId)
+            assertEquals(1234L,player.currentPosition)
+            assertFalse(player.playWhenReady)
+            player.playWhenReady=true
+            assertTrue(AudioQueuePlayback.reorderSource(player,"playlist:p",target.reversed()))
+            assertEquals(current,player.currentMediaItem?.mediaId)
+            assertTrue(player.playWhenReady)
+        } finally {player.release()}
+    }
     @Test fun collectionTrackStartsAtSelectedIndexWithoutReorderingOrToggling(){
         val player=ExoPlayer.Builder(RuntimeEnvironment.getApplication()).build()
         try{
@@ -59,6 +142,32 @@ class AudioQueuePlaybackTest {
             assertEquals("b",player.currentMediaItem?.mediaId)
         }finally{player.release()}
     }
+    @Test fun ordinaryOpenAndPreviewPreserveNativeShuffleAcrossOrderedSources() {
+        val player=ExoPlayer.Builder(RuntimeEnvironment.getApplication()).build()
+        try {
+            fun source(id:String,key:String,value:String)=item(id).buildUpon().setMediaMetadata(
+                MediaMetadata.Builder().setExtras(Bundle().apply{putString(key,value)}).build()).build()
+            val playlist=listOf("p1","p2","p3").map{source(it,AudioPlaybackMetadata.PLAYLIST_ID,"p")}
+            val folder=listOf("f1","f2","f3").map{source(it,AudioPlaybackMetadata.RESUME_CONTEXT,"folder:f")}
+            player.setMediaItems(playlist)
+            player.shuffleModeEnabled=true
+            assertTrue(AudioQueuePlayback.open(player,playlist,"p2"))
+            assertTrue(player.shuffleModeEnabled)
+            assertEquals("p2",player.currentMediaItem?.mediaId)
+            assertTrue(AudioQueuePlayback.preview(player,folder,"f2"))
+            assertTrue(player.shuffleModeEnabled)
+            assertEquals("f2",player.currentMediaItem?.mediaId)
+            assertEquals(folder.map{it.mediaId},(0 until player.mediaItemCount).map{player.getMediaItemAt(it).mediaId})
+            assertTrue(AudioQueuePlayback.open(player,playlist,"p3"))
+            assertTrue(player.shuffleModeEnabled)
+            assertTrue(AudioQueuePlayback.resetPlaylistShuffle(player,"p"))
+            assertFalse(player.shuffleModeEnabled)
+            assertEquals("p3",player.currentMediaItem?.mediaId)
+            assertTrue(AudioQueuePlayback.preview(player,folder,"f1"))
+            assertFalse(player.shuffleModeEnabled)
+        } finally {player.release()}
+    }
+
     @Test fun previewOfCurrentTrackTogglesWithoutReplacingQueueOrPosition() {
         val player = ExoPlayer.Builder(RuntimeEnvironment.getApplication()).build()
         try {

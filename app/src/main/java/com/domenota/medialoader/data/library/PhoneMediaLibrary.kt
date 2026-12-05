@@ -20,6 +20,25 @@ import kotlin.coroutines.coroutineContext
 internal data class PhoneMediaSnapshot(val items: List<DownloadEntity>, val identities: Map<String, Set<String>>,
     val fingerprints: Map<String, String> = emptyMap())
 
+/** Aggregate measurements only: no locators, names or file contents. */
+internal data class PhoneScanMetrics(
+    val rows:Int=0, val identityReused:Int=0, val identityFallbacks:Int=0,
+    val queryMs:Long=0, val identityMs:Long=0, val progressMs:Long=0,
+) {
+    fun logFields()="rows=$rows · reused=$identityReused · fallback=$identityFallbacks · queryMs=$queryMs · identityMs=$identityMs · progressMs=$progressMs"
+}
+
+/** Resolve cursor columns once per collection rather than for every row. */
+internal class PhoneMediaColumns(private val cursor:Cursor) {
+    private val indices = listOf("_id","_display_name","_size","date_added","_data","date_modified",
+        MediaStore.MediaColumns.GENERATION_MODIFIED,"duration","title","artist","relative_path",
+        "volume_name","bucket_display_name","bucket_id").associateWith(cursor::getColumnIndex)
+    private fun index(name:String):Int? = indices[name]?.takeIf{it>=0&&!cursor.isNull(it)}
+    fun raw(name:String):String? = index(name)?.let(cursor::getString)
+    fun string(name:String):String? = raw(name)?.trim()?.takeIf{it.isNotEmpty()&&it!="<unknown>"}
+    fun number(name:String):Long? = index(name)?.let(cursor::getLong)
+}
+
 /** Ephemeral metadata only: no history imports, file reads, or media mutations. */
 class PhoneMediaLibrary(context: Context) {
     private val context = context.applicationContext
@@ -29,10 +48,28 @@ class PhoneMediaLibrary(context: Context) {
     internal suspend fun scanSnapshot(mode: AppMode, previous: PhoneMediaSnapshot? = null,
         protectedPhysicalKeys: Set<String> = emptySet(),
         onProgress: (suspend (PhoneMediaSnapshot) -> Unit)? = null,
-    ): PhoneMediaSnapshot = withContext(Dispatchers.IO) {
+    ): PhoneMediaSnapshot = scanSnapshotImpl(mode,previous,protectedPhysicalKeys,false,onProgress,null)
+
+    internal suspend fun scanSnapshotMeasured(mode:AppMode,previous:PhoneMediaSnapshot?,
+        protectedPhysicalKeys:Set<String>,onProgress:(suspend (PhoneMediaSnapshot)->Unit)?,
+        onMetrics:(PhoneScanMetrics)->Unit):PhoneMediaSnapshot =
+        scanSnapshotImpl(mode,previous,protectedPhysicalKeys,false,onProgress,onMetrics)
+
+    internal suspend fun scanCompleteAudioSnapshot(protectedPhysicalKeys:Set<String>):PhoneMediaSnapshot =
+        scanSnapshotImpl(AppMode.MUSIC,null,protectedPhysicalKeys,true,null,null)
+
+    private suspend fun scanSnapshotImpl(mode:AppMode,previous:PhoneMediaSnapshot?,
+        protectedPhysicalKeys:Set<String>,requireComplete:Boolean,
+        onProgress:(suspend (PhoneMediaSnapshot)->Unit)?,onMetrics:((PhoneScanMetrics)->Unit)?):PhoneMediaSnapshot = withContext(Dispatchers.IO) {
         com.domenota.medialoader.core.logging.LibraryWorkCounters.increment(
             com.domenota.medialoader.core.logging.LibraryWork.MEDIASTORE_SCAN)
-        val editedAudio = AudioEditedTags.marked(context)
+        val editedAudio = if(mode==AppMode.MUSIC) AudioEditedTags.marked(context) else emptySet()
+        var queryNanos=0L
+        var identityNanos=0L
+        var progressNanos=0L
+        var rowsVisited=0
+        var reusedCount=0
+        var fallbackCount=0
         val identities = mutableMapOf<String, Set<String>>()
         val fingerprints = mutableMapOf<String, String>()
         val types = when (mode) {
@@ -42,8 +79,7 @@ class PhoneMediaLibrary(context: Context) {
         }
         val scannedAccess = mutableMapOf<MediaType, Int>()
         val completedRows = mutableListOf<DownloadEntity>()
-        var lastProgress = 0L
-        var published = false
+        val progressPolicy = PhoneScanProgressPolicy()
         val items = types.flatMap { type ->
             coroutineContext.ensureActive()
             val access = accessLevel(type)
@@ -66,54 +102,69 @@ class PhoneMediaLibrary(context: Context) {
             try {
                 com.domenota.medialoader.core.logging.LibraryWorkCounters.increment(
                     com.domenota.medialoader.core.logging.LibraryWork.MEDIASTORE_QUERY)
-                context.contentResolver.query(uri, projection.toTypedArray(), null, null, "date_added DESC, _id DESC")?.use { cursor ->
+                val queryStart=android.os.SystemClock.elapsedRealtimeNanos()
+                val cursorResult=context.contentResolver.query(uri, projection.toTypedArray(), null, null, "date_added DESC, _id DESC")
+                queryNanos+=android.os.SystemClock.elapsedRealtimeNanos()-queryStart
+                if(requireComplete)check(cursorResult!=null){"MediaStore unavailable"}
+                cursorResult?.use { cursor ->
+                    val columns=PhoneMediaColumns(cursor)
                     while (cursor.moveToNext()) {
                         coroutineContext.ensureActive()
-                        val indexedRow = mapRow(cursor, type, uri)
+                        rowsVisited++
+                        val indexedRow = mapRow(columns, type, uri)
                         val row = if (type == MediaType.AUDIO) AudioEditedTags.read(context, indexedRow, editedAudio) else indexedRow
                         val savedUri = requireNotNull(row.savedUri)
-                        val path = cursor.getColumnIndex("_data").takeIf { it >= 0 && !cursor.isNull(it) }
-                            ?.let(cursor::getString)?.takeIf { it.isNotBlank() }
-                        fun number(name: String): Long? = cursor.getColumnIndex(name)
-                            .takeIf { it >= 0 && !cursor.isNull(it) }?.let(cursor::getLong)
-                        val modified = number("date_modified")
-                        val generation = if (Build.VERSION.SDK_INT >= 30) number(MediaStore.MediaColumns.GENERATION_MODIFIED) else null
+                        val path = columns.raw("_data")?.takeIf { it.isNotBlank() }
+                        val modified = columns.number("date_modified")
+                        val generation = if (Build.VERSION.SDK_INT >= 30) columns.number(MediaStore.MediaColumns.GENERATION_MODIFIED) else null
                         val fingerprint = listOf(path, row.savedUri, row.originalName, row.sizeBytes,
                             row.createdAtEpochMillis, row.groupId, row.bulkMediaKey, row.durationMs,
                             row.sourceAudioArtist, row.sourceAudioTitle, modified, generation).joinToString("\u0000")
                         fingerprints[savedUri] = fingerprint
                         val reusable = (modified != null || generation != null) && previous?.fingerprints?.get(savedUri) == fingerprint
-                        identities[savedUri] = previous?.identities?.get(savedUri)?.takeIf { reusable } ?: run {
+                        val identityStart=android.os.SystemClock.elapsedRealtimeNanos()
+                        identities[savedUri] = previous?.identities?.get(savedUri)?.takeIf { reusable }?.also { reusedCount++ } ?: run {
                             val identity = com.domenota.medialoader.data.playback.PublicMediaIdentity
                             val pathKeys = path?.let(identity::pathKeys).orEmpty()
                             if (protectedPhysicalKeys.isEmpty() || pathKeys.any { it.startsWith("file-stat:") })
                                 identity.uriKeys(savedUri) + pathKeys
-                            else identity.capture(context, savedUri) + pathKeys
+                            else {
+                                fallbackCount++
+                                identity.capture(context, savedUri) + pathKeys
+                            }
                         }
+                        identityNanos+=android.os.SystemClock.elapsedRealtimeNanos()-identityStart
                         rows += row
                         val now = android.os.SystemClock.elapsedRealtime()
-                        if (onProgress != null && ((!published && rows.size >= 64) || (published && now - lastProgress >= 1000))) {
-                            // Deliver a usable first page without waiting for every file/provider.
-                            // Recheck collection access before exposing an incremental snapshot.
-                            if (scannedAccess.all { (kind, level) -> accessLevel(kind) >= level }) {
-                                onProgress(PhoneMediaSnapshot(completedRows + rows, identities.toMap(), fingerprints.toMap()))
-                                published = true
-                                lastProgress = android.os.SystemClock.elapsedRealtime()
-                            }
+                        if (onProgress != null &&
+                            progressPolicy.shouldPublish(completedRows.size + rows.size, now) &&
+                            scannedAccess.all { (kind, level) -> accessLevel(kind) >= level }
+                        ) {
+                            // First page appears promptly. Later immutable copies of the
+                            // full intermediate catalog are bounded by rows AND elapsed
+                            // time, instead of forcing UI/projections every second.
+                            val progressStart=android.os.SystemClock.elapsedRealtimeNanos()
+                            onProgress(PhoneMediaSnapshot(completedRows + rows, identities.toMap(), fingerprints.toMap()))
+                            progressNanos+=android.os.SystemClock.elapsedRealtimeNanos()-progressStart
                         }
                     }
                 }
                 // A revocation during a scan must not publish the rows gathered before it.
+                if(requireComplete)check(accessLevel(type)>=access){"MediaStore access changed"}
                 if (accessLevel(type) >= access) rows.also { completedRows += it } else emptyList()
-            } catch (_: SecurityException) {
+            } catch (denied: SecurityException) {
+                if(requireComplete)throw denied
                 emptyList()
             }
         }
         // Recheck each permission once after the scan, rather than a Binder check for every row.
+        if(requireComplete)check(scannedAccess.all{(type,access)->accessLevel(type)>=access}){"MediaStore access changed"}
         val allowed = scannedAccess.filter { (type, access) -> accessLevel(type) >= access }.keys
         val validated = items.filter { it.mediaType in allowed }
             .sortedWith(compareByDescending<DownloadEntity> { it.createdAtEpochMillis }.thenBy { it.id })
         val activeUris = validated.mapNotNullTo(hashSetOf()) { it.savedUri }
+        onMetrics?.invoke(PhoneScanMetrics(rowsVisited,reusedCount,fallbackCount,
+            queryNanos/1_000_000,identityNanos/1_000_000,progressNanos/1_000_000))
         PhoneMediaSnapshot(validated, identities.filterKeys { it in activeUris }, fingerprints.filterKeys { it in activeUris })
     }
 
@@ -229,10 +280,12 @@ class PhoneMediaLibrary(context: Context) {
             })
         }
 
-        internal fun mapRow(cursor: Cursor, type: MediaType, collection: Uri): DownloadEntity {
-            fun string(name: String): String? = cursor.getColumnIndex(name).takeIf { it >= 0 && !cursor.isNull(it) }
-                ?.let(cursor::getString)?.trim()?.takeIf { it.isNotEmpty() && it != "<unknown>" }
-            fun number(name: String): Long? = cursor.getColumnIndex(name).takeIf { it >= 0 && !cursor.isNull(it) }?.let(cursor::getLong)
+        internal fun mapRow(cursor: Cursor, type: MediaType, collection: Uri): DownloadEntity =
+            mapRow(PhoneMediaColumns(cursor),type,collection)
+
+        private fun mapRow(columns:PhoneMediaColumns,type:MediaType,collection:Uri):DownloadEntity {
+            fun string(name:String)=columns.string(name)
+            fun number(name:String)=columns.number(name)
             val mediaId = requireNotNull(number("_id"))
             val kind = when (type) { MediaType.PHOTO -> "image"; MediaType.VIDEO -> "video"; MediaType.AUDIO -> "audio" }
             val uri = ContentUris.withAppendedId(collection, mediaId).toString()

@@ -1,5 +1,7 @@
 package com.domenota.medialoader.data.storage
 
+import com.domenota.medialoader.core.model.RussianQuantity
+
 import android.content.Context
 import android.media.MediaScannerConnection
 import android.net.Uri
@@ -161,7 +163,7 @@ internal class MediaDateRecovery(private val context: Context, private val dao: 
                     // Abort instead of continuing with uncertain filesystem state.
                     file.setLastModified(candidate.modified)
                     return@withContext Outcome(candidates.size, changed > 0,
-                        "Остановлено после $changed файлов: " +
+                        "Остановлено после ${RussianQuantity.FILE.genitive(changed)}: " +
                             (ex.message ?: "неизвестная ошибка") +
                             ". Журнал прежних дат сохранён.")
                 }

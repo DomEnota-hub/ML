@@ -1,5 +1,7 @@
 package com.domenota.medialoader.core.diagnostics
 
+import com.domenota.medialoader.core.model.RussianQuantity
+
 import java.net.URI
 import java.util.Locale
 
@@ -44,7 +46,7 @@ object SourceWorkflowRules {
 
     fun extracted(count: Int): DiagnosticOutcome = if (count > 0) DiagnosticOutcome(
         DiagnosticState.OK, DiagnosticEvidence.VERIFIED,
-        "Получены метаданные $count объектов.",
+        "Получены метаданные ${RussianQuantity.OBJECT.genitive(count)}.",
         "WORKFLOW_METADATA_OK",
     ) else DiagnosticOutcome(
         DiagnosticState.UNAVAILABLE, DiagnosticEvidence.VERIFIED,

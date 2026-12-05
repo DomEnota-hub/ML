@@ -76,3 +76,46 @@ fun shareSavedFile(context: Context, entity: DownloadEntity) {
         context.startActivity(Intent.createChooser(intent, "Поделиться файлом"))
     }
 }
+
+/** One chooser and one grant set for the complete, freshly admitted selection. */
+internal suspend fun shareSavedFiles(context:Context,entities:List<DownloadEntity>,allowed:suspend ()->Boolean) {
+    if(entities.isEmpty() || entities.size>500) {
+        AppNotice.post(context,"Выберите от 1 до 500 файлов для отправки")
+        return
+    }
+    try {
+        val streams=withContext(Dispatchers.IO) {
+            entities.distinctBy{it.savedUri}.map { row ->
+                check(!row.isPrivate && !row.hidden && row.state==com.domenota.medialoader.core.model.DownloadState.COMPLETED)
+                check(SavedFilePresence.check(context,row.savedUri)==SavedFileStatus.PRESENT)
+                val uri=Uri.parse(requireNotNull(row.savedUri))
+                val outgoing=if(uri.scheme=="file") {
+                    check(com.domenota.medialoader.data.catalog.visibility.FolderVisibilityStorageAccess.granted())
+                    val file=java.io.File(requireNotNull(uri.path))
+                    check(com.domenota.medialoader.data.catalog.visibility.FolderVisibilityStorageAccess.store().owns(file))
+                    androidx.core.content.FileProvider.getUriForFile(context,"${context.packageName}.photo-tools",file)
+                }else {check(uri.scheme=="content");uri}
+                outgoing to (context.contentResolver.getType(outgoing)?:row.mimeType())
+            }
+        }
+        if(!allowed()) {AppNotice.post(context,"Выбранные файлы или доступ изменились");return}
+        context.startActivity(Intent.createChooser(mediaShareIntent(streams),"Поделиться файлами"))
+    } catch(cancelled:kotlinx.coroutines.CancellationException){throw cancelled}
+    catch(_:Exception){AppNotice.post(context,"Не удалось отправить выбранные файлы. Проверьте доступ к ним.")}
+}
+
+internal fun mediaShareIntent(streams:List<Pair<Uri,String>>):Intent {
+    require(streams.isNotEmpty())
+    val types=streams.map{it.second}.toSet()
+    val groups=types.map{it.substringBefore('/')}.toSet()
+    val mime=types.singleOrNull() ?: groups.singleOrNull()?.let{"$it/*"} ?: "*/*"
+    return Intent(if(streams.size==1)Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE).apply {
+        type=mime
+        if(streams.size==1)putExtra(Intent.EXTRA_STREAM,streams.single().first)
+        else putParcelableArrayListExtra(Intent.EXTRA_STREAM,ArrayList(streams.map{it.first}))
+        clipData=android.content.ClipData("Медиа",arrayOf(mime),android.content.ClipData.Item(streams.first().first)).apply {
+            streams.drop(1).forEach{addItem(android.content.ClipData.Item(it.first))}
+        }
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+}

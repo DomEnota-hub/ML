@@ -16,4 +16,4 @@ internal class PhotoPreviewCache(maxBytes: Int = 24 * 1024 * 1024) {
 }
 private val photoDecodeGate = Semaphore(2)
 internal suspend fun viewerPhotoDecode(context: Context, uri: Uri, maxSide: Int): DecodedImage? =
-    photoDecodeGate.withPermit { decodeLocalImage(context, uri, maxSide) }
+    photoDecodeGate.withPermit { decodeLocalImage(context, uri, maxSide, orient=true) }
