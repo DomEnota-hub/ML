@@ -15,14 +15,25 @@ import com.domenota.medialoader.data.privatevault.privateDiagnosticSession
 
 @Composable
 internal fun PrivateDiagnosticsLifecycle(activity:Activity?,owner:LifecycleOwner,
-    privateScope:Boolean,access:PrivateAccessManager) {
+    privateScope:Boolean,access:PrivateAccessManager,
+    navController:androidx.navigation.NavHostController, publicRecentsCandidate:Boolean) {
     val session=privateDiagnosticSession
     val state by session.state.collectAsState()
     val unlocked by access.state.collectAsState()
     val protection=remember(activity,access){activity?.let {
         PrivateWindowProtection(it,{access.state.value.unlocked},{session.state.value})
     }}
-    SideEffect{protection?.update(privateScope,unlocked.unlocked,state)}
+    SideEffect{
+        protection?.update(privateScope,unlocked.unlocked,state)
+        protection?.setPublicRecentsCandidate(publicRecentsCandidate)
+    }
+    DisposableEffect(navController,protection){
+        val listener=androidx.navigation.NavController.OnDestinationChangedListener { _,_,_->
+            protection?.invalidateRecents()
+        }
+        navController.addOnDestinationChangedListener(listener)
+        onDispose { navController.removeOnDestinationChangedListener(listener);protection?.invalidateRecents() }
+    }
     DisposableEffect(owner,activity) {
         val resumed=owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
         session.setForeground(resumed)

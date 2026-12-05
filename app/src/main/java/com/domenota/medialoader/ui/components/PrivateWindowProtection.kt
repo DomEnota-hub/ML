@@ -38,9 +38,31 @@ internal class PrivateWindowProtection(private val activity:Activity,
     private val dialogs=mutableSetOf<Window>()
     private var lastDecision:String?=null
     private var closed=false
+    private var publicRecentsCandidate=false
+    private val protectedSurfaces=mutableSetOf<Any>()
+    private val recents=RecentsSnapshotGate(::recentsSafe,{resumed&&focused},::afterRenderedFrame) { enabled ->
+        if(Build.VERSION.SDK_INT>=33)activity.setRecentsScreenshotEnabled(enabled)
+    }
     init {
         owners[activity]=this
         if(Build.VERSION.SDK_INT>=33)activity.setRecentsScreenshotEnabled(false)
+    }
+    // Route changes revoke synchronously. A later safe composition may enable
+    // only after a public frame has actually been submitted to the renderer.
+    fun invalidateRecents(){publicRecentsCandidate=false;recents.refresh()}
+    fun setPublicRecentsCandidate(value:Boolean){publicRecentsCandidate=value;recents.refresh()}
+    fun protectRecents(token:Any){protectedSurfaces.add(token);recents.refresh()}
+    fun releaseRecents(token:Any){protectedSurfaces.remove(token);recents.refresh()}
+    private fun recentsSafe():Boolean = Build.VERSION.SDK_INT>=33&&publicRecentsCandidate&&!privateScope&&dialogs.isEmpty()&&
+        protectedSurfaces.isEmpty()&&!inheritedSecure&&!activity.window.isSecure()&&
+        !(liveDiagnostic?.invoke()?:diagnostic).active&&!closed
+    private fun afterRenderedFrame(callback:()->Unit):Boolean {
+        if(Build.VERSION.SDK_INT<33)return false
+        val decor=activity.window.decorView
+        if(!decor.isAttachedToWindow||!decor.isHardwareAccelerated||!decor.viewTreeObserver.isAlive)return false
+        decor.viewTreeObserver.registerFrameCommitCallback { decor.post { callback() } }
+        decor.invalidate()
+        return true
     }
     fun update(scope:Boolean,authorized:Boolean,state:PrivateDiagnosticState) {
         privateScope=scope;unlocked=authorized;diagnostic=state;apply()
@@ -71,6 +93,7 @@ internal class PrivateWindowProtection(private val activity:Activity,
             focused,focusedDialogs.isNotEmpty(),locked,inheritedSecure,state)
         activity.window.setSecure(inheritedSecure||((privateScope||dialogs.isNotEmpty())&&!capture))
         dialogs.forEach { it.setSecure(!capture||it !in focusedDialogs) }
+        recents.refresh()
         // Diagnostic evidence contains policy booleans only, never names, paths, or private IDs.
         if((privateScope||dialogs.isNotEmpty())&&(state.active||lastDecision!=null)){
             val decision="scope=$privateScope unlocked=$authorized resumed=$resumed activityFocus=$focused dialogFocus=${focusedDialogs.isNotEmpty()} locked=$locked inherited=$inheritedSecure active=${state.active} screenshots=${state.screenshots} foreground=${state.foreground} sdk=${Build.VERSION.SDK_INT} allowed=$capture secure=${activity.window.isSecure()} dialogSecure=${focusedDialogs.all { it.isSecure() }}"
@@ -80,6 +103,7 @@ internal class PrivateWindowProtection(private val activity:Activity,
     }
     fun close(){
         closed=true
+        recents.refresh()
         if(owners[activity]===this)owners.remove(activity)
         // Disposal may happen while private content is still the last rendered frame.
         if(privateScope||inheritedSecure||dialogs.isNotEmpty())activity.window.setSecure(true)
@@ -122,6 +146,17 @@ internal fun PrivateCaptureDialogWindow(){
     }
     // Compose's inherited secure flag can be refreshed on recomposition as well.
     SideEffect { window?.let { if(owner==null)it.setSecure(true) else owner.refreshDialog(it) } }
+}
+
+/** Same-window sensitive surfaces (including the journal) never become a task snapshot. */
+@Composable
+internal fun ProtectRecentsSurface(){
+    val owner=PrivateWindowProtection.owner(privateDialogActivity(LocalView.current.context))
+    val token=androidx.compose.runtime.remember { Any() }
+    DisposableEffect(owner,token){
+        owner?.protectRecents(token)
+        onDispose { owner?.releaseRecents(token) }
+    }
 }
 
 private tailrec fun privateDialogActivity(context:Context):Activity?=when(context){

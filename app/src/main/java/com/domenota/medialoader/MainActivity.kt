@@ -63,7 +63,7 @@ class MainActivity : ComponentActivity() {
         AppLog.d("App","ACTIVITY_CREATE restored=${savedInstanceState!=null} effectiveTheme=${if(com.domenota.medialoader.ui.theme.appThemeIsDark(this))"dark" else "light"}")
         com.domenota.medialoader.core.logging.PerformanceLog.begin("activity_create")
         super.onCreate(savedInstanceState)
-        // Private media and its diagnostic journal must never become a Recents thumbnail.
+        // Deny at startup; the public-frame policy grants Recents only after a safe rendered frame.
         if(android.os.Build.VERSION.SDK_INT>=33)setRecentsScreenshotEnabled(false)
         currentPlayerRequests=com.domenota.medialoader.data.playback.CurrentPlayerRequestState.restore(savedInstanceState)
         acceptTaskNotification(intent)

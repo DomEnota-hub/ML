@@ -864,8 +864,21 @@ fun MediaLoaderApp(
             else viewModel.privateAccess.lock()
         }
     }
+    val visibleRecentsEntries by navController.visibleEntries.collectAsState()
+    val privateRoute = privateNavigation || currentRoute in setOf(PRIVATE_ROUTE,VAULT_ROUTE) ||
+        backStackEntry?.savedStateHandle?.get<Boolean>("private_viewer") == true
+    // Only an explicitly public, settled destination may supply a snapshot.
+    // Unknown routes, scoped hidden media, private transitions and startup stay blank.
+    val ordinaryRecentsRoute = currentRoute in setOf(AppDestination.Home.route,AppDestination.Downloads.route,
+        FAVORITES_ROUTE,MUSIC_SEARCH_ROUTE,"collections","equalizer",AppDestination.Settings.route,"drawer-settings","task-center") ||
+        (currentRoute == MEDIA_VIEWER_ROUTE && backStackEntry?.savedStateHandle?.get<Boolean>("private_viewer") == false &&
+            backStackEntry?.savedStateHandle?.get<String>("folder_visibility_scope") == null)
+    val recentsCandidate = ordinaryRecentsRoute && !privateRoute && !privateMoveBusy && !privateState.unlocked &&
+        !(visibilityFolders.isNotEmpty() && (galleryDetailOpen || musicDetailOpen)) &&
+        backStackEntry != null && navController.currentBackStackEntry?.id == backStackEntry?.id &&
+        visibleRecentsEntries.size == 1 && visibleRecentsEntries.single().id == backStackEntry?.id
     com.domenota.medialoader.ui.components.PrivateDiagnosticsLifecycle(privateActivity,lifecycleOwner,
-        privateNavigation||currentRoute in setOf(PRIVATE_ROUTE,VAULT_ROUTE),viewModel.privateAccess)
+        privateRoute,viewModel.privateAccess,navController,recentsCandidate)
     LaunchedEffect(currentRoute) {
         if (currentRoute in setOf(PRIVATE_ROUTE,VAULT_ROUTE)) privateNavigation = true
         else if (privateNavigation && currentRoute !in setOf(MEDIA_VIEWER_ROUTE, VIDEO_EDITOR_ROUTE, AUDIO_EDITOR_ROUTE, PHOTO_EDITOR_ROUTE)) {

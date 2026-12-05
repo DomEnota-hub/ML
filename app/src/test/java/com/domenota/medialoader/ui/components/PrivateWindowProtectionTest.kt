@@ -107,6 +107,25 @@ class PrivateWindowProtectionTest {
         guard.registerDialog(window) // Stale composition must not re-open capture.
         assertTrue(window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE!=0)
     }
+    @Test fun publicRecentsRequiresRenderedFrameAndRevokesImmediatelyOnSensitiveTransition() {
+        var safe=false
+        var foreground=true
+        var enabled=false
+        val frames=mutableListOf<()->Unit>()
+        val gate=RecentsSnapshotGate({safe},{foreground},{frames.add(it);true},{enabled=it})
+        gate.refresh();assertFalse(enabled);assertTrue(frames.isEmpty())
+        safe=true;gate.refresh();assertFalse(enabled)
+        val stale=frames.removeAt(0)
+        safe=false;gate.refresh();stale();assertFalse(enabled)
+        safe=true;gate.refresh();frames.removeAt(0)();assertTrue(enabled)
+        foreground=false;gate.refresh();assertTrue(enabled) // opening Recents itself
+        safe=false;gate.refresh();assertFalse(enabled)
+        safe=true;gate.refresh();assertTrue(frames.isEmpty())
+        foreground=true;gate.refresh();val old=frames.removeAt(0)
+        foreground=false;gate.refresh();old();assertFalse(enabled)
+        foreground=true;gate.refresh();frames.removeAt(0)();assertTrue(enabled)
+        safe=false;gate.refresh();assertFalse(enabled)
+    }
     private fun assertSecure(activity:Activity,value:Boolean) {
         assertEquals(value,activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
     }

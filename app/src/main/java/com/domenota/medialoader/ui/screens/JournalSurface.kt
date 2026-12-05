@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
  * Keep the caller's journal state alive while another route is on top. */
 @Composable
 internal fun JournalSurface(onClose:()->Unit, adminAvailable:Boolean=false, content:@Composable ColumnScope.()->Unit) {
+    com.domenota.medialoader.ui.components.ProtectRecentsSurface()
     var codeOpen by remember{mutableStateOf(false)}
     val scope=rememberCoroutineScope()
     BackHandler(onBack=onClose)
