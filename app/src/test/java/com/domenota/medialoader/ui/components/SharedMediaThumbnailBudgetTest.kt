@@ -24,4 +24,22 @@ class SharedMediaThumbnailBudgetTest {
             assertEquals(listOf(12*mb,12*mb,8*mb),SharedMediaThumbnailBudget.limits())
         } finally { SharedMediaThumbnailBudget.foreground() }
     }
+    @Test fun viewerPostersAreBoundedAndClosedSessionsRejectLateInsertions() {
+        val budget = com.domenota.medialoader.ui.screens.VideoViewerPosterBudget
+        val cache = com.domenota.medialoader.ui.screens.VideoViewerPosterCache()
+        val key = com.domenota.medialoader.ui.screens.VideoTrimBoundaryPreview.Request("content://media/1", 0L)
+        val bitmap = android.graphics.Bitmap.createBitmap(10, 10, android.graphics.Bitmap.Config.ARGB_8888)
+        try {
+            SharedMediaThumbnailBudget.foreground()
+            assertEquals(8 * 1024 * 1024, budget.limitBytes())
+            cache.put(key, bitmap)
+            assertSame(bitmap, cache.get(key))
+            SharedMediaThumbnailBudget.background()
+            assertEquals(2 * 1024 * 1024, budget.limitBytes())
+            cache.close()
+            cache.put(key, bitmap)
+            assertNull(cache.get(key))
+            assertEquals(0, cache.bytes())
+        } finally { cache.close(); bitmap.recycle(); SharedMediaThumbnailBudget.foreground() }
+    }
 }

@@ -48,7 +48,22 @@ internal object VideoTrimBoundaryPreview {
 
     fun decode(context: Context, request: Request): Bitmap? = Decoder(context).use { it.decode(request) }
 
-    private class RetrieverSource(context: Context, uri: String) : Source {
+    /** Lightweight poster only; editor boundary preview retains its own full resolution. */
+    fun decodeViewerPoster(context: Context, request: Request): Bitmap? {
+        val started = com.domenota.medialoader.core.logging.PerformanceLog.now()
+        com.domenota.medialoader.core.logging.MediaResourceCounters.posterStarted()
+        return try {
+            RetrieverSource(context, request.sourceUri, 640).use { source ->
+                com.domenota.medialoader.data.editor.VideoFrameDecodeBudget.decode { source.frame(request.sourceMs) }
+            }
+        } catch (_: Exception) { null }
+        finally {
+            com.domenota.medialoader.core.logging.MediaResourceCounters.posterFinished()
+            com.domenota.medialoader.core.logging.PerformanceLog.slow("viewer_poster_decode", started)
+        }
+    }
+
+    private class RetrieverSource(context: Context, uri: String, private val maxSide: Int = 1280) : Source {
         private val retriever = MediaMetadataRetriever().also {
             try { it.setDataSource(context, Uri.parse(uri)) }
             catch (error: Exception) { it.release(); throw error }
@@ -56,10 +71,10 @@ internal object VideoTrimBoundaryPreview {
         override fun frame(sourceMs: Long): Bitmap? {
             val timeUs = sourceMs.coerceAtLeast(0L) * 1000L
             if (Build.VERSION.SDK_INT >= 27) return retriever.getScaledFrameAtTime(
-                timeUs, MediaMetadataRetriever.OPTION_CLOSEST, 1280, 1280)
+                timeUs, MediaMetadataRetriever.OPTION_CLOSEST, maxSide, maxSide)
             val frame = retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
                 ?: return null
-            val scale = (1280f / maxOf(frame.width, frame.height)).coerceAtMost(1f)
+            val scale = (maxSide.toFloat() / maxOf(frame.width, frame.height)).coerceAtMost(1f)
             if (scale == 1f) return frame
             return Bitmap.createScaledBitmap(frame,
                 (frame.width * scale).roundToInt().coerceAtLeast(1),

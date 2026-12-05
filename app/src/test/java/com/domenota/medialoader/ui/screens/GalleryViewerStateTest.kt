@@ -169,4 +169,16 @@ class GalleryViewerStateTest {
         assertFalse(GalleryViewerState.canCreateVideo(1, 2, false))
         assertFalse(GalleryViewerState.canCreateVideo(1, 2, true))
     }
+    @Test fun admittedEngineIdentitySurvivesMetadataButNeverLocatorOrAccessChange() {
+        val video = row("video", MediaType.VIDEO)
+        val selected = GalleryViewerState.Selection.of(video)
+        assertEquals(selected, GalleryViewerState.playbackIdentity(selected, video.copy(originalName = "updated")))
+        assertNull(GalleryViewerState.playbackIdentity(selected, video.copy(savedUri = "content://other")))
+        assertNull(GalleryViewerState.playbackIdentity(selected, video.copy(hidden = true)))
+        assertNull(GalleryViewerState.playbackIdentity(selected, video.copy(isPrivate = true)))
+        assertNull(GalleryViewerState.playbackIdentity(selected, null))
+        assertNull(GalleryViewerState.playbackIdentity(selected, video.copy(id = "other")))
+        val photo = row("photo", MediaType.PHOTO)
+        assertNull(GalleryViewerState.playbackIdentity(GalleryViewerState.Selection.of(photo), photo))
+    }
 }

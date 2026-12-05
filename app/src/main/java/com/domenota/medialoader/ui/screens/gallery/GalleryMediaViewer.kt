@@ -46,6 +46,9 @@ import com.domenota.medialoader.ui.components.NoticeDialog as Dialog
 import com.domenota.medialoader.core.database.*
 import com.domenota.medialoader.core.model.MediaType
 import com.domenota.medialoader.ui.screens.LocalVideoPlayer
+import com.domenota.medialoader.ui.screens.rememberGalleryVideoPlaybackOwner
+import com.domenota.medialoader.ui.screens.VideoViewerPosterCache
+import com.domenota.medialoader.ui.screens.prefetchVideoViewerPoster
 import com.domenota.medialoader.data.editor.VideoGesturePolicy
 import com.domenota.medialoader.ui.screens.VideoPlayerUiPolicy
 import com.domenota.medialoader.ui.screens.ZoomablePhoto
@@ -83,7 +86,8 @@ internal fun GalleryMediaViewer(
     queuePending: Boolean = false,
 ) {
     val photoCache = remember { com.domenota.medialoader.ui.screens.PhotoPreviewCache() }
-    DisposableEffect(photoCache) { onDispose { photoCache.clear() } }
+    val posterCache = remember(privateMode) { VideoViewerPosterCache() }
+    DisposableEffect(photoCache, posterCache) { onDispose { photoCache.clear(); posterCache.close() } }
     var selection by remember { mutableStateOf<GalleryViewerState.Selection?>(null) }
     val queue = remember(media, item, privateMode) {
         val candidates = media.ifEmpty { listOf(item) }
@@ -152,12 +156,27 @@ internal fun GalleryMediaViewer(
     val isLandscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
         Configuration.ORIENTATION_LANDSCAPE
     var episodeNavigation by remember { mutableStateOf<Pair<GalleryViewerState.Selection, Boolean>?>(null) }
-    fun navigateVideo(source: GalleryViewerState.Selection, target: GalleryViewerState.Selection, keepPlaying: Boolean) {
+    val engineIdentity = GalleryViewerState.playbackIdentity(selection, selectedRow)
+    var engineRetry by remember(engineIdentity) { mutableIntStateOf(0) }
+    var retryPosition by remember(engineIdentity) { mutableStateOf<Long?>(null) }
+    val playbackEngine = if (engineIdentity != null) rememberGalleryVideoPlaybackOwner(
+        engineIdentity, selectionSession,
+        startAtBeginning = episodeNavigation?.first == engineIdentity ||
+            floatingHandoffToken?.let { com.domenota.medialoader.data.playback.FloatingVideoService.pendingHandoff(it)?.matches(engineIdentity.id, engineIdentity.uri.orEmpty()) } == true,
+        autoplay = episodeNavigation?.first == engineIdentity && episodeNavigation?.second == true,
+        retry = engineRetry, retryPosition = retryPosition,
+        onOwnershipChanged = { identity, owns ->
+            val source = identity.id to identity.uri
+            if (owns && selection == identity) playbackOwner = source
+            else if (!owns && playbackOwner == source) playbackOwner = null
+        }) else null
+    fun navigateVideo(source: GalleryViewerState.Selection, target: GalleryViewerState.Selection, keepPlaying: Boolean, swipe: Boolean = false) {
         scope.launch {
-            if (selection != source || !navigationReady) return@launch
+            if (selection != source || !navigationReady || (swipe && (locked || zoomed || pager.isScrollInProgress))) return@launch
             val targetIndex = liveQueue.indexOfFirst(target::matches)
             if (targetIndex < 0) return@launch
-            episodeNavigation = target to keepPlaying
+            episodeNavigation = if (swipe) null else target to keepPlaying
+            if (swipe) playbackEngine?.takeIf { it.identity == source && it.active }?.player?.pause()
             pager.animateScrollToPage(targetIndex)
         }
     }
@@ -172,7 +191,7 @@ internal fun GalleryMediaViewer(
             selection, previousIds, queue, allowNeighborOnQueueRemoval)
         if (target == null) { onBack(); return@LaunchedEffect }
         val next = GalleryViewerState.Selection.of(target)
-        if (!queuePending || selection != next) episodeNavigation = null
+        if (episodeNavigation?.first != next) episodeNavigation = null
         pager.scrollToPage(layoutIds.indexOf(target.id))
         if (selection != next) {
             selection = next
@@ -195,6 +214,21 @@ internal fun GalleryMediaViewer(
         }
     }
     val context = LocalContext.current
+    // Prepare at most the two actual video neighbors (including across intervening photos).
+    // No adjacent decoding until the exact queue is synchronized; no new engines.
+    val neighborPosters = remember(queue, selection, synchronizedQueue, queuePending) {
+        if (!synchronizedQueue || queuePending || engineIdentity == null) emptyList()
+        else {
+            val at = queue.indexOfFirst(engineIdentity::matches)
+            listOfNotNull(VideoPlayerUiPolicy.adjacentVideoIndex(videoTypes, at, -1),
+                VideoPlayerUiPolicy.adjacentVideoIndex(videoTypes, at, 1)).mapNotNull { queue.getOrNull(it) }
+                .map(GalleryViewerState.Selection::of)
+        }
+    }
+    LaunchedEffect(neighborPosters, posterCache) {
+        if (neighborPosters.isNotEmpty()) kotlinx.coroutines.delay(250L)
+        for (neighbor in neighborPosters) prefetchVideoViewerPoster(context, neighbor.id, Uri.parse(requireNotNull(neighbor.uri)), posterCache)
+    }
     val view = LocalView.current
     val activity = remember(context) { context.findActivity() }
     // Display-only rotation for this photo identity; never change the activity
@@ -302,14 +336,17 @@ internal fun GalleryMediaViewer(
                 val isSelected = selection?.matches(row) == true
                 if (!synchronizedQueue && !isSelected) return@HorizontalPager
                 val uri = Uri.parse(requireNotNull(row.savedUri))
-                val poster = if (row.mediaType == MediaType.VIDEO) rememberVideoViewerPoster(row.id, uri) else null
+                val poster = if (row.mediaType == MediaType.VIDEO) rememberVideoViewerPoster(row.id, uri,
+                    observeResume = !isSelected, cache = posterCache, asyncResume = true,
+                    positionOverride = playbackEngine?.takeIf { it.identity == identity }?.initialPosition) else null
                 if (row.mediaType == MediaType.PHOTO) key(identity) {
                     ZoomablePhoto(row, uri, page + 1, queue.size,
                         onZoomedChanged = { if (selection == identity) zoomed = it }, modifier = Modifier.fillMaxSize(),
                         showMetadata = false, onTap = { if (selection == identity) chrome = !chrome }, photoCache = photoCache, active = isSelected,
                         rotationDegrees = if (isSelected) photoRotation else 0)
-                } else if (GalleryViewerState.canPresentSelectedVideo(selection, row, synchronizedQueue,
-                        page, pager.settledPage, pager.isScrollInProgress)) key(identity) {
+                } else if (playbackEngine != null && playbackEngine.identity == identity &&
+                    GalleryViewerState.canPresentSelectedVideo(selection, row, synchronizedQueue,
+                        page, pager.settledPage, pager.isScrollInProgress)) key(identity, playbackEngine) {
                     val previousVideo = if(queuePending) null else VideoPlayerUiPolicy.adjacentVideoIndex(videoTypes, page, -1)
                     val nextVideo = if(queuePending) null else VideoPlayerUiPolicy.adjacentVideoIndex(videoTypes, page, 1)
                     val fromSkipButton = episodeNavigation?.first == identity
@@ -327,6 +364,19 @@ internal fun GalleryMediaViewer(
                         onNextVideo = nextVideo?.let { queue.getOrNull(it) }?.let(GalleryViewerState.Selection::of)?.let { target ->
                             { playing: Boolean -> navigateVideo(identity, target, playing) }
                         },
+                        galleryPlaybackOwner = playbackEngine,
+                        onGalleryRetry = { if (selection == identity && playbackEngine.active) {
+                            retryPosition = playbackEngine.player.currentPosition.coerceAtLeast(0L)
+                            engineRetry++
+                        } },
+                        onSwipeVideo = if (synchronizedQueue && !queuePending && !locked) ({ direction: Int ->
+                            val rows = liveQueue
+                            val at = rows.indexOfFirst(identity::matches)
+                            VideoPlayerUiPolicy.adjacentVideoIndex(rows.map { it.mediaType }, at, direction)
+                                ?.let(rows::getOrNull)?.let(GalleryViewerState.Selection::of)?.let { target ->
+                                    navigateVideo(identity, target, keepPlaying = false, swipe = true)
+                                }
+                        }) else null,
                         startAtBeginning = fromSkipButton,
                         autoplayOnNavigation = fromSkipButton && episodeNavigation?.second == true,
                         onControlsVisibilityChanged = { shown ->

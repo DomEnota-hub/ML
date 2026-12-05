@@ -126,7 +126,6 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -134,7 +133,6 @@ import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.domenota.medialoader.core.database.DownloadEntity
@@ -397,6 +395,9 @@ internal fun LocalVideoPlayer(
     floatingHandoffToken: String? = null,
     onFloatingHandoffFinished: (String, com.domenota.medialoader.data.playback.FloatingPlaybackState?) -> Unit = { _, _ -> },
     gallerySelectionSession: String? = null,
+    galleryPlaybackOwner: GalleryVideoPlaybackOwner? = null,
+    onGalleryRetry: (() -> Unit)? = null,
+    onSwipeVideo: ((Int) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val gestureThresholdPx = with(LocalDensity.current) { 24.dp.toPx() }
@@ -410,7 +411,9 @@ internal fun LocalVideoPlayer(
     var nativePlayCenter by remember { mutableStateOf<Offset?>(null) }
     var videoResizeMode by rememberSaveable { mutableStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
     var forcedAspectRatio by rememberSaveable { mutableStateOf<Float?>(null) }
-    var sourceAspectRatio by remember { mutableStateOf(0f) }
+    var sourceAspectRatio by remember { mutableStateOf(galleryPlaybackOwner?.player?.videoSize?.let {
+        if (it.height > 0) it.width * it.pixelWidthHeightRatio / it.height else 0f
+    } ?: 0f) }
     var aspectFeedback by remember { mutableStateOf<String?>(null) }
     var aspectFeedbackRequest by remember { mutableStateOf(0L) }
     var aspectPanelOpen by remember { mutableStateOf(false) }
@@ -424,7 +427,7 @@ internal fun LocalVideoPlayer(
     val prefs = remember(context) {
         context.getSharedPreferences("video_playback_positions", Context.MODE_PRIVATE)
     }
-    var playbackError by remember(uri) { mutableStateOf<PlaybackException?>(null) }
+    var playbackError by remember(uri) { mutableStateOf<PlaybackException?>(galleryPlaybackOwner?.player?.playerError) }
     var retryGeneration by remember(uri) { mutableStateOf(0) }
     var nativePreviousCenter by remember(uri, retryGeneration) { mutableStateOf<Offset?>(null) }
     var nativeNextCenter by remember(uri, retryGeneration) { mutableStateOf<Offset?>(null) }
@@ -436,16 +439,16 @@ internal fun LocalVideoPlayer(
     var showGalleryTracks by remember(uri) { mutableStateOf(false) }
     var supportedAudioTrackCount by remember(uri) { mutableStateOf(0) }
     val notifyAudioTrackCount by rememberUpdatedState(onAudioTrackCountChanged)
-    val durationContinuity = remember(uri) { VideoDurationContinuity() }
-    var playableDurationMs by remember(uri) { mutableStateOf(0L) }
-    var isPlaying by remember(uri) { mutableStateOf(false) }
-    var playbackSpeed by remember(uri) { mutableStateOf(1f) }
+    val durationContinuity = galleryPlaybackOwner?.duration ?: remember(uri) { VideoDurationContinuity() }
+    var playableDurationMs by remember(uri) { mutableStateOf(galleryPlaybackOwner?.player?.duration?.let(durationContinuity::accept) ?: 0L) }
+    var isPlaying by remember(uri) { mutableStateOf(galleryPlaybackOwner?.player?.isPlaying == true) }
+    var playbackSpeed by remember(uri) { mutableStateOf(galleryPlaybackOwner?.player?.playbackParameters?.speed ?: 1f) }
     val notifySpeedChanged by rememberUpdatedState(onPlaybackSpeedChanged)
-    var playbackEnded by remember(uri) { mutableStateOf(false) }
+    var playbackEnded by remember(uri) { mutableStateOf(galleryPlaybackOwner?.player?.playbackState == Player.STATE_ENDED) }
     var scrubPositionMs by remember(uri) { mutableStateOf<Long?>(null) }
     var chromeVisible by remember(uri) { mutableStateOf(true) }
     var centerHiddenAfterSeek by remember(uri) { mutableStateOf(false) }
-    var galleryDisplayedPositionMs by remember(uri) { mutableStateOf(0L) }
+    var galleryDisplayedPositionMs by remember(uri) { mutableStateOf(galleryPlaybackOwner?.player?.currentPosition ?: 0L) }
     // Gallery's overlay controls follow the native video-controller visibility
     // so a tap never leaves the Gallery header/footer floating above clean video.
     val notifyControlsVisibility by rememberUpdatedState(onControlsVisibilityChanged)
@@ -455,7 +458,7 @@ internal fun LocalVideoPlayer(
     var unlockVisible by remember(uri) { mutableStateOf(false) }
     var playerView by remember(uri, retryGeneration, galleryPagingEnabled) { mutableStateOf<PlayerView?>(null) }
     var posterView by remember(uri, retryGeneration, galleryPagingEnabled) { mutableStateOf<ImageView?>(null) }
-    val poster = initialPoster ?: rememberVideoViewerPoster(itemId, uri)
+    val poster = initialPoster ?: rememberVideoViewerPoster(itemId, uri, observeResume = false)
     val initialPositionMs = remember(itemId, uri, retryGeneration, startAtBeginning) {
         if (startAtBeginning || floatingHandoffToken?.let { FloatingVideoService.pendingHandoff(it)?.matches(itemId, uri.toString()) } == true) 0L else poster.positionMs
     }
@@ -471,23 +474,8 @@ internal fun LocalVideoPlayer(
         }
     }
 
-    val player = remember(uri, retryGeneration) {
-        ExoPlayer.Builder(context)
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-                    .setUsage(C.USAGE_MEDIA)
-                    .build(),
-                true,
-            )
-            .setHandleAudioBecomingNoisy(true)
-            .build()
-            .apply {
-            setMediaItem(MediaItem.fromUri(uri))
-            if (initialPositionMs > 0L) seekTo(initialPositionMs)
-            playWhenReady = autoplayOnNavigation
-            prepare()
-        }
+    val player = galleryPlaybackOwner?.player ?: remember(uri, retryGeneration) {
+        createLocalVideoPlayback(context, uri, initialPositionMs, autoplayOnNavigation)
     }
     fun playbackOwnsGestures(): Boolean = VideoGesturePolicy.playbackOwnsGestures(
         player.playWhenReady,
@@ -496,17 +484,18 @@ internal fun LocalVideoPlayer(
     )
     var playbackGestureActive by remember(player) { mutableStateOf(playbackOwnsGestures()) }
     val notifyGestureOwnership by rememberUpdatedState(onPlaybackGestureOwnershipChanged)
+    val swipeVideo by rememberUpdatedState(onSwipeVideo)
     fun publishGestureOwnership() {
         val owns = playbackOwnsGestures()
         playbackGestureActive = owns
-        notifyGestureOwnership(owns)
+        if (galleryPlaybackOwner == null) notifyGestureOwnership(owns)
     }
     LaunchedEffect(player, playbackGestureActive) {
         if (!playbackGestureActive) scrubPositionMs = null
     }
     val playerSession = remember(player) { Integer.toHexString(System.identityHashCode(player)) }
     DisposableEffect(player) {
-        AppLog.i("VideoPlayer", "PLAYER_CREATED session=$playerSession source=local" +
+        AppLog.i("VideoPlayer", (if (galleryPlaybackOwner == null) "PLAYER_CREATED" else "PLAYER_ATTACHED") + " session=$playerSession source=local" +
             (gallerySelectionSession?.let { " selection=$it" } ?: ""))
         onDispose { AppLog.i("VideoPlayer", "PLAYER_COMPOSE_REMOVED session=$playerSession") }
     }
@@ -679,17 +668,19 @@ internal fun LocalVideoPlayer(
                     endHoldSpeed()
                     playbackEnded = true
                     chromeVisible = true
-                    com.domenota.medialoader.data.playback.VideoWatchProgress.recordQueued(
-                        prefs, itemId, playableDurationMs, playableDurationMs)
-                    com.domenota.medialoader.data.playback.VideoWatchProgress.saveResumeQueued(prefs, itemId, null)
+                    if (galleryPlaybackOwner == null) {
+                        com.domenota.medialoader.data.playback.VideoWatchProgress.recordQueued(prefs, itemId, playableDurationMs, playableDurationMs)
+                        com.domenota.medialoader.data.playback.VideoWatchProgress.saveResumeQueued(prefs, itemId, null)
+                    }
                 } else if (playbackState == Player.STATE_READY) {
                     playbackEnded = false
-                    com.domenota.medialoader.data.playback.VideoWatchProgress.recordQueued(
+                    if (galleryPlaybackOwner == null) com.domenota.medialoader.data.playback.VideoWatchProgress.recordQueued(
                         prefs, itemId, player.currentPosition, playableDurationMs)
                 }
             }
         }
         player.addListener(listener)
+        listener.onVideoSizeChanged(player.videoSize)
         publishGestureOwnership()
 
         fun savePosition() {
@@ -712,36 +703,38 @@ internal fun LocalVideoPlayer(
                 Lifecycle.Event.ON_STOP -> {
                     AppLog.i("VideoPlayer", "PLAYER_LIFECYCLE session=$playerSession event=ON_STOP")
                     endHoldSpeed()
-                    savePosition()
-                    player.pause()
+                    if (galleryPlaybackOwner == null) { savePosition(); player.pause() }
                 }
                 Lifecycle.Event.ON_RESUME -> {
                     // Legacy preference must never resume a player on ordinary app navigation.
                     val key = "floating_resume_play_$itemId"
                     if (prefs.contains(key)) prefs.edit().remove(key).apply()
                 }
-                Lifecycle.Event.ON_DESTROY -> { endHoldSpeed(); savePosition() }
+                Lifecycle.Event.ON_DESTROY -> { endHoldSpeed(); if (galleryPlaybackOwner == null) savePosition() }
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
 
         onDispose {
-            AppLog.i("VideoPlayer",
-                "PLAYER_RELEASE session=$playerSession positionMs=${player.currentPosition} state=${player.playbackState}")
-            endHoldSpeed()
-            savePosition()
             lifecycleOwner.lifecycle.removeObserver(observer)
-            player.removeListener(listener)
-            notifyGestureOwnership(false)
-            val releaseStarted = android.os.SystemClock.elapsedRealtime()
-            var releaseCompleted = false
-            try {
-                player.release()
-                releaseCompleted = true
-            } finally {
-                AppLog.i("VideoPlayer", "PLAYER_RELEASE_FINISHED session=$playerSession success=$releaseCompleted" +
-                    " durationMs=${android.os.SystemClock.elapsedRealtime()-releaseStarted}")
+            // Lazy-page disposal is only a renderer detach. The admitted owner
+            // remains alive until the exact selection leaves the route.
+            if (galleryPlaybackOwner != null) {
+                if (galleryPlaybackOwner.active) {
+                    endHoldSpeed()
+                    player.removeListener(listener)
+                }
+            } else {
+                AppLog.i("VideoPlayer", "PLAYER_RELEASE session=$playerSession positionMs=${player.currentPosition} state=${player.playbackState}")
+                endHoldSpeed()
+                savePosition()
+                player.removeListener(listener)
+                notifyGestureOwnership(false)
+                val releaseStarted = android.os.SystemClock.elapsedRealtime()
+                var releaseCompleted = false
+                try { player.release(); releaseCompleted = true }
+                finally { AppLog.i("VideoPlayer", "PLAYER_RELEASE_FINISHED session=$playerSession success=$releaseCompleted durationMs=${android.os.SystemClock.elapsedRealtime()-releaseStarted}") }
             }
         }
     }
@@ -998,6 +991,7 @@ internal fun LocalVideoPlayer(
                         visibility = if (renderedFirstFrame) android.view.View.GONE else android.view.View.VISIBLE
                     }
                 },
+                onRelease = { it.player = null },
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -1180,47 +1174,55 @@ internal fun LocalVideoPlayer(
                         onHoldEnd = { endHoldSpeed() },
                     )
                 }) {
-                // While paused this surface does not exist: the pager owns horizontal gestures.
-                // During playback the lower 45% seeks, across both orientations and fullscreen.
+                // Paused: the ordinary pager still owns horizontal motion.
+                // Playing: the origin fixes seek vs switch for the whole gesture.
                 if (galleryPagingEnabled && playbackGestureActive) Box(
-                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(
-                        VideoGesturePolicy.inlineGallerySeekFraction())
-                        .pointerInput(player, playableDurationMs, playbackGestureActive) {
+                    Modifier.align(Alignment.BottomCenter).fillMaxSize()
+                        .pointerInput(player, playableDurationMs, playbackGestureActive, videoViewportSize) {
                             var distanceX = 0f
-                            var seeking = false
+                            var distanceY = 0f
+                            var mode = com.domenota.medialoader.data.editor.GalleryHorizontalMode.NONE
                             detectHorizontalDragGestures(
                                 onDragStart = {
-                                    seeking = playbackOwnsGestures() && !holdSpeed.active && playableDurationMs > 0L
                                     distanceX = 0f
-                                    if (seeking) {
+                                    distanceY = 0f
+                                    mode = if (playbackOwnsGestures() && !holdSpeed.active)
+                                        VideoGesturePolicy.galleryHorizontalMode(gestureOrigin.y, size.height.toFloat(), swipeVideo != null)
+                                    else com.domenota.medialoader.data.editor.GalleryHorizontalMode.NONE
+                                    if (mode == com.domenota.medialoader.data.editor.GalleryHorizontalMode.SEEK && playableDurationMs <= 0L)
+                                        mode = com.domenota.medialoader.data.editor.GalleryHorizontalMode.NONE
+                                    if (mode == com.domenota.medialoader.data.editor.GalleryHorizontalMode.SEEK) {
                                         centerHiddenAfterSeek = true
                                         scrubPositionMs = player.currentPosition.coerceAtLeast(0L)
                                         chromeVisible = true
                                     }
                                 },
-                                onHorizontalDrag = { change, amount ->
-                                    if (holdSpeed.active) {
-                                        // A long hold owns the drag even in Gallery:
-                                        // do not let the surrounding pager change files.
-                                        change.consume()
-                                    } else if (seeking && playbackOwnsGestures()) {
+                                onHorizontalDrag = { change, _ ->
+                                    if (holdSpeed.active) change.consume()
+                                    else if (playbackOwnsGestures() && mode != com.domenota.medialoader.data.editor.GalleryHorizontalMode.NONE) {
                                         distanceX = change.position.x - gestureOrigin.x
-                                        scrubPositionMs = VideoScrubPolicy.target(
-                                            player.currentPosition, distanceX, size.width, playableDurationMs)
+                                        distanceY = change.position.y - gestureOrigin.y
+                                        if (mode == com.domenota.medialoader.data.editor.GalleryHorizontalMode.SEEK)
+                                            scrubPositionMs = VideoScrubPolicy.target(player.currentPosition, distanceX, size.width, playableDurationMs)
                                         change.consume()
                                     }
                                 },
                                 onDragEnd = {
-                                    if (seeking && !holdSpeed.active && playbackOwnsGestures()) {
-                                        val target = VideoScrubPolicy.target(player.currentPosition, distanceX, size.width, playableDurationMs)
-                                        player.seekTo(target)
-                                        galleryDisplayedPositionMs = target
+                                    if (!holdSpeed.active && playbackOwnsGestures()) when (mode) {
+                                        com.domenota.medialoader.data.editor.GalleryHorizontalMode.SEEK -> {
+                                            val target = VideoScrubPolicy.target(player.currentPosition, distanceX, size.width, playableDurationMs)
+                                            player.seekTo(target)
+                                            galleryDisplayedPositionMs = target
+                                        }
+                                        com.domenota.medialoader.data.editor.GalleryHorizontalMode.SWITCH_VIDEO ->
+                                            VideoGesturePolicy.gallerySwipeDirection(distanceX, size.width.toFloat(), gestureThresholdPx, distanceY)?.let { swipeVideo?.invoke(it) }
+                                        else -> Unit
                                     }
-                                    seeking = false
+                                    mode = com.domenota.medialoader.data.editor.GalleryHorizontalMode.NONE
                                     scrubPositionMs = null
                                 },
                                 onDragCancel = {
-                                    seeking = false
+                                    mode = com.domenota.medialoader.data.editor.GalleryHorizontalMode.NONE
                                     scrubPositionMs = null
                                 },
                             )
@@ -1530,7 +1532,7 @@ internal fun LocalVideoPlayer(
                 TextButton(
                     onClick = {
                         playbackError = null
-                        retryGeneration++
+                        if (onGalleryRetry != null) onGalleryRetry() else retryGeneration++
                     },
                     modifier = Modifier.padding(top = 4.dp),
                 ) {

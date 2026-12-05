@@ -22,6 +22,7 @@ internal object SharedMediaThumbnailBudget {
         resizeLocalThumbnailMemory(divisor,allowGrowth)
         RemoteImageLoader.resizeMemory(divisor,allowGrowth)
         VideoThumbnailMemoryCache.resizeMemory(divisor,allowGrowth)
+        com.domenota.medialoader.ui.screens.VideoViewerPosterBudget.resize(divisor,allowGrowth)
     }
     internal fun limits():List<Int> = listOf(localThumbnailMemoryLimitBytes(),
         RemoteImageLoader.memoryLimitBytes(),VideoThumbnailMemoryCache.memoryLimitBytes())

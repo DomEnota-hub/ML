@@ -30,6 +30,10 @@ object GalleryViewerState {
         return rows.singleOrNull { it.id == next }?.takeIf { Selection.of(it).matches(it) }
     }
 
+    /** The engine lifetime is independent of page index and queue readiness. */
+    fun playbackIdentity(selected: Selection?, row: DownloadEntity?): Selection? =
+        selected?.takeIf { row != null && it.type == MediaType.VIDEO && it.matches(row) }
+
     /** While a new queue is measured, retain only the previously selected exact source. */
     fun canPresentSelectedVideo(selected: Selection?, row: DownloadEntity, synchronized: Boolean,
         page: Int, settledPage: Int, dragging: Boolean): Boolean =

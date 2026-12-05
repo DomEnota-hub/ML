@@ -75,4 +75,21 @@ class VideoGesturePolicyTest {
         assertEquals(0f, VideoGesturePolicy.level(0.5f, 400f, 400f), 0.001f)
         assertEquals(1f, VideoGesturePolicy.level(0.5f, -400f, 400f), 0.001f)
     }
+    @Test fun upperSwipeAndLowerSeekAreSeparateInBothOrientations() {
+        for (height in listOf(400f, 1080f, 1920f)) {
+            assertEquals(GalleryHorizontalMode.SWITCH_VIDEO, VideoGesturePolicy.galleryHorizontalMode(height * .54f, height, true))
+            assertEquals(GalleryHorizontalMode.SEEK, VideoGesturePolicy.galleryHorizontalMode(height * .55f, height, true))
+            assertEquals(GalleryHorizontalMode.NONE, VideoGesturePolicy.galleryHorizontalMode(height * .1f, height, false))
+            assertEquals(GalleryHorizontalMode.SEEK, VideoGesturePolicy.galleryHorizontalMode(height * .9f, height, false))
+        }
+        assertEquals(GalleryHorizontalMode.NONE, VideoGesturePolicy.galleryHorizontalMode(-1f, 100f, true))
+        assertEquals(GalleryHorizontalMode.NONE, VideoGesturePolicy.galleryHorizontalMode(0f, 0f, true))
+    }
+    @Test fun upperSwipeRequiresIntentionalHorizontalMotion() {
+        assertEquals(1, VideoGesturePolicy.gallerySwipeDirection(-80f, 400f, 24f))
+        assertEquals(-1, VideoGesturePolicy.gallerySwipeDirection(80f, 400f, 24f))
+        assertEquals(null, VideoGesturePolicy.gallerySwipeDirection(47f, 400f, 24f))
+        assertEquals(null, VideoGesturePolicy.gallerySwipeDirection(80f, 400f, 24f, 75f))
+        assertEquals(null, VideoGesturePolicy.gallerySwipeDirection(Float.NaN, 400f, 24f))
+    }
 }
