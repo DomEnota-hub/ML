@@ -5,7 +5,12 @@ import com.domenota.medialoader.core.model.*
 import com.domenota.medialoader.data.library.LibraryMediaRef
 import org.junit.Assert.*
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk=[34])
 class LyricsBadgeScopeTest {
     private fun row(id:String,type:MediaType=MediaType.AUDIO)=DownloadEntity(id,"device",id,type,DownloadState.COMPLETED,"content://media/$id",null,0)
     @Test fun canonicalIdWinsAliasCollisionAndBlockedOrChangedLocatorsStayUnavailable(){
@@ -17,6 +22,7 @@ class LyricsBadgeScopeTest {
         assertEquals(ref,scope().ref(song))
         assertEquals(ref,scope().ref(song.copy(id="alias")))
         assertNull(scope(setOf("physical:song")).ref(song))
+        assertNull(scope(setOf("uri:${song.savedUri}")).ref(song))
         assertNull(scope(setOf(song.id)).ref(song.copy(id="alias")))
         assertNull(scope().ref(song.copy(savedUri=wrong.savedUri)))
         assertNull(scope().ref(song.copy(isPrivate=true)))

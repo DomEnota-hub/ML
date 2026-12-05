@@ -30,7 +30,8 @@ internal object StructuredLogExplanation {
                     for (match in inlineField.findAll(segment)) add(match.groupValues[1], match.groupValues[2])
                 } else if (key.matches(fieldKey)) add(key, segment.substringAfter('='))
             }
-            if (entry.tag in inlineTags) {
+            if (entry.tag in inlineTags ||
+                (entry.tag == "Viewer" && firstWord.find(entry.event)?.value == "QUEUE_PENDING")) {
                 for (match in inlineField.findAll(entry.event)) add(match.groupValues[1], match.groupValues[2])
             }
         }
