@@ -3478,10 +3478,17 @@ fun MediaLoaderApp(
                     }
                     // A current exact public video may keep its own player while
                     // the catalog queue is rebuilt. Never retain a denied locator.
+                    // The observed lifecycle states below drive recomposition. A separate
+                    // synchronous admission check rejects a newer access revocation even
+                    // before its collected snapshot has reached this composition.
+                    fun liveVideoAdmissionMatchesObserved(): Boolean =
+                        !viewModel.privateMoveState.value.busy &&
+                            libraryModel.privateKeys.value == libraryPrivateKeys &&
+                            libraryModel.visibilityGuard.value == visibilityGuard &&
+                            libraryModel.galleryAccessEpoch.value == galleryAccessEpoch &&
+                            !com.domenota.medialoader.data.storage.HistoricalRecoverySignals.isRunning.value
                     val videoGuard = retainPublicVisual && viewerGuard != null && queuePrivacy != null &&
-                        !recoveryRunning && !privateMoveBusy && !viewModel.privateMoveState.value.busy &&
-                        libraryModel.privateKeys.value == libraryPrivateKeys && libraryModel.visibilityGuard.value == visibilityGuard &&
-                        libraryModel.galleryAccessEpoch.value == galleryAccessEpoch
+                        !recoveryRunning && !privateMoveBusy && liveVideoAdmissionMatchesObserved()
                     val liveVideoBlocks = if(videoGuard) DuplicatePrivacyGuard.currentBlockedKeys() else emptySet()
                     val videoAllowed = videoGuard && canOpenFolderMedia(item,visibilityScope) && item.id !in collectionBlocked &&
                         item.id !in liveVideoBlocks &&
