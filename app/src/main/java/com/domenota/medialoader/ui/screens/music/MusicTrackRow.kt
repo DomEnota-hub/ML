@@ -20,15 +20,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.border
 import androidx.compose.runtime.*
 import androidx.core.content.ContextCompat
-import com.domenota.medialoader.core.model.DownloadState
 import com.domenota.medialoader.core.model.MediaType
 import com.domenota.medialoader.data.library.DuplicatePrivacyGuard
-import com.domenota.medialoader.data.library.LibraryMediaRef
 import com.domenota.medialoader.data.library.PhoneMediaLibrary
 import com.domenota.medialoader.data.playback.AudioBookmarkAdmission
 import com.domenota.medialoader.data.playback.LocalTrackLyrics
 import com.domenota.medialoader.data.playback.LyricsPresence
-import com.domenota.medialoader.data.playback.PublicMediaIdentity
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import androidx.compose.ui.Alignment
@@ -50,20 +47,6 @@ import com.domenota.medialoader.ui.screens.audioArtist
 import com.domenota.medialoader.ui.screens.audioTitle
 
 
-/** Access is supplied only by the live, public catalog projection. */
-internal class LyricsBadgeScope(
-    private val refs:Map<String,LibraryMediaRef>,private val blocked:Set<String>,
-    val privacyEpoch:Long,val accessEpoch:Long,val scanEpoch:Int,
-    val archiveRevision:Long
-) {
-    fun ref(track:DownloadEntity):LibraryMediaRef? {
-        val uri=track.savedUri ?: return null
-        if(track.isPrivate||track.hidden||track.state!=DownloadState.COMPLETED||track.mediaType!=MediaType.AUDIO)return null
-        val ref=refs[track.id]?.takeIf{it.item.savedUri==uri&&!it.item.isPrivate&&!it.item.hidden} ?: return null
-        if((ref.aliases+ref.key+track.id+listOfNotNull(ref.appDownloadId)+PublicMediaIdentity.uriKeys(uri)).any{it in blocked})return null
-        return ref
-    }
-}
 internal val LocalLyricsBadgeScope=staticCompositionLocalOf<LyricsBadgeScope?>{null}
 
 @Composable private fun TrackLyricsBadge(track:DownloadEntity) {

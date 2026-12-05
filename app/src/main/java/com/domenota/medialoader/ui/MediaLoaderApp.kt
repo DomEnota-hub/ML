@@ -4068,14 +4068,16 @@ fun MediaLoaderApp(
             onExit = if (appMode != AppMode.DOWNLOADER && currentRoute == AppDestination.Home.route)
                 ({ changeAppMode(AppMode.DOWNLOADER) }) else null,
         ) {
-        val lyricsBadgeScope=remember(libraryRefsByAlias,publicLibraryRefs,collectionBlocked,collectionPrivacyGeneration,musicAccessEpoch,fileScanEpoch,
-            organizationUsable,publicIndexAllowed,recoveryRunning,collectionReadAccess) {
-            if(organizationUsable&&publicIndexAllowed&&!recoveryRunning&&collectionReadAccess!=null)
-                com.domenota.medialoader.ui.screens.music.LyricsBadgeScope(libraryRefsByAlias+publicLibraryRefs.associateBy{it.item.id},
-                    collectionBlocked,collectionPrivacyGeneration,musicAccessEpoch,fileScanEpoch,
-                    com.domenota.medialoader.data.archive.SimpleArchiveStore.revision())
-            else null
+        val lyricsArchiveRevision=com.domenota.medialoader.data.archive.SimpleArchiveStore.revision()
+        val lyricsBadgeProjection=com.domenota.medialoader.ui.components.backgroundLibraryProjection<com.domenota.medialoader.ui.screens.music.LyricsBadgeScope?>(
+            null,collectionReadAccess?.blocked,libraryRefsByAlias,publicLibraryRefs,collectionPrivacyGeneration,musicAccessEpoch,fileScanEpoch,lyricsArchiveRevision,
+            accessGuard=collectionReadAccess,enabled=organizationUsable&&publicIndexAllowed&&!recoveryRunning) {
+            com.domenota.medialoader.ui.screens.music.LyricsBadgeScope.build(libraryRefsByAlias,publicLibraryRefs,
+                collectionBlocked,collectionPrivacyGeneration,musicAccessEpoch,fileScanEpoch,lyricsArchiveRevision)
         }
+        // Unlike a display-only list, a badge is an addressed read of local data.
+        // Do not publish a lookup from a prior catalog or permission generation.
+        val lyricsBadgeScope=lyricsBadgeProjection.value.takeIf{lyricsBadgeProjection.ready}
         CompositionLocalProvider(com.domenota.medialoader.ui.screens.LocalJournalViewerState provides journalViewerState,
             com.domenota.medialoader.ui.screens.LocalTaskJournalSession provides taskJournalSession,
             com.domenota.medialoader.ui.screens.music.LocalLyricsBadgeScope provides lyricsBadgeScope) {
