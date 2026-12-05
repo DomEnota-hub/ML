@@ -44,3 +44,6 @@ CI #293 (46047293395) failed in the unchanged MusicScanModeControlsTest.pausedRe
 CI #344: 1046 selected tests, one AppNotIdleException in PrivateAdminJournalControlsTest cleanup. Cleanup no longer waits for idleness and text entry targets editable semantics. Run this test class in a fresh worker through existing isolation; preserve all assertions and inventory, no skip or retry. Shared-worker interference is a hypothesis; if the fresh test fails, diagnose original failure.
 
 CI #345: the isolated diagnostic UI test still failed during initial setContent, before any input or assertions. The shared-worker hypothesis is insufficient. Replace the two extra modal windows with same-window journal panels, and initialize the test's real-sized host before showing the input. Preserve all assertions and the test ID; also check invalid code rejection. This is a UI correction, not a timeout or skip.
+
+### QA-252: drawing gesture coverage
+The media label includes PhotoEraserPathTest and PhotoDrawingTest for the shared drawing viewport and mark renderer, VideoGesturePolicyTest and ThumbnailRetryPolicyTest for the previously committed QA-252 changes. Full existing guard, lint, androidTest and ARM64 requirements remain unchanged.

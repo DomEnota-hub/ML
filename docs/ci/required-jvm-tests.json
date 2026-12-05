@@ -11501,5 +11501,13 @@
   "com.domenota.medialoader.core.logging.StructuredLogExplanationTest#mediaMemoryCountersAreSpecificAndDoNotExposeArbitraryFields": {
     "skipped": false,
     "failed": false
+  },
+  "com.domenota.medialoader.ui.screens.PhotoEraserPathTest#drawingViewportKeepsImagePointUnderFingersAndBoundsPan": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.screens.PhotoEraserPathTest#secondFingerLatchesTransformUntilGestureEnds": {
+    "skipped": false,
+    "failed": false
   }
 }

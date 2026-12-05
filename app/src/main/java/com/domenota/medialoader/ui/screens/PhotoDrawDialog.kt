@@ -4,11 +4,12 @@ import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import android.graphics.Paint as AndroidPaint
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -23,11 +24,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -66,6 +67,40 @@ internal fun photoCanvasRect(viewWidth: Float, viewHeight: Float, imageWidth: In
     val width = imageWidth * scale
     val height = imageHeight * scale
     return PhotoCanvasRect((viewWidth - width) / 2f, (viewHeight - height) / 2f, width, height)
+}
+
+/** Display-only transform: normalized marks always remain in original image coordinates. */
+internal data class PhotoDrawingViewport(val zoom: Float = 1f, val offset: Offset = Offset.Zero) {
+    fun rect(base: PhotoCanvasRect): PhotoCanvasRect = PhotoCanvasRect(
+        base.x + base.width * (1f - zoom) / 2f + offset.x,
+        base.y + base.height * (1f - zoom) / 2f + offset.y,
+        base.width * zoom, base.height * zoom)
+
+    fun transform(base: PhotoCanvasRect, viewWidth: Float, viewHeight: Float,
+        previousCenter: Offset, center: Offset, factor: Float): PhotoDrawingViewport {
+        if (!factor.isFinite() || factor <= 0f || !previousCenter.x.isFinite() ||
+            !previousCenter.y.isFinite() || !center.x.isFinite() || !center.y.isFinite()) return this
+        val next = (zoom * factor).coerceIn(1f, 8f)
+        if (next == 1f) return PhotoDrawingViewport()
+        val middle = Offset(viewWidth / 2f, viewHeight / 2f)
+        // The image point under the previous centroid follows the new centroid.
+        val wanted = center - middle - (previousCenter - middle - offset) * (next / zoom)
+        val maxX = ((base.width * next - viewWidth) / 2f).coerceAtLeast(0f)
+        val maxY = ((base.height * next - viewHeight) / 2f).coerceAtLeast(0f)
+        return PhotoDrawingViewport(next, Offset(
+            if (maxX == 0f) 0f else wanted.x.coerceIn(-maxX, maxX),
+            if (maxY == 0f) 0f else wanted.y.coerceIn(-maxY, maxY)))
+    }
+}
+
+/** A multi-touch sequence cannot resume painting until every pointer is released. */
+internal class PhotoDrawingGestureLatch {
+    var transforming = false
+        private set
+    fun observe(pressed: Int): Boolean {
+        if (pressed >= 2) transforming = true
+        return transforming
+    }
 }
 
 /** The tools themselves stay independent of panels and saved vector geometry. */
@@ -110,15 +145,14 @@ internal fun PhotoDrawDialog(
     var marks by remember(initial) { mutableStateOf(initial) }
     var selected by remember { mutableIntStateOf(-1) }
     var active by remember { mutableStateOf<List<PhotoPoint>>(emptyList()) }
-    var eraserPointer by remember { mutableStateOf<PhotoPoint?>(null) }
+    var drawingPointer by remember { mutableStateOf<PhotoPoint?>(null) }
     var rawEraserPosition by remember { mutableStateOf<Offset?>(null) }
     var viewport by remember { mutableStateOf(IntSize.Zero) }
+    var viewTransform by remember(preview, viewport) { mutableStateOf(PhotoDrawingViewport()) }
     var panelOpen by remember { mutableStateOf(false) }
     var paletteOpen by remember { mutableStateOf(false) }
     var undo by remember { mutableStateOf<List<List<PhotoMark>>>(emptyList()) }
     var redo by remember { mutableStateOf<List<List<PhotoMark>>>(emptyList()) }
-    var beforeGesture by remember { mutableStateOf<List<PhotoMark>?>(null) }
-    var gestureRole by remember { mutableStateOf("move") }
     var thicknessBefore by remember { mutableStateOf<List<PhotoMark>?>(null) }
 
     fun push(before: List<PhotoMark>) {
@@ -178,146 +212,148 @@ internal fun PhotoDrawDialog(
 
             Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black),
                 contentAlignment = Alignment.Center) {
-                Image(preview.asImageBitmap(), "Изображение для рисования",
-                    Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                 Canvas(Modifier.fillMaxSize().onSizeChanged { viewport = it }
+                    .semantics { contentDescription = "Изображение для рисования" }
                     .pointerInput(preview, tool, viewport) {
                         if (viewport.width <= 0 || viewport.height <= 0) return@pointerInput
-                        val rect = photoCanvasRect(viewport.width.toFloat(), viewport.height.toFloat(),
+                        val base = photoCanvasRect(viewport.width.toFloat(), viewport.height.toFloat(),
                             preview.width, preview.height)
-                        detectTapGestures { offset ->
-                            if (!rect.inside(offset.x, offset.y)) return@detectTapGestures
-                            val point = rect.normalize(offset.x, offset.y)
-                            if (tool == DrawingTool.SELECT) {
-                                selected = PhotoMarkEdits.pick(marks, point)
-                                marks.getOrNull(selected)?.let { color = it.color; thickness = it.thickness }
-                            } else if (tool == DrawingTool.ERASER) {
-                                selected = -1
-                                if (marks.size < PhotoDrawing.MAX_MARKS)
-                                    change(marks + PhotoMark(PhotoMarkKind.ERASER, listOf(point),
-                                        thickness = thickness))
+                        awaitEachGesture {
+                            val down = awaitFirstDown()
+                            val before = marks
+                            val priorSelected = selected
+                            val priorColor = color
+                            val priorThickness = thickness
+                            val latch = PhotoDrawingGestureLatch()
+                            val rect = viewTransform.rect(base)
+                            var gestureRole = "move"
+                            var previous = down.position
+                            var committed = false
+                            var moved = false
+                            fun rollback() {
+                                marks = before; selected = priorSelected
+                                color = priorColor; thickness = priorThickness
+                                active = emptyList(); drawingPointer = null; rawEraserPosition = null
                             }
-                        }
-                    }
-                    .pointerInput(preview, tool, viewport) {
-                        if (viewport.width <= 0 || viewport.height <= 0) return@pointerInput
-                        val rect = photoCanvasRect(viewport.width.toFloat(), viewport.height.toFloat(),
-                            preview.width, preview.height)
-                        detectDragGestures(
-                            onDragStart = { at ->
-                                if(tool==DrawingTool.ERASER) {
-                                    beforeGesture=marks;selected=-1;rawEraserPosition=at
-                                    active=emptyList()
-                                    eraserPointer=if(rect.inside(at.x,at.y))rect.normalize(at.x,at.y) else null
-                                    eraserPointer?.let(::appendErase)
-                                } else if (!rect.inside(at.x, at.y)) {
-                                    active = emptyList()
-                                    beforeGesture = null
-                                } else {
-                                    val point = rect.normalize(at.x, at.y)
-                                    beforeGesture = marks
-                                    when (tool) {
-                                        DrawingTool.SELECT -> {
-                                            selected = PhotoMarkEdits.pick(marks, point)
-                                            val current = marks.getOrNull(selected)
-                                            current?.let { color = it.color; thickness = it.thickness }
-                                            val bounds = current?.let(PhotoMarkEdits::bounds)
-                                            gestureRole = when {
-                                                current == null -> "move"
-                                                current.kind in listOf(PhotoMarkKind.PEN,
-                                                    PhotoMarkKind.MARKER, PhotoMarkKind.NEON) -> "move"
-                                                bounds != null &&
-                                                    kotlin.math.abs(point.x - bounds.right) < .05f &&
-                                                    kotlin.math.abs(point.y - bounds.bottom) < .05f -> "resize"
-                                                bounds != null &&
-                                                    kotlin.math.abs(point.x - bounds.right) < .05f &&
-                                                    kotlin.math.abs(point.y - bounds.top) < .05f -> "rotate"
-                                                else -> "move"
-                                            }
+                            try {
+                                val initiallyTransforming = latch.observe(currentEvent.changes.count { it.pressed })
+                                val inside = !initiallyTransforming && rect.inside(down.position.x, down.position.y)
+                                if (inside) {
+                                    val point = rect.normalize(down.position.x, down.position.y)
+                                    if (tool == DrawingTool.SELECT) {
+                                        selected = PhotoMarkEdits.pick(marks, point)
+                                        val mark = marks.getOrNull(selected)
+                                        mark?.let { color = it.color; thickness = it.thickness }
+                                        val bounds = mark?.let(PhotoMarkEdits::bounds)
+                                        gestureRole = when {
+                                            mark == null || mark.kind in listOf(PhotoMarkKind.PEN,
+                                                PhotoMarkKind.MARKER, PhotoMarkKind.NEON) -> "move"
+                                            bounds != null && kotlin.math.abs(point.x - bounds.right) < .05f &&
+                                                kotlin.math.abs(point.y - bounds.bottom) < .05f -> "resize"
+                                            bounds != null && kotlin.math.abs(point.x - bounds.right) < .05f &&
+                                                kotlin.math.abs(point.y - bounds.top) < .05f -> "rotate"
+                                            else -> "move"
                                         }
-                                        DrawingTool.ERASER -> {
-                                            selected = -1
-                                            active = listOf(point)
-                                        }
-                                        else -> { selected = -1; active = listOf(point) }
+                                    } else {
+                                        selected = -1
+                                        active = listOf(point)
+                                        drawingPointer = point
                                     }
                                 }
-                            },
-                            onDrag = { change, dragAmount ->
-                                if (!rect.inside(change.position.x, change.position.y) &&
-                                    tool != DrawingTool.SELECT && tool != DrawingTool.ERASER) return@detectDragGestures
-                                val point = rect.normalize(change.position.x, change.position.y)
-                                when (tool) {
-                                    DrawingTool.SELECT -> {
-                                        if (selected in marks.indices) {
+                                if (tool == DrawingTool.ERASER && !initiallyTransforming) rawEraserPosition = down.position
+                                if (initiallyTransforming) currentEvent.changes.forEach { it.consume() } else down.consume()
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    if (event.changes.any { it.isConsumed }) break
+                                    val count = event.changes.count { it.pressed }
+                                    val wasTransforming = latch.transforming
+                                    // Count both newly pressed and still-down pointers. Once a second
+                                    // finger appears, roll back even an eraser segment already flushed.
+                                    if (latch.observe(count)) {
+                                        if (!wasTransforming) rollback()
+                                        if (count == 2 && event.changes.size == 2 &&
+                                            event.changes.all { it.pressed && it.previousPressed }) {
+                                            viewTransform = viewTransform.transform(base, viewport.width.toFloat(),
+                                                viewport.height.toFloat(), event.calculateCentroid(useCurrent = false),
+                                                event.calculateCentroid(useCurrent = true), event.calculateZoom())
+                                        }
+                                        event.changes.forEach { it.consume() }
+                                        if (count == 0) { committed = true; break }
+                                        continue
+                                    }
+                                    val pointer = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    val at = pointer.position
+                                    val delta = at - previous
+                                    val within = rect.inside(at.x, at.y)
+                                    if ((at - down.position).getDistance() > viewConfiguration.touchSlop) moved = true
+                                    val point = rect.normalize(at.x, at.y)
+                                    when (tool) {
+                                        DrawingTool.SELECT -> if (inside && moved && selected in marks.indices) {
                                             val next = marks.toMutableList()
                                             val mark = next[selected]
                                             next[selected] = when (gestureRole) {
                                                 "resize" -> PhotoMarkEdits.resize(mark, point)
-                                                "rotate" -> PhotoMarkEdits.rotate(mark,
-                                                    dragAmount.x / rect.width * 180f)
-                                                else -> PhotoMarkEdits.move(mark,
-                                                    dragAmount.x / rect.width, dragAmount.y / rect.height)
+                                                "rotate" -> PhotoMarkEdits.rotate(mark, delta.x / rect.width * 180f)
+                                                else -> PhotoMarkEdits.move(mark, delta.x / rect.width, delta.y / rect.height)
                                             }
                                             marks = next
-                                            change.consume()
+                                        }
+                                        DrawingTool.ERASER -> {
+                                            val segment = rect.clipSegment(rawEraserPosition ?: previous, at)
+                                            if (segment != null) {
+                                                if (active.isNotEmpty() && active.last() != segment.first) flushErasePath()
+                                                appendErase(segment.first); appendErase(segment.second)
+                                            }
+                                            if (!within) flushErasePath()
+                                            drawingPointer = point.takeIf { within }
+                                            rawEraserPosition = at
+                                        }
+                                        else -> if (inside && active.isNotEmpty()) {
+                                            drawingPointer = point.takeIf { within }
+                                            if (within && active.last() != point) {
+                                                active = if (tool.kind in listOf(PhotoMarkKind.PEN,
+                                                    PhotoMarkKind.MARKER, PhotoMarkKind.NEON))
+                                                    (active + point).take(900)
+                                                else listOf(active.first(), point)
+                                            }
                                         }
                                     }
-                                    DrawingTool.ERASER -> {
-                                        val from=rawEraserPosition ?: change.position
-                                        val segment=rect.clipSegment(from,change.position)
-                                        if(segment!=null) {
-                                            if(active.isNotEmpty()&&active.last()!=segment.first)flushErasePath()
-                                            appendErase(segment.first);appendErase(segment.second)
+                                    previous = at
+                                    pointer.consume()
+                                    if (!pointer.pressed) {
+                                        if (active.isNotEmpty() && tool.kind != null && marks.size < PhotoDrawing.MAX_MARKS) {
+                                            val brush = tool.kind in listOf(PhotoMarkKind.PEN, PhotoMarkKind.MARKER,
+                                                PhotoMarkKind.NEON, PhotoMarkKind.ERASER)
+                                            if (brush || moved) marks = marks + PhotoMark(tool.kind!!, active.take(900),
+                                                color, thickness.coerceIn(PhotoDrawing.MIN_BRUSH_THICKNESS,
+                                                    if (tool == DrawingTool.ERASER) PhotoDrawing.MAX_ERASER_THICKNESS
+                                                    else PhotoDrawing.MAX_BRUSH_THICKNESS))
                                         }
-                                        if(!rect.inside(change.position.x,change.position.y)) {
-                                            flushErasePath();eraserPointer=null
-                                        } else eraserPointer=point
-                                        rawEraserPosition=change.position
-                                        change.consume()
-                                    }
-                                    else -> {
-                                        if (active.isNotEmpty()) {
-                                            change.consume()
-                                            active = if (tool.kind in listOf(PhotoMarkKind.PEN,
-                                                PhotoMarkKind.MARKER, PhotoMarkKind.NEON))
-                                                (active + point).take(900)
-                                            else listOf(active.first(), point)
-                                        }
+                                        push(before)
+                                        committed = true
+                                        break
                                     }
                                 }
-                            },
-                            onDragEnd = {
-                                if (active.isNotEmpty() && tool.kind != null &&
-                                    marks.size < PhotoDrawing.MAX_MARKS) {
-                                    marks = marks + PhotoMark(tool.kind!!, active.take(900),
-                                        color, thickness.coerceIn(PhotoDrawing.MIN_BRUSH_THICKNESS,
-                                            if (tool == DrawingTool.ERASER) PhotoDrawing.MAX_ERASER_THICKNESS
-                                            else PhotoDrawing.MAX_BRUSH_THICKNESS))
-                                }
-                                beforeGesture?.let(::push)
-                                beforeGesture = null
-                                active = emptyList()
-                                eraserPointer=null;rawEraserPosition=null
-                            },
-                            onDragCancel = {
-                                // An interrupted gesture must not create half a shape.
-                                beforeGesture?.let { marks = it }
-                                beforeGesture = null; active = emptyList()
-                                eraserPointer=null;rawEraserPosition=null
-                            },
-                        )
+                            } finally {
+                                if (!committed) rollback()
+                                active = emptyList(); drawingPointer = null; rawEraserPosition = null
+                            }
+                        }
                     }) {
                     if (viewport.width > 0 && viewport.height > 0) {
-                        val rect = photoCanvasRect(size.width, size.height, preview.width, preview.height)
+                        val rect = viewTransform.rect(photoCanvasRect(size.width, size.height, preview.width, preview.height))
                         val canvas = drawContext.canvas.nativeCanvas
                         val save = canvas.save()
+                        canvas.clipRect(0f, 0f, size.width, size.height)
                         canvas.translate(rect.x, rect.y)
                         canvas.scale(rect.width / preview.width, rect.height / preview.height)
                         val current = if (active.isNotEmpty() && tool.kind != null &&
                             marks.size < PhotoDrawing.MAX_MARKS)
                             marks + PhotoMark(tool.kind!!, active.take(900), color, thickness)
                             else marks
+                        canvas.clipRect(0f, 0f, preview.width.toFloat(), preview.height.toFloat())
+                        canvas.drawBitmap(preview, null, android.graphics.RectF(0f, 0f,
+                            preview.width.toFloat(), preview.height.toFloat()), AndroidPaint(AndroidPaint.FILTER_BITMAP_FLAG))
                         PhotoDrawing.draw(canvas, preview.width, preview.height, current)
                         if (textLayers.isNotEmpty()) {
                             TextLayerRenderer.draw(context, canvas, preview.width, preview.height,
@@ -343,8 +379,8 @@ internal fun PhotoDrawDialog(
                                 bounds.top * preview.height, radius, handle)
                         }
                         canvas.restoreToCount(save)
-                        val cursor=eraserPointer
-                        if (tool == DrawingTool.ERASER && cursor!=null && marks.size<PhotoDrawing.MAX_MARKS) {
+                        val cursor=drawingPointer
+                        if (tool.kind != null && cursor!=null && marks.size<PhotoDrawing.MAX_MARKS) {
                             val point = cursor
                             val px = rect.x + point.x * rect.width
                             val py = rect.y + point.y * rect.height
@@ -355,15 +391,16 @@ internal fun PhotoDrawDialog(
                                 style = AndroidPaint.Style.STROKE
                                 strokeWidth = 1.5.dp.toPx()
                             }
-                            canvas.drawCircle(px, py, radius, outline)
-                            // Render the same post-erase composition in a clipped 2.5x loupe.
+                            if (tool == DrawingTool.ERASER) canvas.drawCircle(px, py, radius, outline)
+                            // Render the same in-progress composition in a clipped 2.5x loupe.
                             // It is display-only, uses the existing preview bitmap and never exports.
                             val lensW = min(132.dp.toPx(), size.width * .44f)
                             val lensH = min(94.dp.toPx(), size.height * .35f)
                             val margin = 8.dp.toPx()
                             val lensX = if (px < size.width / 2f)
                                 size.width - lensW - margin else margin
-                            val lensY = margin
+                            val lensY = if (py < size.height / 2f)
+                                size.height - lensH - margin else margin
                             val lens = android.graphics.RectF(lensX, lensY, lensX + lensW, lensY + lensH)
                             val lensSave = canvas.save()
                             canvas.clipRect(lens)
@@ -372,13 +409,16 @@ internal fun PhotoDrawDialog(
                             val zoom = rect.width / preview.width * 2.5f
                             canvas.scale(zoom, zoom)
                             canvas.translate(-point.x * preview.width, -point.y * preview.height)
-                            canvas.drawBitmap(preview, 0f, 0f, AndroidPaint(AndroidPaint.FILTER_BITMAP_FLAG))
+                            canvas.clipRect(0f, 0f, preview.width.toFloat(), preview.height.toFloat())
+                            canvas.drawBitmap(preview, null, android.graphics.RectF(0f, 0f,
+                                preview.width.toFloat(), preview.height.toFloat()), AndroidPaint(AndroidPaint.FILTER_BITMAP_FLAG))
                             PhotoDrawing.draw(canvas, preview.width, preview.height, current)
                             if (textLayers.isNotEmpty()) TextLayerRenderer.draw(context, canvas,
                                 preview.width, preview.height, textLayers, includeAll = true, fitInside = fitInside)
                             canvas.restoreToCount(lensSave)
                             canvas.drawRoundRect(lens, 6.dp.toPx(), 6.dp.toPx(), outline)
-                            canvas.drawCircle(lens.centerX(), lens.centerY(), radius * 2.5f, outline)
+                            canvas.drawCircle(lens.centerX(), lens.centerY(), if (tool == DrawingTool.ERASER)
+                                radius * 2.5f else 3.dp.toPx(), outline)
                         }
                     }
                 }
@@ -413,8 +453,8 @@ internal fun PhotoDrawDialog(
                     // Size indicator is proportional to the actual brush footprint
                     // at the current fitted preview scale, not an arbitrary percentage.
                     val previewRect = if (viewport.width > 0 && viewport.height > 0)
-                        photoCanvasRect(viewport.width.toFloat(), viewport.height.toFloat(),
-                            preview.width, preview.height) else null
+                        viewTransform.rect(photoCanvasRect(viewport.width.toFloat(), viewport.height.toFloat(),
+                            preview.width, preview.height)) else null
                     val diameterPx = if (previewRect != null)
                         thickness * min(preview.width, preview.height) *
                             (previewRect.width / preview.width) else 8f
