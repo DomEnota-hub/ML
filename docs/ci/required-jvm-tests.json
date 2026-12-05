@@ -2546,6 +2546,10 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.data.download.HitMozCdnHealthTest#cooldownIsScopedToCurrentNetworkAndDoesNotPoisonAnotherConnection": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.data.download.HitMozCdnHealthTest#cooldownExpiresAndSuccessfulTransferClearsIt": {
     "skipped": false,
     "failed": false
@@ -2583,6 +2587,10 @@
     "failed": false
   },
   "com.domenota.medialoader.data.download.HitMozDownloadUrlsTest#validatesBrowserReferers": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.download.HitMozNetworkFailureTest#tlsTimeoutIsTransientButCertificateOrHandshakeFailureNeverTriggersTransportFallback": {
     "skipped": false,
     "failed": false
   },

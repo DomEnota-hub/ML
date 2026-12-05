@@ -39,4 +39,13 @@ class HitMozNetworkFailureTest {
             setOf(HitMozNetworkFailure.Kind.DNS, HitMozNetworkFailure.Kind.TIMEOUT))
             .contains("расширенный журнал"))
     }
+    @Test fun tlsTimeoutIsTransientButCertificateOrHandshakeFailureNeverTriggersTransportFallback() {
+        val timeout=IOException("SSL handshake timed out",SocketTimeoutException("Read timed out"))
+        assertEquals(HitMozNetworkFailure.Kind.TLS_TIMEOUT,HitMozNetworkFailure.classify(timeout))
+        assertTrue(HitMozNetworkFailure.isNetworkFailure(HitMozNetworkFailure.Kind.TLS_TIMEOUT))
+        val invalid=javax.net.ssl.SSLHandshakeException("certificate rejected")
+        assertEquals(HitMozNetworkFailure.Kind.TLS_HANDSHAKE,HitMozNetworkFailure.classify(invalid))
+        assertFalse(HitMozNetworkFailure.isNetworkFailure(HitMozNetworkFailure.Kind.TLS_HANDSHAKE))
+        assertFalse(HitMozNetworkFailure.isNetworkFailure(HitMozNetworkFailure.Kind.OTHER))
+    }
 }
