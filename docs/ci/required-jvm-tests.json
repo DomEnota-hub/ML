@@ -11469,5 +11469,33 @@
   "com.domenota.medialoader.ui.theme.TransparentNavigationTest#threeButtonScrimIsDisabledAndIconsFollowDarkAndLightBackgrounds": {
     "skipped": false,
     "failed": false
+  },
+  "com.domenota.medialoader.data.editor.VideoGesturePolicyTest#upperSwipeAndLowerSeekAreSeparateInBothOrientations": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.editor.VideoGesturePolicyTest#upperSwipeRequiresIntentionalHorizontalMotion": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.screens.GalleryViewerStateTest#admittedEngineIdentitySurvivesMetadataButNeverLocatorOrAccessChange": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.library.GalleryOcrIndexTest#resourcePressurePausesAtFileBoundaryWithoutChangingRecognitionInputs": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.preview.ThumbnailRetryPolicyTest#savedVideoUsesLocalPreviewAndNeverTreatsContentAsRemote": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.screens.GalleryBrowseInventoryTest#removalOnlyGridDatesAndLabelsMatchFreshBuildForEverySort": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.components.SharedMediaThumbnailBudgetTest#viewerPostersAreBoundedAndClosedSessionsRejectLateInsertions": {
+    "skipped": false,
+    "failed": false
   }
 }

@@ -26,9 +26,11 @@ object RemoteImageLoader {
         cache.resize(if(allowGrowth)target else minOf(target,cache.maxSize()))
     }
     internal fun memoryLimitBytes():Int=cache.maxSize()
+    internal fun memoryUsedBytes():Int=cache.size()
     // Repeated thumbnails should not flood the user's diagnostic log.
     private val recentErrors = ConcurrentHashMap<String, Long>()
     private val retryPolicy = ThumbnailRetryPolicy()
+    private val unsupportedRetryPolicy = ThumbnailRetryPolicy()
     private val fetchLocks = Array(32) { Any() }
 
     /** Memory lookup is safe during composition and never waits for in-flight network I/O. */
@@ -72,7 +74,13 @@ object RemoteImageLoader {
         if (!retryPolicy.canAttempt(url)) return null
         val host = runCatching { URI(url).host?.lowercase(Locale.ROOT) }.getOrNull() ?: "invalid"
         val source = previewSource(url, sourceHint) ?: run {
-            report(host, "Thumbnail URL host not supported")
+            // Unsupported URL is not transient; suppress the same address without
+            // weakening the existing HTTPS/host policy. A different URL can retry.
+            val rejectionKey = "$sourceHint|$url"
+            if (unsupportedRetryPolicy.canAttempt(rejectionKey)) {
+                unsupportedRetryPolicy.failed(rejectionKey, 404)
+                report(host, "Thumbnail URL host not supported")
+            }
             return null
         }
         val connection = try {

@@ -15,7 +15,8 @@ internal suspend fun preferredVideoThumbnail(
     loadCachedSource: suspend (String) -> Bitmap? = { null },
     publishFallback: ((Bitmap) -> Unit)? = null,
 ): Bitmap? {
-    if (mode == VideoThumbnailMode.SOURCE && !previewUrl.isNullOrBlank()) {
+    if (mode == VideoThumbnailMode.SOURCE && !previewUrl.isNullOrBlank() &&
+        ThumbnailFallbackPolicy.allowRemote(null, false, previewUrl)) {
         loadCachedSource(previewUrl)?.let { return it }
         // A saved item must not stay blank behind a slow or expired CDN request.
         // Keep this frame for the final fallback so a failed cover never decodes it twice.

@@ -63,6 +63,7 @@ internal fun resizeLocalThumbnailMemory(divisor:Int,allowGrowth:Boolean) {
     thumbnailMemory.resize(if(allowGrowth)target else minOf(target,thumbnailMemory.maxSize()))
 }
 internal fun localThumbnailMemoryLimitBytes():Int=thumbnailMemory.maxSize()
+internal fun localThumbnailMemoryUsedBytes():Int=thumbnailMemory.size()
 private val thumbnailGate = Semaphore(2)
 private val sourceThumbnailGate = Semaphore(2)
 // Fixed stripes bound synchronization state across arbitrarily large libraries.
@@ -183,7 +184,12 @@ fun DownloadThumbnail(
                 contentScale = ContentScale.Crop,
             )
         } else if (localReady) {
-            RemotePreview(previewUrl, Modifier.fillMaxSize())
+            // Source-first video already tried its source; FRAME never needs a
+            // remote request when a saved file exists. Content URIs are local, not HTTP.
+            val fallback = previewUrl?.takeIf { url ->
+                com.domenota.medialoader.data.preview.ThumbnailFallbackPolicy.allowRemote(savedUri, kind == MediaKind.VIDEO, url)
+            }
+            RemotePreview(fallback, Modifier.fillMaxSize())
         }
     }
 }

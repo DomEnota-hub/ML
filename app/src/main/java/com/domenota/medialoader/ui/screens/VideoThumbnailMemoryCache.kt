@@ -20,6 +20,7 @@ internal object VideoThumbnailMemoryCache {
         cache.resize(if(allowGrowth)target else minOf(target,cache.maxSize()))
     }
     internal fun memoryLimitBytes():Int=cache.maxSize()
+    internal fun memoryUsedBytes():Int=cache.size()
 
     internal fun sourceKey(clip: VideoClipDraft): String =
         "${clip.sourceUri}|${clip.mediaKind}|${clip.inMs}|${clip.outMs}|${clip.sourceDurationMs}"

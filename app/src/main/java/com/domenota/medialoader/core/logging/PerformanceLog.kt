@@ -59,6 +59,13 @@ object PerformanceLog {
                 lastDetailed=now
                 AppLog.flushReadModelGuards()
                 val stats=runCatching { android.os.Debug.getRuntimeStats() }.getOrDefault(emptyMap())
+                val nativeBytes = android.os.Debug.getNativeHeapAllocatedSize()
+                val localBytes = com.domenota.medialoader.ui.components.localThumbnailMemoryUsedBytes()
+                val remoteBytes = com.domenota.medialoader.data.preview.RemoteImageLoader.memoryUsedBytes()
+                val editorBytes = com.domenota.medialoader.ui.screens.VideoThumbnailMemoryCache.memoryUsedBytes()
+                val posterBytes = com.domenota.medialoader.ui.screens.VideoViewerPosterBudget.usedBytes()
+                val resource = com.domenota.medialoader.core.logging.MediaResourceCounters.snapshot()
+                AppLog.i("Perf", "MEDIA_MEMORY nativeHeapBytes=$nativeBytes localThumbnailBytes=$localBytes remoteThumbnailBytes=$remoteBytes editorThumbnailBytes=$editorBytes viewerPosterBytes=$posterBytes $resource")
                 AppLog.i("Perf", "DETAIL · screen=$screen · ${memory()} · gcCount=${stats["art.gc.gc-count"] ?: "?"} · gcTimeMs=${stats["art.gc.gc-time"] ?: "?"} · gcBlockingCount=${stats["art.gc.blocking-gc-count"] ?: "?"} · gcBlockingTimeMs=${stats["art.gc.blocking-gc-time"] ?: "?"} · ${DetailedPerformance.summary()} · activeKinds=${runningKinds()}")
             }
             if (waiting && acknowledged.get() == token) {
