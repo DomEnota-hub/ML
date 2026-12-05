@@ -7,6 +7,15 @@ class StructuredLogExplanationTest {
     private fun entry(tag: String, message: String, level: String = "INFO") =
         LogDisplay.entries("2026-11-27 09:11:18.000 [$level] [$tag] [thread=worker] $message").single()
 
+    @Test fun mediaMemoryCountersAreSpecificAndDoNotExposeArbitraryFields() {
+        val result = LogDisplay.readable(entry("Perf", "MEDIA_MEMORY nativeHeapBytes=4096 localThumbnailBytes=2048 remoteThumbnailBytes=1024 editorThumbnailBytes=512 viewerPosterBytes=256 galleryPlayers=1 posterDecodes=2 ocrBitmapBytes=128 id=secret"))
+        assertTrue(result.contains("Нативная память процесса: 4096 байт"))
+        assertTrue(result.contains("Плееров галереи: 1"))
+        assertTrue(result.contains("Изображения OCR: 128 байт"))
+        assertFalse(result.contains("secret"))
+        assertFalse(LogDisplay.readable(entry("Perf", "MEDIA_MEMORY nativeHeapBytes=3 nativeHeapBytes=4 ocrBitmapBytes=-1")).contains("байт"))
+        assertNull(StructuredLogExplanation.readable(entry("Perf", "MEDIA_MEMORY_UNKNOWN nativeHeapBytes=3")))
+    }
     @Test fun threadIsSeparateAndOriginalIsPreserved() {
         val e = entry("HitMoz", "MP3 stream verified · bytes=100")
         assertEquals("worker", e.thread)

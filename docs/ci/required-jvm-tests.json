@@ -11497,5 +11497,9 @@
   "com.domenota.medialoader.ui.components.SharedMediaThumbnailBudgetTest#viewerPostersAreBoundedAndClosedSessionsRejectLateInsertions": {
     "skipped": false,
     "failed": false
+  },
+  "com.domenota.medialoader.core.logging.StructuredLogExplanationTest#mediaMemoryCountersAreSpecificAndDoNotExposeArbitraryFields": {
+    "skipped": false,
+    "failed": false
   }
 }

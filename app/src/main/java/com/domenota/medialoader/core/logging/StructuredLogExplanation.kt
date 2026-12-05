@@ -120,6 +120,14 @@ internal object StructuredLogExplanation {
                 "UI_STALL" -> join("Зафиксирована задержка интерфейса", metric("blockedMs", "Задержка", " мс"), screenLabel(f["screen"]), metric("heapUsedMiB", "Память приложения", " МиБ"))
                 "UI_RECOVERED" -> join("Отзывчивость интерфейса восстановлена", metric("blockedMs", "Длительность задержки", " мс"), screenLabel(f["screen"]))
                 "FRAME_GAPS" -> join("Измерены интервалы между кадрами интерфейса", metric("windowMs", "Период наблюдения", " мс"), metric("over50ms", "Интервалов более 50 мс"), metric("worstMs", "Максимум", " мс"))
+                "MEDIA_MEMORY" -> join("Показатели памяти медиакомпонентов",
+                    metric("nativeHeapBytes", "Нативная память процесса", " байт"),
+                    metric("localThumbnailBytes", "Кэш локальных миниатюр", " байт"),
+                    metric("remoteThumbnailBytes", "Кэш сетевых миниатюр", " байт"),
+                    metric("editorThumbnailBytes", "Кэш редактора", " байт"),
+                    metric("viewerPosterBytes", "Кэш постеров", " байт"),
+                    metric("galleryPlayers", "Плееров галереи"), metric("posterDecodes", "Декодирований постеров"),
+                    metric("ocrBitmapBytes", "Изображения OCR", " байт"))
                 "DETAIL" -> join("Снимок показателей памяти и работы приложения", metric("heapUsedMiB", "Использовано", " МиБ"), metric("heapMaxMiB", "Лимит", " МиБ"), metric("gcCount", "Сборок мусора"), metric("gcBlockingTimeMs", "Блокировки сборки мусора", " мс"))
                 "READ_MODEL_GUARD" -> join("Проверка условий публикации данных", f.label("kind", guards), f.label("reason", guardReasons), f.bool("retained", "Прежние данные сохранены", "Прежние данные не сохранены"), metric("repeatedSuppressed", "Свернутых повторов"))
                 "MUSIC_READ_MODEL" -> join("Состояние данных музыкального раздела", f.label("block", blocks), f.bool("ready", "Готово", "Не готово"), f.bool("loading", "Идёт подготовка", nullText), f.bool("error", "Отмечена ошибка", "Ошибок не отмечено"), metric("count", "Записей"))
