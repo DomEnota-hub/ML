@@ -111,6 +111,20 @@ class GalleryViewerStateTest {
         assertFalse(GalleryViewerState.canPresentSelectedVideo(null, video, false, 0, 0, false))
     }
 
+    @Test fun queuePendingKeepsOnlyExactAdmittedPublicVideoAndItsPagerSlot() {
+        val a = row("a", MediaType.VIDEO)
+        fun allowed(row: DownloadEntity = a, id:String?=a.id, uri:String?=a.savedUri,
+            guard:Boolean=true, permitted:Boolean=true) = GalleryViewerState.keepPublicVideoWhileQueuePending(row,id,uri,guard,permitted)
+        assertTrue(allowed())
+        assertFalse(allowed(guard=false));assertFalse(allowed(permitted=false));assertFalse(allowed(uri=null))
+        assertFalse(allowed(id="b"));assertFalse(allowed(uri="content://other"))
+        for(invalid in listOf(a.copy(hidden=true),a.copy(isPrivate=true),a.copy(mediaType=MediaType.PHOTO),a.copy(state=DownloadState.FAILED)))assertFalse(allowed(invalid))
+        val slots=listOf("x","y","a","z")
+        assertSame(slots,GalleryViewerState.pendingPageIds(slots,"a"))
+        assertEquals(listOf("a"),GalleryViewerState.pendingPageIds(listOf("x","y"),"a"))
+        assertEquals(listOf("a"),GalleryViewerState.pendingPageIds(listOf("a","a"),"a"))
+    }
+
     @Test fun initialAndReboundSelectionRequireExactLocatorBeforeNeighborPolicy() {
         val a = row("a", MediaType.VIDEO)
         val b = row("b", MediaType.VIDEO)

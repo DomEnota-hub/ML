@@ -36,6 +36,20 @@ object GalleryViewerState {
         selected?.matches(row) == true && row.mediaType == MediaType.VIDEO &&
             (!synchronized || canCreateVideo(page, settledPage, dragging))
 
+    /** The caller must have independently admitted the current exact public row.
+     * Queue readiness is not file admission. No unknown, private or scoped row
+     * may use this narrow continuity path. */
+    fun keepPublicVideoWhileQueuePending(row: DownloadEntity, routeId: String?, routeUri: String?,
+        publicGuard: Boolean, allowed: Boolean): Boolean = publicGuard && allowed &&
+        row.mediaType == MediaType.VIDEO && !row.isPrivate && !row.hidden &&
+        row.state == DownloadState.COMPLETED && !routeUri.isNullOrBlank() &&
+        row.id == routeId && row.savedUri == routeUri
+
+    /** Keep only pager slot identity, not old media content, during a queue rebuild.
+     * Every nonselected slot is empty and navigation is disabled. */
+    fun pendingPageIds(previousIds: List<String>, currentId: String): List<String> =
+        if (previousIds.count { it == currentId } == 1) previousIds else listOf(currentId)
+
     /** Transient identity of the viewer that explicitly requested deletion. */
     data class DeletionOrigin(val entryId: String, val mediaId: String, val uri: String) {
         fun matches(currentEntry: String, currentId: String?, expectedUri: String?): Boolean =

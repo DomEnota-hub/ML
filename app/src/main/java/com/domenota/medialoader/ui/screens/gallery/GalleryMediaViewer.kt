@@ -80,6 +80,7 @@ internal fun GalleryMediaViewer(
     onFloatingHandoffConsumed: (String) -> Unit = {},
     notes: com.domenota.medialoader.ui.screens.organization.MediaPassportNotes? = null,
     noteRef: (DownloadEntity) -> com.domenota.medialoader.data.library.LibraryMediaRef? = { null },
+    queuePending: Boolean = false,
 ) {
     val photoCache = remember { com.domenota.medialoader.ui.screens.PhotoPreviewCache() }
     DisposableEffect(photoCache) { onDispose { photoCache.clear() } }
@@ -92,8 +93,11 @@ internal fun GalleryMediaViewer(
     val ids = remember(queue) { queue.map { it.id } }
     val queueIdentity = remember(queue) { queue.map(GalleryViewerState.Selection::of) }
     var previousIds by remember { mutableStateOf(ids) }
-    val pager = rememberPagerState(initialPage = ids.indexOf(item.id).coerceAtLeast(0), pageCount = { queue.size })
-    var synchronizedQueue by remember(queueIdentity) { mutableStateOf(false) }
+    val layoutIds = remember(queuePending,previousIds,ids,item.id) {
+        if(queuePending) GalleryViewerState.pendingPageIds(previousIds,item.id) else ids
+    }
+    val pager = rememberPagerState(initialPage = layoutIds.indexOf(item.id).coerceAtLeast(0), pageCount = { layoutIds.size })
+    var synchronizedQueue by remember(queueIdentity,queuePending) { mutableStateOf(false) }
     val liveQueue by rememberUpdatedState(queue)
     val navigationReady by rememberUpdatedState(synchronizedQueue)
     var chrome by rememberSaveable { mutableStateOf(true) }
@@ -161,22 +165,22 @@ internal fun GalleryMediaViewer(
         try { action(); error = null } catch (e: CancellationException) { throw e }
         catch (e: Exception) { error = e.message ?: "Не удалось выполнить действие" }
     } }
-    LaunchedEffect(queueIdentity) {
+    LaunchedEffect(queueIdentity,queuePending) {
         // Restore the exact route source; a changed locator must never inherit
         // the old selection. Only a permitted, actual removal can pick a neighbor.
         val target = GalleryViewerState.rebindSelection(GalleryViewerState.Selection.of(item),
             selection, previousIds, queue, allowNeighborOnQueueRemoval)
         if (target == null) { onBack(); return@LaunchedEffect }
-        episodeNavigation = null
-        pager.scrollToPage(ids.indexOf(target.id))
         val next = GalleryViewerState.Selection.of(target)
+        if (!queuePending || selection != next) episodeNavigation = null
+        pager.scrollToPage(layoutIds.indexOf(target.id))
         if (selection != next) {
             selection = next
             zoomed = false
             onCurrentItemChanged(target)
         }
-        previousIds = ids
-        synchronizedQueue = true
+        if(!queuePending) previousIds = ids
+        synchronizedQueue = !queuePending
     }
     LaunchedEffect(queueIdentity, synchronizedQueue, pager.settledPage, pager.isScrollInProgress) {
         if (synchronizedQueue && !pager.isScrollInProgress) queue.getOrNull(pager.settledPage)?.let {
@@ -287,12 +291,13 @@ internal fun GalleryMediaViewer(
     // never as Scaffold bars that reduce the image size or leave blank bands.
     Box(Modifier.fillMaxSize().background(Color.Black)) {
             // Pager may ask its previous key provider for one new index during a size update.
-            HorizontalPager(state = pager, key = { page -> queue.getOrNull(page)?.id ?: "pending-gallery-page:$page" }, beyondViewportPageCount = 1,
+            HorizontalPager(state = pager, key = { page -> layoutIds.getOrNull(page) ?: "pending-gallery-page:$page" }, beyondViewportPageCount = 1,
                 userScrollEnabled = VideoGesturePolicy.galleryCanPage(synchronizedQueue, zoomed, locked, playbackOwnsPager),
                 modifier = Modifier.fillMaxSize()) { page ->
                 // Keep the pager measured, but only its admitted exact source
                 // may survive a rebind. A stale numeric page is never admission.
-                val row = queue.getOrNull(page) ?: return@HorizontalPager
+                val row = (if(queuePending) item.takeIf { layoutIds.getOrNull(page) == it.id } else queue.getOrNull(page))
+                    ?: return@HorizontalPager
                 val identity = GalleryViewerState.Selection.of(row)
                 val isSelected = selection?.matches(row) == true
                 if (!synchronizedQueue && !isSelected) return@HorizontalPager
@@ -305,8 +310,8 @@ internal fun GalleryMediaViewer(
                         rotationDegrees = if (isSelected) photoRotation else 0)
                 } else if (GalleryViewerState.canPresentSelectedVideo(selection, row, synchronizedQueue,
                         page, pager.settledPage, pager.isScrollInProgress)) key(identity) {
-                    val previousVideo = VideoPlayerUiPolicy.adjacentVideoIndex(videoTypes, page, -1)
-                    val nextVideo = VideoPlayerUiPolicy.adjacentVideoIndex(videoTypes, page, 1)
+                    val previousVideo = if(queuePending) null else VideoPlayerUiPolicy.adjacentVideoIndex(videoTypes, page, -1)
+                    val nextVideo = if(queuePending) null else VideoPlayerUiPolicy.adjacentVideoIndex(videoTypes, page, 1)
                     val fromSkipButton = episodeNavigation?.first == identity
                     // Manual swipes stay paused as before; the arrows preserve play/pause intent.
                     LocalVideoPlayer(row.id, uri, fullscreen, locked,

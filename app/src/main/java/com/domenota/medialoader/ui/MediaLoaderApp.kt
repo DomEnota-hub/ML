@@ -3475,11 +3475,31 @@ fun MediaLoaderApp(
                             com.domenota.medialoader.ui.navigation.ViewerQueueInventory.build(snapshot,viewerRows,item,fileStatuses)
                         }
                     }
+                    // A current exact public video may keep its own player while
+                    // the catalog queue is rebuilt. Never retain a denied locator.
+                    val videoGuard = retainPublicVisual && viewerGuard != null && queuePrivacy != null &&
+                        !recoveryRunning && !privateMoveBusy && !viewModel.privateMoveState.value.busy &&
+                        libraryModel.privateKeys.value == libraryPrivateKeys && libraryModel.visibilityGuard.value == visibilityGuard &&
+                        libraryModel.galleryAccessEpoch.value == galleryAccessEpoch
+                    val liveVideoBlocks = if(videoGuard) DuplicatePrivacyGuard.currentBlockedKeys() else emptySet()
+                    val videoAllowed = videoGuard && canOpenFolderMedia(item,visibilityScope) && item.id !in collectionBlocked &&
+                        item.id !in liveVideoBlocks &&
+                        com.domenota.medialoader.data.playback.PublicMediaIdentity.uriKeys(item.savedUri.orEmpty()).none {
+                            it in collectionBlocked || it in liveVideoBlocks
+                        } && (fileStatusUris[item.id] != item.savedUri ||
+                        fileStatuses[item.id] !in setOf(SavedFileStatus.MISSING,SavedFileStatus.INACCESSIBLE))
+                    val keepVideo = GalleryViewerState.keepPublicVideoWhileQueuePending(item,currentGalleryId,expectedGalleryUri,
+                        videoGuard,videoAllowed)
+                    val videoQueuePending = keepVideo && !queueProjection.ready
+                    LaunchedEffect(queueProjection.usable,videoQueuePending){
+                        if(visualRoute && !item.isPrivate && (!queueProjection.usable || videoQueuePending))
+                            AppLog.i("Viewer","QUEUE_PENDING retainedVideo=$videoQueuePending")
+                    }
                     val audioQueue=queueProjection.value.audio
                     val gridQueue=queueProjection.value.grid
                     val photoQueue=queueProjection.value.photos
-                    val visualQueue=remember(gridQueue,photoQueue,item){
-                        gridQueue.ifEmpty{if(item.mediaType==MediaType.PHOTO&&photoQueue.isNotEmpty())photoQueue else listOf(item)}
+                    val visualQueue=remember(gridQueue,photoQueue,item,videoQueuePending){
+                        if(videoQueuePending) listOf(item) else gridQueue.ifEmpty{if(item.mediaType==MediaType.PHOTO&&photoQueue.isNotEmpty())photoQueue else listOf(item)}
                             .let{rows->if(rows.any{it.id==item.id&&it.savedUri==item.savedUri})rows else listOf(item)+rows.filter{it.id!=item.id}}
                     }
                     val galleryFavoriteIds=remember(libraryCatalogAssignments){libraryCatalogAssignments.filter{it.isFavorite}.mapTo(mutableSetOf()){it.downloadId}}
@@ -3490,7 +3510,7 @@ fun MediaLoaderApp(
                             if(currentLibraryAudioId in stableIds)libraryAudioState.currentId?.let(favorites::add)
                         }
                     }
-                    if(!queueProjection.usable) {
+                    if(!queueProjection.usable && !keepVideo) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                     } else viewerState.SaveableStateProvider("content") {
                     if (item.mediaType != MediaType.AUDIO) GalleryMediaViewer(
@@ -3542,6 +3562,7 @@ fun MediaLoaderApp(
                                 entry.savedStateHandle.remove<String>("floating_handoff_token")
                         },
                         allowNeighborOnQueueRemoval = !visualRoute && !privateViewer,
+                        queuePending = videoQueuePending,
                         onPassport=if(item.isPrivate)null else { selected->openPassport(selected.id) },
                         notes=passportNotes.takeIf { !privateViewer && visibilityScope == null },
                         noteRef={ selected ->

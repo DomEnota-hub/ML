@@ -207,7 +207,8 @@ internal object StructuredLogExplanation {
                 "PLAYER_RELEASE_FINISHED" -> join("Завершена операция освобождения видеоплеера", f.bool("success", "Успешно", "Не подтверждено"), metric("durationMs", "Длительность", " мс"))
                 else -> null
             }
-            "Viewer" -> if (key == "VISUAL_SELECTED") "Выбран медиафайл для просмотра." else exact(
+            "Viewer" -> if (key == "VISUAL_SELECTED") "Выбран медиафайл для просмотра." else if (key == "QUEUE_PENDING")
+                join("Обновление очереди просмотрщика", f.bool("retainedVideo", "Текущее видео сохранено", "Текущее видео не сохранено")) else exact(
                 "Opened" to "Открыт просмотр медиафайла.",
                 "Closed" to "Просмотр медиафайла закрыт.",
                 "OPEN_REJECTED" to "Открытие медиафайла отклонено: файл недоступен или не подтверждён.",
