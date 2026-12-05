@@ -125,6 +125,25 @@ class GalleryViewerStateTest {
         assertEquals(listOf("a"),GalleryViewerState.pendingPageIds(listOf("a","a"),"a"))
     }
 
+    @Test fun exactPublicCandidateDuringWorkerRebuildRejectsAliasRevocationAndMovedRows() {
+        val a=row("a",MediaType.VIDEO)
+        val alias="phone:video:42"
+        val ref=LibraryMediaRef(a.id,setOf(a.id,alias,"physical:a"),a,a.id)
+        fun resolve(refs:List<LibraryMediaRef> = listOf(ref), blocked:Set<String>?=emptySet(), uri:String?=a.savedUri)=
+            GalleryViewerState.exactUnifiedCandidate(refs,blocked,alias,uri)
+        assertEquals(a.copy(id=alias),resolve())
+        assertNull(resolve(blocked=null)); assertNull(resolve(blocked=setOf("physical:a")))
+        assertNull(resolve(uri="content://other"));assertNull(resolve(uri=null))
+        assertNull(resolve(refs=listOf(ref,ref)))
+        assertNull(resolve(refs=listOf(ref.copy(item=a.copy(hidden=true)))))
+        assertNull(resolve(refs=listOf(ref.copy(item=a.copy(isPrivate=true)))))
+        assertTrue(GalleryViewerState.combinePublicCandidates(null,listOf(a),null,true,a.id,emptySet()).isEmpty())
+        assertTrue(GalleryViewerState.combinePublicCandidates(null,listOf(a),a.copy(savedUri="content://other"),true,a.id,emptySet()).isEmpty())
+        assertEquals(listOf(a),GalleryViewerState.combinePublicCandidates(a,listOf(a),a,true,a.id,emptySet()))
+        val photo=a.copy(mediaType=MediaType.PHOTO)
+        assertTrue(GalleryViewerState.keepPublicVisualWhileQueuePending(photo,photo.id,photo.savedUri,true,true))
+    }
+
     @Test fun initialAndReboundSelectionRequireExactLocatorBeforeNeighborPolicy() {
         val a = row("a", MediaType.VIDEO)
         val b = row("b", MediaType.VIDEO)

@@ -3349,26 +3349,6 @@ fun MediaLoaderApp(
                     }
                 }
                 val viewerPublicRefs = if (visibilityScope != null) scopedFolderRefs else if (collectionViewer) scopedCatalog?.refs.orEmpty() else publicLibraryRefs
-                val indexedCandidates = remember(visualRoute, viewerPublicRefs, libraryPrivateKeys,
-                    snapshot, downloadId, currentGalleryId, fileStatuses, fileStatusUris, collectionViewer, visibilityScope) {
-                    if (!visualRoute) emptyList() else {
-                        val requested = snapshot.toSet() + listOfNotNull(downloadId, currentGalleryId)
-                        // publicLibraryRefs is *already* UnifiedMediaLibrary.merge output.
-                        // A second merge on the playback UI thread caused long stalls
-                        // on the real Xiaomi 11k-item catalog. Scoped/collection
-                        // refs are not guaranteed grouped and retain the strict path.
-                        val candidates = if (visibilityScope == null && !collectionViewer)
-                            GalleryViewerState.publicCandidatesFromUnified(viewerPublicRefs, libraryPrivateKeys, requested)
-                        else GalleryViewerState.publicCandidates(viewerPublicRefs, libraryPrivateKeys, requested)
-                        candidates.filter { row ->
-                            !row.hidden && !row.isPrivate && row.savedUri != null &&
-                                row.state == DownloadState.COMPLETED &&
-                                (fileStatusUris[row.id] != row.savedUri ||
-                                    (fileStatuses[row.id] != SavedFileStatus.MISSING &&
-                                        fileStatuses[row.id] != SavedFileStatus.INACCESSIBLE))
-                        }
-                    }
-                }
                 // Resolve the exact fresh history row without waiting for a whole-phone index.
                 // A scoped collection must never be expanded into raw public history.
                 val selectedHistoryRow = if (visualRoute && !privateViewer && !collectionViewer)
@@ -3390,19 +3370,40 @@ fun MediaLoaderApp(
                     }
                     addressFinished = true
                 }
-                val seed = GalleryViewerState.addressedPublic(selectedHistoryRow, addressed, addressGuard)
-                val galleryCandidates = remember(seed, indexedCandidates, selectedHistoryRow, selectedAppVisual, currentGalleryId, addressGuard) {
-                    // A current app row is authoritative. A removed/moved app row
-                    // cannot reappear from a stale index or a coincident phone alias.
-                    if (addressGuard == null) emptyList()
-                    else (listOfNotNull(seed) + indexedCandidates.filterNot {
-                        it.id == currentGalleryId && (
-                            (selectedAppVisual && selectedHistoryRow == null) ||
-                            (selectedHistoryRow != null && (selectedHistoryRow.hidden || selectedHistoryRow.isPrivate ||
-                                selectedHistoryRow.id in addressGuard || selectedHistoryRow.state != DownloadState.COMPLETED ||
-                                it.savedUri != selectedHistoryRow.savedUri)))
-                    }).distinctBy { it.id }
+                val ordinaryVisual = visualRoute && !privateViewer && visibilityScope == null && !collectionViewer
+                val candidateBlocks = addressGuard?.let { if (ordinaryVisual) collectionBlocked else it }
+                fun candidateAvailable(row: com.domenota.medialoader.core.database.DownloadEntity): Boolean =
+                    !row.hidden && !row.isPrivate && row.savedUri != null && row.state == DownloadState.COMPLETED &&
+                        (fileStatusUris[row.id] != row.savedUri ||
+                            fileStatuses[row.id] !in setOf(SavedFileStatus.MISSING,SavedFileStatus.INACCESSIBLE))
+                val seed = GalleryViewerState.addressedPublic(selectedHistoryRow, addressed, candidateBlocks)
+                    ?.takeIf(::candidateAvailable)
+                // Expand aliases and merge the candidate queue on Default, not in composition.
+                val candidateProjection = com.domenota.medialoader.ui.components.backgroundLibraryProjection(
+                    emptyList<com.domenota.medialoader.core.database.DownloadEntity>(),candidateBlocks,
+                    viewerPublicRefs,snapshot,downloadId,currentGalleryId,fileStatuses,fileStatusUris,
+                    collectionViewer,visibilityScope,seed,selectedHistoryRow,selectedAppVisual,
+                    accessGuard=candidateBlocks?.let { listOf(it,visibilityGuard,visibilityScope,collectionViewer,
+                        galleryAccessEpoch,musicAccessEpoch,collectionPrivacyGeneration) },
+                    enabled=visualRoute&&!privateViewer) {
+                    val requested = snapshot.toSet() + listOfNotNull(downloadId,currentGalleryId)
+                    val expanded = if (ordinaryVisual)
+                        GalleryViewerState.publicCandidatesFromUnified(viewerPublicRefs,candidateBlocks,requested)
+                    else GalleryViewerState.publicCandidates(viewerPublicRefs,candidateBlocks,requested)
+                    GalleryViewerState.combinePublicCandidates(seed,expanded.filter(::candidateAvailable),
+                        selectedHistoryRow,selectedAppVisual,currentGalleryId,candidateBlocks)
                 }
+                val directCurrent = remember(candidateProjection.ready,ordinaryVisual,publicIndexAllowed,viewerPublicRefs,
+                    candidateBlocks,currentGalleryId,expectedGalleryUri,fileStatuses,fileStatusUris) {
+                    if (!candidateProjection.ready && ordinaryVisual && publicIndexAllowed)
+                        GalleryViewerState.exactUnifiedCandidate(viewerPublicRefs,candidateBlocks,currentGalleryId,expectedGalleryUri)
+                            ?.takeIf(::candidateAvailable) else null
+                }
+                val galleryCandidates = if (candidateProjection.ready) candidateProjection.value else
+                    remember(seed,directCurrent,selectedHistoryRow,selectedAppVisual,currentGalleryId,candidateBlocks) {
+                        GalleryViewerState.combinePublicCandidates(seed,listOfNotNull(directCurrent),
+                            selectedHistoryRow,selectedAppVisual,currentGalleryId,candidateBlocks)
+                    }
                 val privateCandidates = remember(privateViewer, privateState.unlocked,
                     privateDownloads, snapshot, downloadId, currentGalleryId, fileStatuses) {
                     if (!privateViewer) emptyList()
@@ -3429,7 +3430,7 @@ fun MediaLoaderApp(
                             phoneVisualResolutionPending(currentGalleryId, phoneGallery, libraryIndex,
                                 indexedLibraryProjection.ready, libraryAliasProjection.ready, visualScanActive)
                             else awaitingPhone(downloadId))) || (visualRoute &&
-                            ((selectedHistoryRow != null && !addressFinished) || libraryPrivateKeys == null || (collectionViewer && scopedCatalog == null && scopeGuard != null && !scopedProjection.ready))))) {
+                            ((addressGuard != null && !candidateProjection.ready) || (selectedHistoryRow != null && !addressFinished) || libraryPrivateKeys == null || (collectionViewer && scopedCatalog == null && scopeGuard != null && !scopedProjection.ready))))) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator()
                         }
@@ -3488,12 +3489,12 @@ fun MediaLoaderApp(
                             it in collectionBlocked || it in liveVideoBlocks
                         } && (fileStatusUris[item.id] != item.savedUri ||
                         fileStatuses[item.id] !in setOf(SavedFileStatus.MISSING,SavedFileStatus.INACCESSIBLE))
-                    val keepVideo = GalleryViewerState.keepPublicVideoWhileQueuePending(item,currentGalleryId,expectedGalleryUri,
+                    val keepVideo = GalleryViewerState.keepPublicVisualWhileQueuePending(item,currentGalleryId,expectedGalleryUri,
                         videoGuard,videoAllowed)
-                    val videoQueuePending = keepVideo && !queueProjection.ready
+                    val videoQueuePending = keepVideo && (!queueProjection.ready || !candidateProjection.ready)
                     LaunchedEffect(queueProjection.usable,videoQueuePending){
                         if(visualRoute && !item.isPrivate && (!queueProjection.usable || videoQueuePending))
-                            AppLog.i("Viewer","QUEUE_PENDING retainedVideo=$videoQueuePending")
+                            AppLog.i("Viewer","QUEUE_PENDING retainedVideo=${videoQueuePending && item.mediaType==MediaType.VIDEO}")
                     }
                     val audioQueue=queueProjection.value.audio
                     val gridQueue=queueProjection.value.grid
@@ -3510,7 +3511,7 @@ fun MediaLoaderApp(
                             if(currentLibraryAudioId in stableIds)libraryAudioState.currentId?.let(favorites::add)
                         }
                     }
-                    if(!queueProjection.usable && !keepVideo) {
+                    if((!queueProjection.usable || (visualRoute && !privateViewer && !candidateProjection.ready)) && !keepVideo) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                     } else viewerState.SaveableStateProvider("content") {
                     if (item.mediaType != MediaType.AUDIO) GalleryMediaViewer(

@@ -40,10 +40,36 @@ object GalleryViewerState {
      * Queue readiness is not file admission. No unknown, private or scoped row
      * may use this narrow continuity path. */
     fun keepPublicVideoWhileQueuePending(row: DownloadEntity, routeId: String?, routeUri: String?,
+        publicGuard: Boolean, allowed: Boolean): Boolean = row.mediaType == MediaType.VIDEO &&
+        keepPublicVisualWhileQueuePending(row,routeId,routeUri,publicGuard,allowed)
+
+    fun keepPublicVisualWhileQueuePending(row: DownloadEntity, routeId: String?, routeUri: String?,
         publicGuard: Boolean, allowed: Boolean): Boolean = publicGuard && allowed &&
-        row.mediaType == MediaType.VIDEO && !row.isPrivate && !row.hidden &&
+        row.mediaType != MediaType.AUDIO && !row.isPrivate && !row.hidden &&
         row.state == DownloadState.COMPLETED && !routeUri.isNullOrBlank() &&
         row.id == routeId && row.savedUri == routeUri
+
+    /** Exact current item only, without expanding/copying the entire catalog. */
+    fun exactUnifiedCandidate(refs: List<LibraryMediaRef>, blocked: Set<String>?,
+        id: String?, uri: String?): DownloadEntity? {
+        if (blocked == null || id == null || uri.isNullOrBlank() || id in blocked) return null
+        val ref = refs.asSequence().filter { it.key == id || id in it.aliases }.singleOrNull() ?: return null
+        return ref.item.takeIf { it.savedUri == uri && it.mediaType != MediaType.AUDIO &&
+            !it.hidden && !it.isPrivate && it.state == DownloadState.COMPLETED &&
+            ref.key !in blocked && it.id !in blocked && ref.aliases.none(blocked::contains)
+        }?.let { if (it.id == id) it else it.copy(id = id) }
+    }
+
+    fun combinePublicCandidates(seed: DownloadEntity?, indexed: List<DownloadEntity>,
+        history: DownloadEntity?, selectedAppVisual: Boolean, currentId: String?,
+        blocked: Set<String>?): List<DownloadEntity> {
+        if (blocked == null) return emptyList()
+        return (listOfNotNull(seed) + indexed.filterNot {
+            it.id == currentId && ((selectedAppVisual && history == null) ||
+                (history != null && (history.hidden || history.isPrivate || history.id in blocked ||
+                    history.state != DownloadState.COMPLETED || it.savedUri != history.savedUri)))
+        }).distinctBy { it.id }
+    }
 
     /** Keep only pager slot identity, not old media content, during a queue rebuild.
      * Every nonselected slot is empty and navigation is disabled. */
