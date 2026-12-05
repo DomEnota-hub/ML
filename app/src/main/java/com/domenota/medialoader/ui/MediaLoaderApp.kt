@@ -1452,7 +1452,7 @@ fun MediaLoaderApp(
     val musicSourceOrders=remember(musicSourceOrderAccess){mutableStateMapOf<String,List<String>>()}
     val musicBrowse = com.domenota.medialoader.ui.components.backgroundLibraryProjection(
         MusicBrowseCatalog.EMPTY, publicProjectionGuard, musicHomeItems, libraryAudioItems, recentDeviceFolders,
-        accessGuard = musicBrowseAccess, enabled = observeAudioCatalog,
+        accessGuard = musicBrowseAccess, enabled = appMode == AppMode.MUSIC && observeAudioCatalog,
         retentionGuard = libraryPrivateKeys?.takeIf { musicBrowseAccess != null }
             ?.let { Triple(it, if (musicLibrarySource == LibrarySource.APP) 0L else musicAccessEpoch, musicLibrarySource) },
         revalidateRetained = { previous -> previous.retainAllowed(::retainedPublicRow) },
@@ -1559,13 +1559,16 @@ fun MediaLoaderApp(
     val passportNotes = rememberMediaPassportNotes(publicLibraryRefs,
         collectionReadAccess.takeIf { notesNeeded && publicIndexAllowed && organizationReady && !recoveryRunning },
         collectionPrivacyGeneration) { ids -> validCollectionRefs(ids, queueSave = true) }
+    var galleryScrolling by remember { mutableStateOf(false) }
     val galleryOcr = com.domenota.medialoader.ui.screens.gallery.rememberGalleryOcr(publicLibraryRefs,phoneGallery.fingerprints,
         collectionReadAccess.takeIf { organizationReady && libraryIndex.appComplete && !recoveryRunning &&
             libraryIndex.appUris == historySnapshot?.appUris &&
             (phoneGallery.complete || !hasPhoneLibraryAccess(context,AppMode.GALLERY)) &&
             (!phoneGallery.complete || (!phoneGallery.loading && phoneGallery.message == null &&
                 phoneGallery.accessEpoch == galleryAccessEpoch && libraryIndex.galleryRevision == phoneGallery.revision)) },
-        collectionBlocked,collectionPrivacyGeneration,galleryAccessEpoch,collectionPermissionTag,{ libraryModel.refresh(AppMode.GALLERY) }) { ids ->
+        collectionBlocked,collectionPrivacyGeneration,galleryAccessEpoch,collectionPermissionTag,{ libraryModel.refresh(AppMode.GALLERY) },
+        foregroundViewer = currentRoute == MEDIA_VIEWER_ROUTE,
+        galleryScrolling = appMode == AppMode.GALLERY && currentRoute == AppDestination.Home.route && galleryScrolling) { ids ->
         validCollectionRefs(ids,queueSave=true)
     }
     val reviewCount=remember(reviewEntries,organizationRefs){val ids=organizationRefs.mapNotNull{it.appDownloadId}.toHashSet();reviewEntries.count{it.downloadId in ids}}
@@ -2390,6 +2393,7 @@ fun MediaLoaderApp(
                 else if (appMode == AppMode.GALLERY) GalleryModeScreen(
                     notes=passportNotes,
                     ocr=galleryOcr,
+                    onScrollActive={ galleryScrolling=it },
                     onOpenOcrTask={
                         navController.navigate("task-center"){launchSingleTop=true}
                         navController.currentBackStackEntry?.savedStateHandle?.set("focus_ocr",true)

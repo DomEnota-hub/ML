@@ -34,6 +34,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.foundation.gestures.scrollBy
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
@@ -107,6 +108,7 @@ internal fun GalleryModeScreen(
     onOpenOcrTask: (() -> Unit)? = null,
     onShareSelected: ((List<String>,String?) -> Unit)? = null,
     onPrivateSelected: ((List<String>) -> Unit)? = null,
+    onScrollActive: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     val albumStore = remember(context) { GalleryAlbumSettingsStore(context) }
@@ -325,6 +327,11 @@ internal fun GalleryModeScreen(
     val selectedSet = remember(selectedIds) { selectedIds.toHashSet() }
     val mediaGridState = rememberLazyGridState()
     val albumGridState = rememberLazyGridState()
+    val reportScroll by rememberUpdatedState(onScrollActive)
+    LaunchedEffect(mediaGridState, albumGridState) {
+        snapshotFlow { mediaGridState.isScrollInProgress || albumGridState.isScrollInProgress }.collect { reportScroll(it) }
+    }
+    DisposableEffect(Unit) { onDispose { reportScroll(false) } }
     val density = LocalDensity.current
     var galleryOverlayHeightPx by remember { mutableIntStateOf(0) }
     val edgeHeightPx = with(density) { 84.dp.toPx() }

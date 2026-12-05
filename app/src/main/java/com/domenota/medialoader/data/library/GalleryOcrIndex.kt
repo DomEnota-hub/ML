@@ -312,10 +312,15 @@ internal object GalleryOcrReader {
     fun charging(context: Context): Boolean = context.getSystemService(BatteryManager::class.java)?.isCharging == true
     suspend fun read(context: Context, candidate: GalleryOcrCandidate): String = withContext(Dispatchers.IO) {
         val bitmap = decode(context, Uri.parse(requireNotNull(candidate.ref.item.savedUri)))
+        val bytes = bitmap.allocationByteCount.toLong()
+        com.domenota.medialoader.core.logging.MediaResourceCounters.ocrAllocated(bytes)
         try {
             currentCoroutineContext().ensureActive()
             LocalTextOcr.readIndexPage(context, bitmap).text
-        } finally { bitmap.recycle() }
+        } finally {
+            bitmap.recycle()
+            com.domenota.medialoader.core.logging.MediaResourceCounters.ocrReleased(bytes)
+        }
     }
     private fun decode(context: Context, uri: Uri): Bitmap {
         val resolver = context.contentResolver

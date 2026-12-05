@@ -178,4 +178,14 @@ class GalleryOcrIndexTest {
         assertTrue(store.search(all,"legacy",epoch){true}.isEmpty())
     }
 
+    @Test fun resourcePressurePausesAtFileBoundaryWithoutChangingRecognitionInputs() {
+        assertTrue(GalleryOcrResourcePolicy.shouldWait(true, 1000, 100, 10, 100))
+        assertTrue(GalleryOcrResourcePolicy.shouldWait(false, 100, 100, 10, 100))
+        assertTrue(GalleryOcrResourcePolicy.shouldWait(false, 1000, 100, 80, 100))
+        assertFalse(GalleryOcrResourcePolicy.shouldWait(false, 1000, 100, 79, 100))
+        assertFalse(GalleryOcrResourcePolicy.shouldWait(false, -1, 0, 10, 100))
+        assertEquals(750L, GalleryOcrResourcePolicy.interFileDelayMs(true, true))
+        assertEquals(250L, GalleryOcrResourcePolicy.interFileDelayMs(false, true))
+        assertEquals(0L, GalleryOcrResourcePolicy.interFileDelayMs(false, false))
+    }
 }

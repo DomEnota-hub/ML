@@ -105,4 +105,20 @@ class GalleryBrowseInventoryTest {
         assertEquals(mapOf(day to 1),safe.selectionCounts(setOf("a","b","c")))
         assertFalse(changed.containsAddress(rows[1]))
     }
+    @Test fun removalOnlyGridDatesAndLabelsMatchFreshBuildForEverySort() {
+        val day = 86_400_000L
+        val rows = listOf(row("a").copy(createdAtEpochMillis = day * 2),
+            row("b").copy(createdAtEpochMillis = day), row("c").copy(createdAtEpochMillis = day * 2),
+            row("d").copy(createdAtEpochMillis = 0))
+        fun browse(items: List<DownloadEntity>) = GalleryBrowseInventory.build(items, emptyList(), emptyList(), LibrarySource.APP, emptyMap(), emptySet())
+        val original = browse(rows)
+        val kept = rows.filter { it.id != "a" && it.id != "b" }
+        for (sort in GalleryAlbumFileSort.entries) {
+            val key = GalleryGridKey("all", "", true, 0, sort, emptySet(), java.time.LocalDate.of(2026, 12, 5), java.time.ZoneId.of("UTC"))
+            val actual = original.prepareGrid(key).retainAllowed(key) { it.id in kept.map { row -> row.id } }
+            val expected = browse(kept).prepareGrid(key)
+            assertEquals(expected, actual)
+            assertEquals(expected.dayIds, actual.dayIds)
+        }
+    }
 }

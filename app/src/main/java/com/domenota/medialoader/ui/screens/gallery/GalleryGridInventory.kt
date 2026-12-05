@@ -35,11 +35,16 @@ internal data class GalleryGridInventory(val allVisible:List<DownloadEntity> = e
         val kept = ordered.filter(allowed)
         val ids = kept.map { it.id }
         val remainingVisible = visible.filter(allowed)
+        val keptSections = sections.mapValues { (_, rows) -> rows.filter(allowed) }.filterValues { it.isNotEmpty() }
+        val grouped = !key.detail || GalleryAlbumFileOrder.groupedByDate(key.sort)
+        // Reuse the precomputed date map rather than converting every timestamp
+        // to an Instant/LocalDate again on the synchronous removal-only bridge.
+        val keptLabels = galleryLabelsFromKnownDates(ids, keptSections, dateById, grouped)
         return copy(allVisible = allVisible.filter(allowed), visible = remainingVisible,
-            ordered = kept, queue = ids, queueSet = ids.toHashSet(),
-            sections = sections.mapValues { (_, rows) -> rows.filter(allowed) }.filterValues { it.isNotEmpty() },
-            labels = galleryFastScrollLabels(kept, !key.detail || GalleryAlbumFileOrder.groupedByDate(key.sort), key.zone),
-            dateRange = galleryDateRange(remainingVisible.map { it.createdAtEpochMillis }, key.today, key.zone))
+            ordered = kept, queue = ids, queueSet = ids.toHashSet(), sections = keptSections,
+            labels = keptLabels,
+            dateRange = keptSections.entries.asSequence().filter { (day, rows) -> !day.isAfter(key.today) && rows.any { it.createdAtEpochMillis > 0L } }
+                .map { it.key }.minOrNull()?.let { GalleryDateRange(it, key.today) })
     }
     companion object {
         fun build(browse:GalleryBrowseInventory,key:GalleryGridKey):GalleryGridInventory {

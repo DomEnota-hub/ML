@@ -25,7 +25,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
-internal enum class GalleryOcrPhase { WAITING_ACCESS, WAITING_CATALOG, PAUSED, WAITING_CHARGE, WAITING_ENERGY, RUNNING, COMPLETE, PARTIAL, ERROR }
+internal enum class GalleryOcrPhase { WAITING_ACCESS, WAITING_CATALOG, PAUSED, WAITING_CHARGE, WAITING_ENERGY, WAITING_RESOURCE, RUNNING, COMPLETE, PARTIAL, ERROR }
 internal enum class OcrSearchStatus { COMPLETE, PARTIAL, NOT_READY, BLOCKED }
 internal data class OcrSearchResult(val ids:Set<String>,val status:OcrSearchStatus)
 internal data class GalleryOcrProgress(val phase: GalleryOcrPhase = GalleryOcrPhase.WAITING_ACCESS,
@@ -69,6 +69,7 @@ internal class GalleryOcrController(context: Context) {
 internal fun rememberGalleryOcr(
     refs: List<LibraryMediaRef>, fingerprints: Map<String,String>, access: Any?,
     blocked: Set<String>, epoch: Long, galleryAccessEpoch: Long, permissionTag:String, ensureCatalog: () -> Unit,
+    foregroundViewer: Boolean = false, galleryScrolling: Boolean = false,
     validate: suspend (List<String>) -> List<LibraryMediaRef>,
 ): GalleryOcrController {
     val context = LocalContext.current.applicationContext
@@ -93,6 +94,8 @@ internal fun rememberGalleryOcr(
     var lastFence by remember(controller) { mutableStateOf<Any?>(null) }
     val liveToken by rememberUpdatedState(token)
     val liveValidate by rememberUpdatedState(validate)
+    val liveViewer by rememberUpdatedState(foregroundViewer)
+    val liveScrolling by rememberUpdatedState(galleryScrolling)
     val liveEnsure by rememberUpdatedState(ensureCatalog)
     var catalog by remember(token) { mutableStateOf<GalleryOcrCatalog?>(null) }
     LaunchedEffect(token) {
@@ -135,7 +138,7 @@ internal fun rememberGalleryOcr(
         val p=controller.progress
         val idle = !controller.enabled && p.done==0
         val status=if (!controller.enabled) TaskStatus.PAUSED else when(p.phase) {
-            GalleryOcrPhase.WAITING_ACCESS, GalleryOcrPhase.WAITING_CATALOG, GalleryOcrPhase.WAITING_CHARGE, GalleryOcrPhase.WAITING_ENERGY -> TaskStatus.WAITING
+            GalleryOcrPhase.WAITING_ACCESS, GalleryOcrPhase.WAITING_CATALOG, GalleryOcrPhase.WAITING_CHARGE, GalleryOcrPhase.WAITING_ENERGY, GalleryOcrPhase.WAITING_RESOURCE -> TaskStatus.WAITING
             GalleryOcrPhase.PAUSED -> TaskStatus.PAUSED
             GalleryOcrPhase.RUNNING -> TaskStatus.RUNNING
             GalleryOcrPhase.COMPLETE -> TaskStatus.COMPLETE
@@ -147,6 +150,7 @@ internal fun rememberGalleryOcr(
             GalleryOcrPhase.WAITING_CATALOG -> TaskWait.CATALOG
             GalleryOcrPhase.WAITING_CHARGE -> TaskWait.CHARGING
             GalleryOcrPhase.WAITING_ENERGY -> TaskWait.ENERGY_SAVER
+            GalleryOcrPhase.WAITING_RESOURCE -> TaskWait.RESOURCE
             else -> null
         }
         val commands=when { controller.enabled && !status.terminal -> setOf(TaskCommand.PAUSE); !controller.enabled && status==TaskStatus.PAUSED -> setOf(TaskCommand.RESUME); status in setOf(TaskStatus.FAILED,TaskStatus.PARTIAL) -> setOf(TaskCommand.RETRY); else -> emptySet() }
@@ -187,6 +191,24 @@ internal fun rememberGalleryOcr(
                 lastPhase=phase;lastDone=ready.size;lastAt=now
             }
         }
+        suspend fun awaitResources(): Boolean {
+            while (active()) {
+                currentCoroutineContext().ensureActive()
+                val chargeOnly = controller.chargeOnly
+                val reason = withContext(Dispatchers.IO) {
+                    TaskHistoryStore.waitReason(context, chargeOnly) ?: if (GalleryOcrResourcePolicy.memoryPressure(context)) TaskWait.RESOURCE else null
+                }
+                if (!active()) return false
+                if (reason == null) return true
+                publish(when (reason) {
+                    TaskWait.CHARGING -> GalleryOcrPhase.WAITING_CHARGE
+                    TaskWait.RESOURCE -> GalleryOcrPhase.WAITING_RESOURCE
+                    else -> GalleryOcrPhase.WAITING_ENERGY
+                })
+                delay(2000)
+            }
+            return false
+        }
         try {
             if (!controller.enabled && !store.exists()) { publish(GalleryOcrPhase.PAUSED); return@LaunchedEffect }
             ready.addAll(store.reconcile(current,epoch,::active))
@@ -198,23 +220,15 @@ internal fun rememberGalleryOcr(
             for (batch in current.candidates.filterNot { it.key in ready || it.key in failed }.chunked(GalleryOcrPolicy.BATCH)) {
                 currentCoroutineContext().ensureActive()
                 if (!active()) return@LaunchedEffect
-                while (true) {
-                    val reason=TaskHistoryStore.waitReason(context,controller.chargeOnly) ?: break
-                    if(!active()) return@LaunchedEffect
-                    publish(if(reason==TaskWait.CHARGING)GalleryOcrPhase.WAITING_CHARGE else GalleryOcrPhase.WAITING_ENERGY); delay(2000)
-                }
+                if (!awaitResources()) return@LaunchedEffect
                 publish(GalleryOcrPhase.RUNNING)
                 val verified = liveValidate(batch.map { it.ref.key }).associateBy { it.key }
                 val recognized = mutableListOf<Pair<GalleryOcrCandidate,String>>()
                 for (candidate in batch) {
                     currentCoroutineContext().ensureActive()
                     if (!active()) return@LaunchedEffect
-                    while (true) {
-                        val reason=TaskHistoryStore.waitReason(context,controller.chargeOnly) ?: break
-                        if(!active()) return@LaunchedEffect
-                        publish(if(reason==TaskWait.CHARGING)GalleryOcrPhase.WAITING_CHARGE else GalleryOcrPhase.WAITING_ENERGY)
-                        delay(2000)
-                    }
+                    delay(GalleryOcrResourcePolicy.interFileDelayMs(liveViewer, liveScrolling))
+                    if (!awaitResources()) return@LaunchedEffect
                     publish(GalleryOcrPhase.RUNNING)
                     try {
                         if (verified[candidate.ref.key]?.let(candidate::same) != true ||
@@ -293,6 +307,7 @@ internal fun GalleryOcrNotice(controller: GalleryOcrController,modifier:Modifier
         !controller.enabled->"Индексация приостановлена или не запущена."
         p.phase==GalleryOcrPhase.WAITING_CHARGE->"Ожидание зарядки."
         p.phase==GalleryOcrPhase.WAITING_ENERGY->"Ожидание отключения энергосбережения."
+        p.phase==GalleryOcrPhase.WAITING_RESOURCE->"Ожидание освобождения ресурсов."
         p.phase==GalleryOcrPhase.WAITING_ACCESS->"Ожидание доступа."
         p.phase==GalleryOcrPhase.WAITING_CATALOG->"Подготовка медиатеки."
         p.phase==GalleryOcrPhase.ERROR->"Ошибка индексации."

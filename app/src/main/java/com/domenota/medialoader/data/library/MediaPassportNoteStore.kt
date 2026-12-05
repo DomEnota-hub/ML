@@ -34,9 +34,8 @@ internal object MediaPassportNoteIdentity {
 
 /** Lazy per-admitted-generation index. A conflicting locator never chooses a winner. */
 internal class MediaPassportNoteCatalog(refs: List<LibraryMediaRef>) {
-    private val candidates = refs.distinct()
     private val owners by lazy {
-        candidates.flatMap { ref -> MediaPassportNoteIdentity.keys(ref).map { it to ref } }
+        refs.distinct().flatMap { ref -> MediaPassportNoteIdentity.keys(ref).map { it to ref } }
             .groupBy({ it.first }, { it.second })
     }
     fun resolve(keys: Set<String>): LibraryMediaRef? {
