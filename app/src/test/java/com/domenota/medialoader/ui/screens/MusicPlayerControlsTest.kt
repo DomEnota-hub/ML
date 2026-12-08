@@ -116,6 +116,26 @@ class MusicPlayerControlsTest {
         compose.onNodeWithText("Текст песни").assertIsDisplayed()
     }
 
+    @Test fun alignmentCardUsesRealProgressAndExplicitRetryCancelActions() {
+        val initial=com.domenota.medialoader.data.playback.alignment.LyricsAlignmentCoordinator.State(
+            message="Обнаружен разрыв временной шкалы аудио",terminalStatus=com.domenota.medialoader.data.tasks.TaskStatus.FAILED)
+        var state by mutableStateOf(initial)
+        var started=0;var cancelled=0
+        compose.setContent { MaterialTheme {
+            com.domenota.medialoader.ui.screens.music.LyricsAlignmentCard(state,true,null,state.message,true,
+                onStart={started++;state=state.copy(running=true,message="Анализ аудио",percent=42,terminalStatus=null)},
+                onCancel={cancelled++;state=initial})
+        } }
+        compose.onNodeWithText("Не удалось синхронизировать").assertIsDisplayed()
+        compose.onNodeWithText("Исходный текст сохранён").assertIsDisplayed()
+        compose.onNodeWithText("Повторить").performClick()
+        compose.onNodeWithText("Анализ аудио · 42%").assertIsDisplayed()
+        compose.onNodeWithTag("lyrics-alignment-progress").assert(SemanticsMatcher.expectValue(
+            SemanticsProperties.ProgressBarRangeInfo,ProgressBarRangeInfo(.42f,0f..1f)))
+        compose.onNodeWithText("Отменить").performClick()
+        compose.runOnIdle{assertEquals(1,started);assertEquals(1,cancelled)}
+        compose.onNodeWithTag("lyrics-alignment-progress").assertDoesNotExist()
+    }
     @Test fun plainLyricsCanScrollToLastLineInBothPanelHeights() {
         val lines=(1..120).map { "Test line $it" }
         compose.setContent { MaterialTheme {
