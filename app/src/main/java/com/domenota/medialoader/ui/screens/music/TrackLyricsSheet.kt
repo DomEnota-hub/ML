@@ -20,6 +20,11 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Lyrics
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -170,12 +175,24 @@ internal fun TrackLyricsSheet(
     val key=remember(identity,blocked,privacyEpoch,permissionEpoch,recovery){Any()}
     val latestKey by rememberUpdatedState(key)
     val alive=remember(key){AtomicBoolean(true)}
-    DisposableEffect(alive){ onDispose{alive.set(false)} }
+    DisposableEffect(player,identity,alive){
+        val listener=object:Player.Listener {
+            override fun onMediaItemTransition(mediaItem:MediaItem?,reason:Int) {
+                if(mediaItem==null || AudioPlaybackMetadata.durationIdentity(mediaItem)!=identity)alive.set(false)
+            }
+        }
+        player.addListener(listener)
+        onDispose{alive.set(false);player.removeListener(listener)}
+    }
     var lyrics by remember(key){mutableStateOf<TrackLyrics?>(null)}
     var alignmentNotice by remember(key,experimental){mutableStateOf<String?>(null)}
     var alignedLyrics by remember(key,experimental){mutableStateOf<TrackLyrics?>(null)}
     var loadedVersion by remember(key){mutableStateOf<String?>(null)}
     var editing by remember(key){mutableStateOf(false)}
+    var addingText by remember(key){mutableStateOf(false)}
+    var manualDraft by remember(key){mutableStateOf("")}
+    var searchJob by remember(key){mutableStateOf<Job?>(null)}
+    DisposableEffect(key){onDispose{searchJob?.cancel()}}
     var editBase by remember(key){mutableStateOf<TrackLyrics?>(null)}
     var changes by remember(key){mutableStateOf<Map<Int,String>>(emptyMap())}
     var selectedLine by remember(key){mutableIntStateOf(-1)}
@@ -187,6 +204,7 @@ internal fun TrackLyricsSheet(
     var correction by remember(key){mutableLongStateOf(0L)}
     var follow by remember(key){mutableStateOf(true)}
     var networkTarget by remember(key){mutableStateOf<NetworkLyricsTarget?>(null)}
+    var networkArchiveRevision by remember(key){mutableLongStateOf(-1L)}
     var candidates by remember(key){mutableStateOf<List<NetworkLyricsHit>>(emptyList())}
     var settingsOpen by remember(key){mutableStateOf(false)}
     var manualPrepared by remember(key){mutableStateOf(false)}
@@ -214,22 +232,23 @@ internal fun TrackLyricsSheet(
             if(version!=null && store.versionKey(verified,allowed)==version) version to result else null to null
         }
     }
-    suspend fun lookup(verified:AudioBookmarkAdmission,manual:Pair<String,String>?=null) {
+    suspend fun lookup(verified:AudioBookmarkAdmission,manual:Pair<String,String>?=null,expanded:Boolean=false) {
         val job=currentCoroutineContext()[Job]
-        val allowed={alive.get() && job?.isActive!=false}
-        val target=withContext(Dispatchers.IO){store.networkTarget(verified,manual,allowed)}
-        if(key!==latestKey || currentMedia()==null)return
-        if(target==null){message="Недостаточно подтверждённых метаданных для поиска";manualOpen=true;settingsOpen=true;return}
-        if(manual==null){manualTitle=target.signature.title;manualArtist=target.signature.artist;manualPrepared=true}
-        manualOpen=false
-        networkTarget=target
-        val result=LrclibLyricsProvider.shared.search(target.signature){
-            store.networkCurrent(verified,target,allowed)
-        }
-        if(key!==latestKey || currentMedia()==null)return
+        val archiveRevision=com.domenota.medialoader.data.archive.SimpleArchiveStore.revision()
+        val allowed={alive.get() && job?.isActive!=false && com.domenota.medialoader.data.archive.SimpleArchiveStore.revisionCurrent(archiveRevision)}
+        val target=withContext(Dispatchers.IO){store.networkMetadata(verified,manual,allowed)}
+        if(key!==latestKey || currentMedia()==null || !allowed())return
+        if(manual==null && target!=null){manualTitle=target.signature.title;manualArtist=target.signature.artist;manualPrepared=true}
+        if(target==null || !target.signature.eligible){message="Недостаточно подтверждённых метаданных для поиска";return}
+        if(target.version!=loadedVersion){message="Трек изменился";return}
+        networkTarget=target;networkArchiveRevision=archiveRevision
+        val provider=LrclibLyricsProvider.shared
+        val current={store.networkCurrent(verified,target,allowed)}
+        val result=if(expanded)provider.searchExpanded(target.signature,current) else provider.search(target.signature,current)
+        if(key!==latestKey || currentMedia()==null || !allowed())return
         when(result) {
             is LyricsLookup.Matches -> {
-                val exact=if(manual==null)LrclibProtocol.automatic(target.signature,result.hits) else null
+                val exact=if(manual==null && !expanded)LrclibProtocol.automatic(target.signature,result.hits) else null
                 if(exact?.candidate?.instrumental==true){message="Инструментальная композиция";return}
                 val found=exact?.lyrics
                 if(found!=null) {
@@ -241,7 +260,7 @@ internal fun TrackLyricsSheet(
                 } else {
                     candidates=result.hits.filter{it.lyrics!=null}
                     message=if(candidates.isEmpty())"Текст не найден" else null
-                    if(candidates.isNotEmpty())settingsOpen=true
+                    if(candidates.isNotEmpty()){settingsOpen=true;manualOpen=false}
                 }
             }
             is LyricsLookup.RetryLater -> message="LRCLIB временно ограничил запросы. Повтор через ${result.seconds} с или позже."
@@ -263,6 +282,59 @@ internal fun TrackLyricsSheet(
         finally {if(key===latestKey)loading=false}
     }
     fun closeEditor(){editing=false;editBase=null;changes=emptyMap();selectedLine=-1}
+    fun closeAdd(){addingText=false;manualDraft=""}
+    fun openAdd(){if(busy || lyrics!=null || loadedVersion==null)return;addingText=true;settingsOpen=false;message=null}
+    fun savePlain(){
+        val version=loadedVersion?:return
+        val draft=manualDraft
+        if(busy || draft.isBlank() || lyrics!=null)return
+        busy=true;message=null
+        scope.launch {
+            try {
+                val archiveRevision=com.domenota.medialoader.data.archive.SimpleArchiveStore.revision()
+                val verified=authorize()
+                val job=currentCoroutineContext()[Job]
+                val saved=withContext(Dispatchers.IO){store.savePlainText(verified,version,draft){alive.get() && job?.isActive!=false &&
+                    com.domenota.medialoader.data.archive.SimpleArchiveStore.revisionCurrent(archiveRevision)}}
+                if(key===latestKey && currentMedia()!=null){
+                    if(saved!=null){lyrics=saved;candidates=emptyList();correction=0L;closeAdd()}
+                    else message="Текст уже существует или трек недоступен"
+                }
+            }catch(cancelled:CancellationException){throw cancelled}
+            catch(_:Exception){if(key===latestKey)message="Не удалось сохранить текст"}
+            finally{if(key===latestKey)busy=false}
+        }
+    }
+    fun openManualSearch(){
+        if(busy)return
+        settingsOpen=true;manualOpen=true;message=null
+        if(!manualPrepared){
+            busy=true
+            scope.launch {
+                try{
+                    val verified=authorize()
+                    val job=currentCoroutineContext()[Job]
+                    val target=withContext(Dispatchers.IO){store.networkMetadata(verified,null){alive.get() && job?.isActive!=false}}
+                    if(key===latestKey && currentMedia()!=null && target!=null){
+                        manualTitle=target.signature.title;manualArtist=target.signature.artist;manualPrepared=true
+                    }
+                }catch(cancelled:CancellationException){throw cancelled}
+                catch(_:Exception){if(key===latestKey)message="Метаданные недоступны"}
+                finally{if(key===latestKey)busy=false}
+            }
+        }
+    }
+    fun beginLookup(expanded:Boolean){
+        if(busy || manualTitle.isBlank() || manualArtist.isBlank())return
+        val query=manualTitle to manualArtist
+        busy=true;message=null;candidates=emptyList()
+        searchJob=scope.launch {
+            try{lookup(authorize(),query,expanded)}
+            catch(cancelled:CancellationException){throw cancelled}
+            catch(_:Exception){if(key===latestKey)message="Поиск недоступен"}
+            finally{if(key===latestKey)busy=false}
+        }
+    }
     fun saveEdits(expected:TrackLyrics,edits:Map<Int,String>?) {
         val version=loadedVersion ?: return
         if(busy)return
@@ -348,26 +420,34 @@ internal fun TrackLyricsSheet(
             catch(_:Exception){if(key===latestKey)message="Позиция недоступна"}
         }
     }
-    LyricsExpandablePanel(onDismissRequest=onDismiss,onBackRequest={if(editing)closeEditor() else if(settingsOpen)settingsOpen=false else onDismiss()}) {
+    LyricsExpandablePanel(onDismissRequest=onDismiss,onBackRequest={if(addingText && !busy)closeAdd() else if(editing)closeEditor() else if(settingsOpen)settingsOpen=false else onDismiss()}) {
         if(restoreConfirm)AlertDialog(onDismissRequest={restoreConfirm=false},title={Text("Восстановить оригинал?")},
             text={Text("Локальные поправки будут удалены. Исходный текст сохранится.")},
             confirmButton={TextButton(onClick={restoreConfirm=false;lyrics?.let{saveEdits(it,null)}}){Text("Восстановить")}},
             dismissButton={TextButton(onClick={restoreConfirm=false}){Text("Отмена")}})
         Column(Modifier.fillMaxSize().padding(horizontal=20.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                if(settingsOpen) {
-                    IconButton(onClick={if(editing)closeEditor() else settingsOpen=false}) {
+                if(settingsOpen || addingText) {
+                    IconButton(onClick={if(addingText)closeAdd() else if(editing)closeEditor() else settingsOpen=false},enabled=!addingText || !busy) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack,"Назад к тексту")
                     }
                     }
-                Text(if(editing)"Редактирование" else if(settingsOpen)"Настройки текста" else "Текст песни",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
+                Text(if(addingText)"Добавление текста" else if(editing)"Редактирование" else if(settingsOpen && manualOpen)"Уточнить поиск" else if(settingsOpen)"Настройки текста" else "Текст песни",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
                 if(editing)TextButton(onClick={editBase?.let{saveEdits(it,changes)}},enabled=!busy && changes.isNotEmpty() && changes.values.all{it.isNotBlank()}){Text("Готово")}
-                if(!settingsOpen)IconButton(onClick={settingsOpen=true}) {
+                if(!settingsOpen && !addingText)IconButton(onClick={settingsOpen=true}) {
                     Icon(Icons.Rounded.Settings,"Настройки текста")
                     }
             }
             if(loading || busy) LyricsLookupProgress()
-            if(editing) {
+            if(busy && searchJob?.isActive==true)TextButton(onClick={searchJob?.cancel()},modifier=Modifier.fillMaxWidth()){Text("Отменить поиск")}
+            if(addingText) {
+                if(ready) {
+                    OutlinedTextField(value=manualDraft,onValueChange={if(it.length<=LyricsParser.MAX_TEXT)manualDraft=it},
+                        modifier=Modifier.fillMaxWidth().weight(1f),enabled=!busy,placeholder={Text("Вставить текст песни…")})
+                    Button(onClick=::savePlain,enabled=!busy && manualDraft.isNotBlank(),modifier=Modifier.fillMaxWidth().padding(bottom=12.dp)){Text("Сохранить")}
+                }
+                message?.let{Text(it,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)}
+            } else if(editing) {
                 val original=editBase
                 if(original!=null && ready)LazyColumn(modifier=Modifier.fillMaxWidth().weight(1f),contentPadding=PaddingValues(bottom=24.dp),
                     verticalArrangement=Arrangement.spacedBy(4.dp)) {
@@ -450,13 +530,15 @@ internal fun TrackLyricsSheet(
                             val signature=hit.candidate.signature
                             TextButton(onClick={
                                 val target=networkTarget ?: return@TextButton
+                                val archiveRevision=networkArchiveRevision
                                 busy=true;message=null
                                 scope.launch {
                                     try {
                                         val verified=authorize()
                                         val job=currentCoroutineContext()[Job]
                                         val found=withContext(Dispatchers.IO){
-                                            store.replaceNetwork(verified,target,version){alive.get() && job?.isActive!=false}
+                                            store.replaceNetwork(verified,target,version){alive.get() && job?.isActive!=false &&
+                                                com.domenota.medialoader.data.archive.SimpleArchiveStore.revisionCurrent(archiveRevision)}
                                         }
                                         if(key===latestKey && currentMedia()!=null){
                                             if(found!=null){lyrics=found;loadedVersion=target.version;candidates=emptyList();correction=0L}
@@ -478,47 +560,31 @@ internal fun TrackLyricsSheet(
                     if(ready && !busy) {
                         item {
                             Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                                TextButton(onClick={
-                                    manualOpen=!manualOpen
-                                    if(manualOpen && !manualPrepared){
-                                        manualPrepared=true;busy=true
-                                        scope.launch {
-                                            try {
-                                                val verified=authorize()
-                                                val job=currentCoroutineContext()[Job]
-                                                val target=withContext(Dispatchers.IO){store.networkTarget(verified,null){alive.get() && job?.isActive!=false}}
-                                                if(key===latestKey && currentMedia()!=null && target!=null){
-                                                    manualTitle=target.signature.title;manualArtist=target.signature.artist
-                                                }
-                                            } catch(cancelled:CancellationException){throw cancelled}
-                                            catch(_:Exception){if(key===latestKey)message="Метаданные недоступны"}
-                                            finally{if(key===latestKey)busy=false}
-                                        }
-                                    }
-                                },modifier=Modifier.fillMaxWidth()){
-                                    Text(if(manualOpen)"Свернуть поиск" else if(data!=null)"Сменить версию текста" else "Найти в LRCLIB")
+                                TextButton(onClick={if(manualOpen)manualOpen=false else openManualSearch()},modifier=Modifier.fillMaxWidth()){
+                                    Text(if(manualOpen)"Свернуть поиск" else if(data!=null)"Сменить версию текста" else "Уточнить поиск")
                                 }
+                                if(data==null && loadedVersion!=null)TextButton(onClick=::openAdd,modifier=Modifier.fillMaxWidth()){Text("Добавить текст вручную")}
                                 if(manualOpen){
                                     OutlinedTextField(value=manualTitle,onValueChange={if(it.length<=512)manualTitle=it},
                                         label={Text("Название")},singleLine=true,modifier=Modifier.fillMaxWidth())
                                     OutlinedTextField(value=manualArtist,onValueChange={if(it.length<=512)manualArtist=it},
                                         label={Text("Исполнитель")},singleLine=true,modifier=Modifier.fillMaxWidth())
-                                    OutlinedButton(onClick={
-                                        val query=manualTitle to manualArtist
-                                        busy=true;message=null;candidates=emptyList()
-                                        scope.launch {
-                                            try{lookup(authorize(),query)}
-                                            catch(cancelled:CancellationException){throw cancelled}
-                                            catch(_:Exception){if(key===latestKey)message="Поиск недоступен"}
-                                            finally{if(key===latestKey)busy=false}
+                                    val suggestions=remember(manualArtist){LyricsSearchVariants.artistSuggestions(manualArtist).take(6)}
+                                    if(suggestions.isNotEmpty()){
+                                        Text("Варианты написания",style=MaterialTheme.typography.labelMedium)
+                                        FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                                            suggestions.forEach{variant->SuggestionChip(onClick={manualArtist=variant},label={Text(variant,maxLines=2)})}
                                         }
-                                    },enabled=manualTitle.isNotBlank() && manualArtist.isNotBlank(),
-                                        modifier=Modifier.fillMaxWidth()){Text("Поиск")}
+                                    }
+                                    Button(onClick={beginLookup(false)},enabled=manualTitle.isNotBlank() && manualArtist.isNotBlank(),
+                                        modifier=Modifier.fillMaxWidth()){Text("Найти текст")}
+                                    OutlinedButton(onClick={beginLookup(true)},enabled=manualTitle.isNotBlank() && manualArtist.isNotBlank(),
+                                        modifier=Modifier.fillMaxWidth()){Text("Расширенный поиск")}
                                 }
                             }
                         }
                     }
-                    message?.let { notice -> item { Text(notice,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall) } }
+                    message?.let { notice -> item { Text(notice,color=if(notice=="Текст не найден" || notice=="Инструментальная композиция")MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall) } }
                 }
             } else {
                 if(data!=null) {
@@ -534,9 +600,29 @@ internal fun TrackLyricsSheet(
                             }
                         }
                     } else PlainLyricsList(plainLines,plainListState,Modifier.weight(1f))
-                } else if(!loading && !busy && candidates.isEmpty() && message==null) Text(if(ready)"Текст песни не найден" else "Нет подтверждённого доступа к треку.",
-                    color=MaterialTheme.colorScheme.onSurfaceVariant)
-                message?.let{Text(it,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)}
+                } else if(!loading && !busy && ready && loadedVersion!=null) {
+                    val notFound=message==null || message=="Текст не найден"
+                    LazyColumn(modifier=Modifier.fillMaxWidth().weight(1f),horizontalAlignment=Alignment.CenterHorizontally,
+                        verticalArrangement=Arrangement.Center,contentPadding=PaddingValues(vertical=12.dp)) {
+                        item {
+                            Box(Modifier.size(68.dp).background(musicPlaybackAccent.copy(alpha=.12f),CircleShape),contentAlignment=Alignment.Center){
+                                Icon(Icons.Rounded.Lyrics,null,tint=musicPlaybackAccent,modifier=Modifier.size(36.dp))
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            Text(if(notFound)"Текст не найден" else if(message=="Инструментальная композиция")"Инструментальная композиция" else "Текст недоступен",
+                                style=MaterialTheme.typography.titleLarge,textAlign=TextAlign.Center,modifier=Modifier.fillMaxWidth())
+                            Text(if(notFound)"Возможно, название или исполнитель указаны в базе иначе." else if(message=="Инструментальная композиция")"Доступно ручное добавление текста." else message.orEmpty(),
+                                color=if(notFound || message=="Инструментальная композиция")MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodyMedium,textAlign=TextAlign.Center,modifier=Modifier.fillMaxWidth().padding(top=6.dp,bottom=16.dp))
+                            Button(onClick=::openManualSearch,modifier=Modifier.fillMaxWidth()){
+                                Icon(Icons.Rounded.Search,null,modifier=Modifier.size(18.dp));Spacer(Modifier.width(8.dp));Text("Уточнить поиск")
+                            }
+                            TextButton(onClick=::openAdd,modifier=Modifier.fillMaxWidth()){
+                                Icon(Icons.Rounded.Add,null,modifier=Modifier.size(18.dp));Spacer(Modifier.width(8.dp));Text("Добавить текст вручную")
+                            }
+                        }
+                    }
+                } else if(!loading && !busy) Text("Нет подтверждённого доступа к треку.",color=MaterialTheme.colorScheme.onSurfaceVariant)
+                if(data!=null || !ready || loadedVersion==null)message?.let{Text(it,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)}
             }
         }
     }

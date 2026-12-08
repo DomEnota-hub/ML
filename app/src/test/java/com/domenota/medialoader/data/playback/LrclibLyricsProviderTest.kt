@@ -106,4 +106,70 @@ class LrclibLyricsProviderTest {
         assertTrue(plainHit?.lyrics?.timed?.isEmpty()==true)
     }
 
+    @Test fun expandedPlanIsPrioritizedUniqueAndBounded() {
+        val target=LyricsTrackSignature("Песня (Remix)","ЛСП, ИНЭЙТИС, HOTZEN, Тест",null,120000)
+        val variants=LyricsSearchVariants.plan(target)
+        assertEquals(20,variants.size)
+        assertEquals(target,variants.first())
+        assertEquals(variants.size,variants.map{LyricsSearchVariants.normalized(it.title) to LyricsSearchVariants.normalized(it.artist)}.distinct().size)
+        assertTrue(variants.any{it.artist=="ЛСП"})
+        assertTrue(variants.any{it.title=="Песня"})
+        assertTrue(LyricsSearchVariants.artistSuggestions("ЛСП").contains("LSP"))
+        assertTrue(LyricsSearchVariants.artistSuggestions("LSP").contains("ЛСП"))
+        assertTrue(variants.all{it.durationMs==target.durationMs && it.eligible})
+        assertFalse(LyricsSearchVariants.plausible(target,target.copy(durationMs=123000)))
+        assertFalse(LyricsSearchVariants.plausible(target,target.copy(title="Unrelated title")))
+    }
+    @Test fun expandedSearchStopsAtSuitableExplicitCandidatesAndKeepsSpacing()=runBlocking {
+        val target=track.copy(artist="Test artist, Guest",album=null)
+        val plan=LyricsSearchVariants.plan(target)
+        val sent=mutableListOf<Pair<String,Long>>();var now=1000L
+        val provider=LrclibLyricsProvider({url,_->
+            sent+=url to now
+            val variant=plan[sent.size-1]
+            val payload=org.json.JSONObject(row(sent.size)).put("trackName",variant.title).put("artistName",variant.artist)
+                .put("duration",if(sent.size==1)150 else 120)
+            LyricsHttpResponse(200,"application/json",null,"[$payload]")
+        },{now},{now+=it})
+        val found=provider.searchExpanded(target){true} as LyricsLookup.Matches
+        assertEquals(listOf(2L),found.hits.map{it.candidate.id})
+        assertEquals(plan.take(2).map(LrclibProtocol::url),sent.map{it.first})
+        assertEquals(listOf(1000L,2000L),sent.map{it.second})
+    }
+    @Test fun expandedMissCacheExpiresAndManualLookupStillPermitsRetry()=runBlocking {
+        var now=1000L;var requests=0
+        val target=LyricsTrackSignature("Песня (Remix)","ЛСП, ИНЭЙТИС, HOTZEN, Тест",null,120000)
+        val provider=LrclibLyricsProvider({_,_->requests++;LyricsHttpResponse(200,"application/json",null,"[]")},{now},{now+=it})
+        assertEquals(LyricsLookup.Matches(emptyList()),provider.searchExpanded(target){true})
+        assertEquals(20,requests)
+        assertEquals(LyricsLookup.Matches(emptyList()),provider.searchExpanded(target){true})
+        assertEquals(20,requests)
+        provider.search(target){true}
+        assertEquals(21,requests)
+        now+=301000L
+        provider.searchExpanded(target){true}
+        assertEquals(41,requests)
+    }
+    @Test fun expandedSearchHonorsRateLimitAndRevocationWithoutExtraRequests()=runBlocking {
+        val target=track.copy(artist="Test artist & Guest")
+        var sent=0;var now=1000L
+        val limited=LrclibLyricsProvider({_,_->sent++;LyricsHttpResponse(429,"text/plain","120",null)},{now},{now+=it})
+        assertEquals(LyricsLookup.RetryLater(120),limited.searchExpanded(target){true})
+        assertTrue(limited.searchExpanded(target){true} is LyricsLookup.RetryLater)
+        assertEquals(1,sent)
+        var permitted=true
+        val revoked=LrclibLyricsProvider({_,_->sent++;permitted=false;LyricsHttpResponse(200,"application/json",null,"[]")},{now},{now+=it})
+        assertEquals(LyricsLookup.Revoked,revoked.searchExpanded(target){permitted})
+        assertEquals(2,sent)
+    }
+
+    @Test fun expandedSearchCancellationPropagatesWithoutAnotherTransportCall()=runBlocking {
+        var sent=0;val target=track.copy(artist="Test artist & Guest")
+        val provider=LrclibLyricsProvider({_,_->sent++;LyricsHttpResponse(404,null,null,null)},{1000L},{throw kotlinx.coroutines.CancellationException("Cancelled")})
+        var cancelled=false
+        try{provider.searchExpanded(target){true}}catch(_:kotlinx.coroutines.CancellationException){cancelled=true}
+        assertTrue(cancelled)
+        assertEquals(1,sent)
+    }
+
 }

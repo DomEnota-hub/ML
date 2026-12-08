@@ -11521,5 +11521,33 @@
   "com.domenota.medialoader.ui.navigation.JournalAccessTest#experimentalLyricsRequiresIndependentCurrentVersionAndDeveloperAdmission": {
     "skipped": false,
     "failed": false
+  },
+  "com.domenota.medialoader.data.playback.LocalTrackLyricsTest#manualPlainInsertionCannotReplaceSidecarOrPrivateSource": {
+    "failed": false,
+    "skipped": false
+  },
+  "com.domenota.medialoader.data.playback.LocalTrackLyricsTest#manualPlainInsertionIsLiteralPreferredAndNeverOverwritesExistingText": {
+    "failed": false,
+    "skipped": false
+  },
+  "com.domenota.medialoader.data.playback.LrclibLyricsProviderTest#expandedMissCacheExpiresAndManualLookupStillPermitsRetry": {
+    "failed": false,
+    "skipped": false
+  },
+  "com.domenota.medialoader.data.playback.LrclibLyricsProviderTest#expandedPlanIsPrioritizedUniqueAndBounded": {
+    "failed": false,
+    "skipped": false
+  },
+  "com.domenota.medialoader.data.playback.LrclibLyricsProviderTest#expandedSearchHonorsRateLimitAndRevocationWithoutExtraRequests": {
+    "failed": false,
+    "skipped": false
+  },
+  "com.domenota.medialoader.data.playback.LrclibLyricsProviderTest#expandedSearchStopsAtSuitableExplicitCandidatesAndKeepsSpacing": {
+    "failed": false,
+    "skipped": false
+  },
+  "com.domenota.medialoader.data.playback.LrclibLyricsProviderTest#expandedSearchCancellationPropagatesWithoutAnotherTransportCall": {
+    "skipped": false,
+    "failed": false
   }
 }

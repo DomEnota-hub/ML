@@ -5,6 +5,8 @@ import com.domenota.medialoader.BuildConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -89,12 +91,37 @@ internal class LrclibLyricsProvider(
     private val mutex=Mutex()
     private var next=0L
     private var blockedUntil=0L
-    override suspend fun search(signature:LyricsTrackSignature,allowed:()->Boolean):LyricsLookup=withContext(Dispatchers.IO) {
+    // Only hashes of empty queries; bounded, process-local, never caches text or failures.
+    private val misses=object:LinkedHashMap<String,Long>(64,.75f,true){
+        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<String,Long>?):Boolean=size>128
+    }
+    private fun queryKey(signature:LyricsTrackSignature):String = java.security.MessageDigest.getInstance("SHA-256")
+        .digest(LrclibProtocol.url(signature).toByteArray(Charsets.UTF_8))
+        .joinToString(""){"%02x".format(it.toInt() and 255)}
+    override suspend fun search(signature:LyricsTrackSignature,allowed:()->Boolean):LyricsLookup=searchInternal(signature,false,allowed)
+    suspend fun searchExpanded(signature:LyricsTrackSignature,allowed:()->Boolean):LyricsLookup=withContext(Dispatchers.IO) {
+        for(variant in LyricsSearchVariants.plan(signature)) {
+            currentCoroutineContext().ensureActive()
+            if(!allowed())return@withContext LyricsLookup.Revoked
+            when(val result=searchInternal(variant,true,allowed)) {
+                is LyricsLookup.Matches -> {
+                    if(!allowed())return@withContext LyricsLookup.Revoked
+                    val relevant=result.hits.filter{it.lyrics!=null && LyricsSearchVariants.plausible(variant,it.candidate.signature)}
+                    if(relevant.isNotEmpty())return@withContext LyricsLookup.Matches(relevant)
+                }
+                else -> return@withContext result // No retry storm after 429, 503, transport failure or revocation.
+            }
+        }
+        if(allowed())LyricsLookup.Matches(emptyList()) else LyricsLookup.Revoked
+    }
+    private suspend fun searchInternal(signature:LyricsTrackSignature,useMissCache:Boolean,allowed:()->Boolean):LyricsLookup=withContext(Dispatchers.IO) {
         mutex.withLock {
             if(!allowed()) return@withLock LyricsLookup.Revoked
             if(!signature.eligible) return@withLock LyricsLookup.Unavailable
             val wait=blockedUntil-clock()
             if(wait>0) return@withLock LyricsLookup.RetryLater(wait/1000+1)
+            val key=queryKey(signature)
+            if(useMissCache && (misses[key]?:0L)>clock())return@withLock LyricsLookup.Matches(emptyList())
             val spacing=next-clock()
             if(spacing>0) pause(spacing)
             if(!allowed()) return@withLock LyricsLookup.Revoked
@@ -108,12 +135,17 @@ internal class LrclibLyricsProvider(
                     return@withLock LyricsLookup.RetryLater(seconds)
                 }
                 if(!allowed()) return@withLock LyricsLookup.Revoked
-                when {
+                val result=when {
                     response.status==404 -> LyricsLookup.Matches(emptyList())
                     response.status==200 && response.contentType?.substringBefore(';')?.trim()?.equals("application/json",true)==true ->
                         LyricsLookup.Matches(LrclibProtocol.parse(requireNotNull(response.body)))
                     else->LyricsLookup.Unavailable
                 }
+                if(!allowed())return@withLock LyricsLookup.Revoked
+                if(result is LyricsLookup.Matches) {
+                    if(result.hits.isEmpty())misses[key]=clock()+300_000L else misses.remove(key)
+                }
+                result
             } catch(cancelled:CancellationException){throw cancelled}
             catch(_:Exception){if(allowed()) LyricsLookup.Unavailable else LyricsLookup.Revoked}
             finally {next=clock()+1000L}

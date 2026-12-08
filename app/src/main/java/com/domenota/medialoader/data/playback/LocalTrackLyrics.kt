@@ -220,7 +220,9 @@ internal class LocalTrackLyrics(private val context:Context) {
         }
     }
     /** Extract only tag/recognition metadata from an admitted public source; never a filename or URI. */
-    fun networkTarget(access:AudioBookmarkAdmission,manual:Pair<String,String>?=null,allowed:()->Boolean):NetworkLyricsTarget? {
+    fun networkTarget(access:AudioBookmarkAdmission,manual:Pair<String,String>?=null,allowed:()->Boolean):NetworkLyricsTarget? =
+        networkMetadata(access,manual,allowed)?.takeIf{it.signature.eligible}
+    fun networkMetadata(access:AudioBookmarkAdmission,manual:Pair<String,String>?=null,allowed:()->Boolean):NetworkLyricsTarget? {
         if(!admitted(access,allowed)) return null
         val uri=source(access)
         val version=key(uri) ?: return null
@@ -239,7 +241,7 @@ internal class LocalTrackLyrics(private val context:Context) {
         }.getOrNull() ?: return null
         val signature=manual?.let{metadata.copy(title=it.first.trim(),artist=it.second.trim(),album=null)} ?: metadata
         return NetworkLyricsTarget(version,signature).takeIf {
-            signature.eligible && networkCurrent(access,it,allowed)
+            networkCurrent(access,it,allowed)
         }
     }
     fun networkCurrent(access:AudioBookmarkAdmission,target:NetworkLyricsTarget,allowed:()->Boolean):Boolean {
@@ -256,7 +258,14 @@ internal class LocalTrackLyrics(private val context:Context) {
         if(lyrics.origin!=LyricsOrigin.LRCLIB || !networkCurrent(access,target,allowed))return null
         return persist(access,target.version,lyrics,allowed,preferred=true)
     }
-    private fun persist(access:AudioBookmarkAdmission,version:String,lyrics:TrackLyrics,allowed:()->Boolean,preferred:Boolean=false):TrackLyrics? {
+    /** Insert literal plain text only into a still-empty, exact public source. No LRC parsing. */
+    fun savePlainText(access:AudioBookmarkAdmission,version:String,raw:String,allowed:()->Boolean):TrackLyrics? {
+        if(raw.length>LyricsParser.MAX_TEXT || raw.isBlank() || '\u0000' in raw)return null
+        val plain=raw.replace("\r\n","\n").replace('\r','\n')
+        if(plain.lineSequence().take(LyricsParser.MAX_LINES+1).count()>LyricsParser.MAX_LINES)return null
+        return persist(access,version,TrackLyrics(plain,emptyList(),LyricsOrigin.IMPORTED),allowed,preferred=true,requireAbsent=true)
+    }
+    private fun persist(access:AudioBookmarkAdmission,version:String,lyrics:TrackLyrics,allowed:()->Boolean,preferred:Boolean=false,requireAbsent:Boolean=false):TrackLyrics? {
         if(!admitted(access,allowed)) return null
         val uri=source(access)
         if(key(uri)!=version) return null
@@ -270,6 +279,8 @@ internal class LocalTrackLyrics(private val context:Context) {
         if(key(uri)!=version || !readable(uri)) return null
         val stored=synchronized(DuplicatePrivacyGuard.lock) {
             if(!admitted(access,allowed) || key(uri)!=version) return@synchronized false
+            // Do not replace an embedded/sidecar/network/imported text or an unreadable prior record.
+            if(requireAbsent && (file(version).exists() || File(file(version).path+".bak").exists() || readOriginal(access,allowed)!=null))return@synchronized false
             // Explicit version replacement requires restoring local edits first.
             if(readRecord(file(version))?.has("corrections")==true)return@synchronized false
             if(!preferred && lyrics.origin==LyricsOrigin.LRCLIB && (load(version,access)?.origin==LyricsOrigin.IMPORTED || readRecord(file(version))?.optBoolean("preferred",false)==true)) return@synchronized false
@@ -279,7 +290,8 @@ internal class LocalTrackLyrics(private val context:Context) {
                 val out=f.startWrite()
                 try {
                     out.write(bytes)
-                    check(admitted(access,allowed))
+                    if(requireAbsent)check(readOriginal(access,allowed)==null)
+                    check(admitted(access,allowed) && key(uri)==version)
                     f.finishWrite(out)
                 } catch(t:Throwable){f.failWrite(out);throw t}
                 true

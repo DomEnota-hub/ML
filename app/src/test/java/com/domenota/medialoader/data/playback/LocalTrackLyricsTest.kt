@@ -257,4 +257,47 @@ class LocalTrackLyricsTest {
         }finally{audio.delete()}
     }
 
+    @Test fun manualPlainInsertionIsLiteralPreferredAndNeverOverwritesExistingText() {
+        val audio=File.createTempFile("lyrics-manual-",".mp3",context.cacheDir).apply{writeBytes(byteArrayOf(1,2,3))}
+        val a=access(audio);val store=LocalTrackLyrics(context)
+        try {
+            val version=requireNotNull(store.versionKey(a){true})
+            val raw="[00:01]Literal line\r\n\r\nSecond line"
+            assertNull(store.savePlainText(a,version," "){true})
+            assertNull(store.savePlainText(a,version,"bad\u0000text"){true})
+            assertNull(store.savePlainText(a,version,"Revoked"){false})
+            val saved=requireNotNull(store.savePlainText(a,version,raw){true})
+            assertEquals(LyricsOrigin.IMPORTED,saved.origin)
+            assertEquals("[00:01]Literal line\n\nSecond line",saved.plain)
+            assertTrue(saved.timed.isEmpty())
+            assertEquals(saved,LocalTrackLyrics(context).read(a){true})
+            assertNull(store.savePlainText(a,version,"Replacement"){true})
+            val network=NetworkLyricsTarget(version,LyricsTrackSignature("Track","Artist",null,120000))
+            assertNull(store.saveNetwork(a,network,TrackLyrics("Network",emptyList(),LyricsOrigin.LRCLIB)){true})
+            assertEquals(saved,store.read(a){true})
+            val timed=listOf(LyricLine(100,"[00:01]Literal line"),LyricLine(1000,"Second line"))
+            assertEquals(timed,store.saveAlignment(a,version,saved,timed){true}?.timed)
+            assertEquals(saved,store.read(a){true})
+            audio.appendBytes(byteArrayOf(7))
+            assertNull(store.savePlainText(a,version,"Stale"){true})
+            assertNull(store.read(a){true})
+        }finally{
+            synchronized(DuplicatePrivacyGuard.lock){LocalTrackLyrics.clearForPrivacy(context,a.ref.key,a.ref.aliases)}
+            audio.delete()
+        }
+    }
+    @Test fun manualPlainInsertionCannotReplaceSidecarOrPrivateSource() {
+        val audio=File.createTempFile("lyrics-manual-sidecar-",".mp3",context.cacheDir).apply{writeBytes(byteArrayOf(1,2,3))}
+        val sidecar=File(audio.parentFile,audio.nameWithoutExtension+".lrc").apply{writeText("[00:01]Local original")}
+        val a=access(audio);val store=LocalTrackLyrics(context)
+        try {
+            val version=requireNotNull(store.versionKey(a){true})
+            assertEquals(LyricsOrigin.SIDECAR,store.read(a){true}?.origin)
+            assertNull(store.savePlainText(a,version,"Manual replacement"){true})
+            assertEquals("[00:01]Local original",sidecar.readText())
+            assertNull(store.savePlainText(access(audio,private=true),version,"Private"){true})
+            assertEquals("Local original",store.read(a){true}?.plain)
+        }finally{sidecar.delete();audio.delete()}
+    }
+
 }
