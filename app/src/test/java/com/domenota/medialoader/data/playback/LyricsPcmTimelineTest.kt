@@ -14,6 +14,41 @@ class LyricsPcmTimelineTest {
         }
         val changed=PcmTimeline();changed.accept(0,16000,16000)
         assertTrue(runCatching{changed.accept(1000000,44100,44100)}.isFailure)
-        assertTrue(runCatching{PcmTimeline().accept(100000,16000,16000)}.isFailure)
+        assertTrue(runCatching{PcmTimeline().accept(250001,16000,16000)}.isFailure)
+    }
+    @Test fun leadingDelayIsRepresentedOnTheModelClockWithoutAllowingLaterDrift() {
+        val timeline=PcmTimeline()
+        timeline.accept(100000,44100,44100)
+        assertEquals(1600,PcmTimeline.leadingSamples(timeline.playbackPtsUs(100000)))
+        timeline.accept(1100000,44100,44100)
+        val failure=runCatching{timeline.accept(2120000,44100,44100)}.exceptionOrNull() as PcmTimeline.Failure
+        assertEquals(PcmTimeline.Reason.DISCONTINUITY,failure.reason)
+        assertEquals(2100000L,failure.expectedUs)
+        assertEquals(2120000L,failure.actualUs)
+    }
+    @Test fun rawMp3OriginIsRelativeButAmbiguousContainerOffsetsAreRejected() {
+        val raw=PcmTimeline(26000,true)
+        raw.accept(52000,1152,44100)
+        assertEquals(26000L,raw.clockOriginUs())
+        assertEquals(416,PcmTimeline.leadingSamples(raw.playbackPtsUs(52000)))
+        raw.accept(78122,1152,44100)
+        assertEquals(PcmTimeline.Reason.SOURCE_ORIGIN,(runCatching{PcmTimeline(26000,true).accept(0,1152,44100)}.exceptionOrNull() as PcmTimeline.Failure).reason)
+        for(start in listOf(26000L,250001L,-26000L)) {
+            assertEquals(PcmTimeline.Reason.SOURCE_ORIGIN,(runCatching{PcmTimeline(start,false)}.exceptionOrNull() as PcmTimeline.Failure).reason)
+        }
+        assertTrue(runCatching{PcmTimeline(250001,true)}.isFailure)
+    }
+    @Test fun prerollIsClippedByFrameButStillCheckedForContinuity() {
+        val timeline=PcmTimeline();timeline.accept(-26001,1152,44100)
+        val skip=PcmTimeline.skipBeforeZero(-26001,1152,44100)
+        assertEquals(1147,skip)
+        val first=-26001+skip*1000000L/44100
+        assertTrue(first>=0L)
+        assertTrue(first<23L)
+        assertEquals(0,PcmTimeline.leadingSamples(first))
+        timeline.accept(121,1152,44100)
+        assertTrue(runCatching{timeline.accept(40000,1152,44100)}.isFailure)
+        assertEquals(100,PcmTimeline.skipBeforeZero(-100000,100,44100))
+        assertEquals(0,PcmTimeline.skipBeforeZero(1000,100,44100))
     }
 }

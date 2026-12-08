@@ -15,10 +15,18 @@ internal object CurrentLogExplanation {
         "MusicPreview" to "Предпросмотр музыки",
         "RemotePreview" to "Просмотр медиа",
         "PreviewFrame" to "Редактор видео",
-        "MUSIC_REPORT_COMMIT" to "Дубликаты музыки"
+        "MUSIC_REPORT_COMMIT" to "Дубликаты музыки",
+        "LyricsAlignment" to "Синхронизация текста"
     )
     fun group(tag: String): String? = groups[tag]
     private val rules: Map<String, List<Pair<String, String>>> = mapOf(
+        "LyricsAlignment" to listOf(
+            "PCM_SOURCE" to "Получены формат и начальная временная метка аудиопотока.",
+            "PCM_START" to "Начало PCM сопоставлено с нулём воспроизведения; применена измеренная компенсация.",
+            "PCM_TIMELINE_REJECT" to "Временная шкала аудио не прошла проверку. Синхронизация не сохранена.",
+            "ALIGNMENT_STAGE" to "Выполняется этап локальной синхронизации текста.",
+            "ALIGNMENT_FAILED" to "Синхронизация не выполнена; исходный текст не изменён."
+        ),
         "Audio" to listOf(
             "Resume membership preparation failed" to "Не удалось подготовить состав очереди для продолжения прослушивания."
         ),

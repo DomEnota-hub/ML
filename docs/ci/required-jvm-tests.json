@@ -11549,5 +11549,21 @@
   "com.domenota.medialoader.data.playback.LrclibLyricsProviderTest#expandedSearchCancellationPropagatesWithoutAnotherTransportCall": {
     "skipped": false,
     "failed": false
+  },
+  "com.domenota.medialoader.data.playback.LyricsPcmTimelineTest#leadingDelayIsRepresentedOnTheModelClockWithoutAllowingLaterDrift": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.LyricsPcmTimelineTest#rawMp3OriginIsRelativeButAmbiguousContainerOffsetsAreRejected": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.LyricsPcmTimelineTest#prerollIsClippedByFrameButStillCheckedForContinuity": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.core.logging.CurrentLogExplanationTest#lyricsTimelineEventsAreExplainedWithoutExposingMediaIdentifiers": {
+    "skipped": false,
+    "failed": false
   }
 }

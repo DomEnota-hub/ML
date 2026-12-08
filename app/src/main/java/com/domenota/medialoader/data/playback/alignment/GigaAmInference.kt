@@ -15,6 +15,8 @@ import java.nio.ByteOrder
 import java.nio.LongBuffer
 import java.security.MessageDigest
 
+internal class AlignmentMemoryUnavailable : IllegalStateException("Недостаточно свободной памяти для GigaAM")
+
 /** No network, native objects are scoped to a single explicit operation. */
 internal object GigaAmInference {
     suspend fun align(context:Context,uri:Uri,lines:List<String>,allowed:()->Boolean,
@@ -23,7 +25,8 @@ internal object GigaAmInference {
         fun check(){coroutine.ensureActive();check(allowed()){ "Трек изменился или доступ отозван" }}
         check()
         val memory=ActivityManager.MemoryInfo().also{context.getSystemService(ActivityManager::class.java).getMemoryInfo(it)}
-        require(!memory.lowMemory && memory.availMem>=900L*1024*1024){"Недостаточно свободной памяти для GigaAM"}
+        if(memory.lowMemory || memory.availMem<900L*1024*1024)throw AlignmentMemoryUnavailable()
+        progress("Проверка модели",null)
         return GigaAmModelStore(context).withModel { model->
             check();progress("Декодирование аудио",null)
             val pcm=LyricsAudioDecoder.decode(context,uri,::check)
@@ -34,11 +37,13 @@ internal object GigaAmInference {
             val window=FloatArray(320).also(bytes::get);val mel=FloatArray(161*64).also(bytes::get)
             val features=GigaAmFeatures(window,mel)
             val emissions=ArrayList<FloatArray>()
+            progress("Подготовка нейросети",null)
             val environment=OrtEnvironment.getEnvironment()
             OrtSession.SessionOptions().use { options->
                 options.setIntraOpNumThreads(2);options.setInterOpNumThreads(1)
                 options.setCPUArenaAllocator(false);options.setMemoryPatternOptimization(false)
                 environment.createSession(model.path,options).use { session->
+                    progress("Анализ аудио",0)
                     var start=0
                     while(start<pcm.size) {
                         check();val end=minOf(start+320000,pcm.size)

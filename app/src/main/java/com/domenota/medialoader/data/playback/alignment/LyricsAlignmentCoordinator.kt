@@ -3,6 +3,7 @@ package com.domenota.medialoader.data.playback.alignment
 import android.content.Context
 import android.net.Uri
 import android.util.AtomicFile
+import com.domenota.medialoader.core.logging.AppLog
 import com.domenota.medialoader.data.playback.*
 import com.domenota.medialoader.data.tasks.*
 import java.io.File
@@ -17,7 +18,7 @@ import org.json.JSONObject
  * the bounded computation. No raw PCM, text, URI or native session is checkpointed. */
 internal object LyricsAlignmentCoordinator {
     data class State(val version:String?=null,val running:Boolean=false,val message:String?=null,val serial:Long=0,
-        val completedTextHash:String?=null)
+        val completedTextHash:String?=null,val percent:Int?=null,val terminalStatus:TaskStatus?=null)
     private data class Request(val version:String,val text:String,val token:TaskCorrelation)
     private val mutable=MutableStateFlow(State())
     val state=mutable.asStateFlow()
@@ -129,7 +130,7 @@ internal object LyricsAlignmentCoordinator {
         if(job!=null)return
         checkpoint().delete();pending=null;supplied=null;executionToken=null;notificationTaskId=null
         report(r).report(TaskStatus.FAILED,errors=1,details=details(r,failure=TaskFailureClassifier.from(error)))
-        mutable.value=State(r.version,false,"Не удалось запустить фоновую синхронизацию",mutable.value.serial+1)
+        mutable.value=State(r.version,false,"Не удалось запустить фоновую синхронизацию",mutable.value.serial+1,terminalStatus=TaskStatus.FAILED)
     }
     @Synchronized fun serviceStopped(token:String) {
         val r=pending?.takeIf{executionToken==token} ?: return
@@ -144,6 +145,8 @@ internal object LyricsAlignmentCoordinator {
         var recovered=supplied==null
         var status=TaskStatus.FAILED;var failure:TaskFailure?=null;var outcomes=TaskOutcomes(failed=1)
         var resultMessage="Не удалось синхронизировать текст"
+        var phase="Подготовка синхронизации"
+        AppLog.i("LyricsAlignment","ALIGNMENT_STAGE · phase=$phase")
         try {
             BackgroundMediaWork.setBusy("lyrics-alignment",true)
             fun checkRunning(){coroutine.ensureActive();if(cancelled||!ExperimentalLyricsAccess.allowed(app))throw CancellationException("Cancelled")}
@@ -162,9 +165,10 @@ internal object LyricsAlignmentCoordinator {
             if(original.timed.isNotEmpty()) {
                 status=TaskStatus.COMPLETE;outcomes=TaskOutcomes(cached=1);resultMessage="Используется сохранённая синхронизация"
             }else{
-                fun progress(phase:String,percent:Int?) {
+                fun progress(nextPhase:String,percent:Int?) {
                     checkRunning();check(current())
-                    mutable.value=State(r.version,true,phase,mutable.value.serial)
+                    if(phase!=nextPhase){phase=nextPhase;AppLog.i("LyricsAlignment","ALIGNMENT_STAGE · phase=$phase")}
+                    mutable.value=State(r.version,true,phase,mutable.value.serial,percent=percent)
                     service.show(token,phase,percent)
                     reporter.report(percent=percent,stage=if(phase=="Проверка синхронизации")TaskStage.VERIFYING else TaskStage.PROCESSING,
                         details=details(r,recovered),commands=setOf(TaskCommand.CANCEL),onCommand={if(it==TaskCommand.CANCEL)cancel(r.token.value)})
@@ -187,8 +191,23 @@ internal object LyricsAlignmentCoordinator {
         }catch(cancel:CancellationException){
             status=if(cancelled||!ExperimentalLyricsAccess.allowed(app))TaskStatus.CANCELLED else TaskStatus.PAUSED
             outcomes=TaskOutcomes();resultMessage=if(status==TaskStatus.CANCELLED)"Синхронизация отменена" else "Синхронизация прервана"
-        }catch(oom:OutOfMemoryError){failure=TaskFailure.DECODE;resultMessage="Недостаточно памяти для синхронизации. Обычный текст сохранён"}
-        catch(error:Exception){failure=TaskFailureClassifier.from(error);resultMessage=error.message?:resultMessage}
+        }catch(oom:OutOfMemoryError){failure=TaskFailure.DECODE;resultMessage="Недостаточно памяти для синхронизации"}
+        catch(error:AlignmentMemoryUnavailable){failure=TaskFailure.DECODE;resultMessage="Недостаточно свободной памяти для GigaAM"}
+        catch(error:PcmTimeline.Failure){failure=TaskFailure.DECODE;resultMessage=error.message?:"Ошибка временной шкалы аудио"}
+        catch(error:Exception){
+            val classified=TaskFailureClassifier.from(error)
+            failure=if(classified==TaskFailure.UNKNOWN && phase=="Декодирование аудио")TaskFailure.DECODE else classified
+            resultMessage=when {
+                failure==TaskFailure.PERMISSION->"Доступ к композиции отозван"
+                phase=="Декодирование аудио"->"Не удалось декодировать аудио"
+                phase=="Проверка модели"->"Не удалось проверить модель GigaAM"
+                phase=="Подготовка нейросети"->"Не удалось подготовить нейросеть"
+                phase=="Анализ аудио"->"Не удалось проанализировать аудио"
+                phase=="Проверка синхронизации"->"Не удалось проверить синхронизацию"
+                phase=="Сохранение синхронизации"->"Не удалось сохранить результат"
+                else->"Не удалось подготовить синхронизацию"
+            }
+        }
         finally {
             withContext(NonCancellable) {
                 BackgroundMediaWork.setBusy("lyrics-alignment",false)
@@ -201,10 +220,11 @@ internal object LyricsAlignmentCoordinator {
                     if(status.terminal){checkpoint().delete();pending=null;notificationTaskId=null}
                     if(status==TaskStatus.PAUSED)paused(r)
                     else {
+                        if(status==TaskStatus.FAILED)AppLog.w("LyricsAlignment","ALIGNMENT_FAILED · phase=$phase · reason=${failure?.name?:TaskFailure.UNKNOWN.name}")
                         reporter.report(status,files=if(status==TaskStatus.COMPLETE||status==TaskStatus.PARTIAL)countProgress(1,1)else null,
                             errors=if(status==TaskStatus.FAILED)1 else 0,details=details(r,recovered,outcomes,failure))
                         mutable.value=State(r.version,false,resultMessage,mutable.value.serial+1,
-                            completedTextHash=if(status==TaskStatus.COMPLETE)r.text else null)
+                            completedTextHash=if(status==TaskStatus.COMPLETE)r.text else null,terminalStatus=status)
                     }
                 }
                 TaskHistoryStore.persistCurrent(TaskCenter.registry)

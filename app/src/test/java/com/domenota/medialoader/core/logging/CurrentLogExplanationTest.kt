@@ -23,6 +23,16 @@ class CurrentLogExplanationTest {
         assertTrue(LogDisplay.readable(entry("DuplicateScanMetrics", "gallery coverage=20 cached=10 computed=8 failed=2")).contains("В кеше: 10"))
     }
 
+    @Test fun lyricsTimelineEventsAreExplainedWithoutExposingMediaIdentifiers() {
+        val source=entry("LyricsAlignment","PCM_SOURCE · mime=audio/mpeg · sourceStartUs=26000 · id=private")
+        assertEquals("Синхронизация текста",LogDisplay.groupName(source))
+        assertTrue(LogDisplay.readable(source).contains("начальная временная метка"))
+        val rejected=entry("LyricsAlignment","PCM_TIMELINE_REJECT · reason=DISCONTINUITY · actualUs=2000 · expectedUs=0 · id=private")
+        assertTrue(LogDisplay.readable(rejected).contains("не прошла проверку"))
+        assertFalse(LogDisplay.readable(rejected).contains("private"))
+        assertTrue(LogDisplay.readable(entry("LyricsAlignment","PCM_START · leadingSamples=416")).contains("компенсация"))
+        assertTrue(LogDisplay.readable(entry("LyricsAlignment","ALIGNMENT_FAILED · phase=Декодирование аудио")).contains("исходный текст не изменён"))
+    }
     @Test fun additionalSourceFamiliesPreserveSemanticsAndNumericFields() {
         val wallpaper = entry("GalleryWallpaper", "Wallpaper prepared · source=IMAGE · bytes=2048 · id=private")
         assertTrue(LogDisplay.readable(wallpaper).contains("2048"))
