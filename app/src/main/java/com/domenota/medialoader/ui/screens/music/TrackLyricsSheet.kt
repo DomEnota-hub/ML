@@ -478,11 +478,13 @@ internal fun TrackLyricsSheet(
             else manual?:LyricTiming.seed(requireNotNull(data))
         }
         val expected=manualTiming
+        val editorArchiveRevision=remember(key){com.domenota.medialoader.data.archive.SimpleArchiveStore.revision()}
         val verifiedAccess=access
         val version=loadedVersion
         LyricsTimingEditor(player=player,positionMs=positionMs,durationMs=durationMs,initial=seed,busy=busy,
             title=player.currentMediaItem?.mediaMetadata?.title?.toString().orEmpty(),
             allowed={alive.get()&&currentMedia()!=null&&key===latestKey&&verifiedAccess!=null&&
+                com.domenota.medialoader.data.archive.SimpleArchiveStore.revisionCurrent(editorArchiveRevision)&&
                 runCatching{verifiedAccess.requireCurrent(context)}.isSuccess},
             loadWave={ 
                 val verified=authorize();val job=currentCoroutineContext()[Job]
@@ -493,7 +495,11 @@ internal fun TrackLyricsSheet(
                     val uri=requireNotNull(verified.ref.item.savedUri)
                     if(!allowed()||!gate.allowsLyricsRef(context,verified.ref)||store.versionKey(verified,allowed)!=version)floatArrayOf()
                     else {
-                        val peaks=com.domenota.medialoader.ui.components.loadAudioWaveform(context,android.net.Uri.parse(uri))
+                        // A fine editor needs more than the ordinary 256-bin preview. Keep the fine wave in RAM only.
+                        val count=(durationMs/50).toInt().coerceIn(256,12000)
+                        val peaks=com.domenota.medialoader.data.playback.WaveformDecodeGate.shared.decode {
+                            com.domenota.medialoader.ui.components.decodeAudioPeaks(context,android.net.Uri.parse(uri),count)
+                        }
                         if(allowed()&&gate.current(context,repo)&&gate.currentFast(context,repo,uri)&&store.versionKey(verified,allowed)==version)peaks else floatArrayOf()
                     }
                 }
@@ -503,11 +509,11 @@ internal fun TrackLyricsSheet(
                     busy=true;message=null
                     scope.launch {
                         try{
-                            val revision=com.domenota.medialoader.data.archive.SimpleArchiveStore.revision()
+                            val revision=editorArchiveRevision
                             val verified=authorize();val job=currentCoroutineContext()[Job]
                             val saved=withContext(Dispatchers.IO){store.saveManualTiming(verified,version,base,expected,rows,durationMs){
                                 alive.get()&&job?.isActive!=false&&com.domenota.medialoader.data.archive.SimpleArchiveStore.revisionCurrent(revision)}}
-                            if(key===latestKey&&currentMedia()!=null){if(saved){manualTiming=rows;correction=0;timingOpen=false}
+                            if(key===latestKey&&currentMedia()!=null){if(saved){manualTiming=rows?.map{if(it.status==LyricTimingStatus.AI)it.copy(status=LyricTimingStatus.MANUAL) else it};correction=0;timingOpen=false}
                                 else message="Текст изменился или не удалось сохранить интервалы"}
                         }catch(cancelled:CancellationException){throw cancelled}
                         catch(_:Exception){if(key===latestKey)message="Не удалось сохранить интервалы"}
@@ -570,7 +576,7 @@ internal fun TrackLyricsSheet(
                         item {
                             LyricsSettingsGroup {
                                 if(lyrics!=null && loadedVersion!=null){
-                                    LyricsSettingsAction(Icons.Rounded.Edit,"Редактировать текст",{editBase=lyrics;changes=emptyMap();selectedLine=-1;editing=true},enabled=!busy && manualTiming==null)
+                                    LyricsSettingsAction(Icons.Rounded.Edit,"Редактировать текст",{editBase=lyrics;changes=emptyMap();selectedLine=-1;editing=true},enabled=!busy && timingReady && manualTiming==null)
                                     HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant,modifier=Modifier.padding(start=50.dp,end=14.dp))
                                     LyricsSettingsAction(Icons.Rounded.Settings,"Настроить синхронизацию",{message=null;timingOpen=true},enabled=!busy && timingReady && seekAvailable && durationMs>0 && !alignmentState.running)
                                     HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant,modifier=Modifier.padding(start=50.dp,end=14.dp))

@@ -218,4 +218,30 @@ class MusicPlayerControlsTest {
             assertEquals(1, eq); assertEquals(1, queue); assertEquals(1, favorite)
         } finally { player.release() }
     }
+
+    @Test fun intervalEditorShowsActualRowsAndSavesIndependentBounds() {
+        val player=ExoPlayer.Builder(compose.activity).build()
+        val rows=listOf(
+            com.domenota.medialoader.data.playback.LyricTimingRow("Первая настоящая строка",100L,900L,
+                com.domenota.medialoader.data.playback.LyricTimingStatus.MANUAL),
+            com.domenota.medialoader.data.playback.LyricTimingRow("Вторая настоящая строка",2000L,3000L,
+                com.domenota.medialoader.data.playback.LyricTimingStatus.DRAFT))
+        var saved:List<com.domenota.medialoader.data.playback.LyricTimingRow>?=null
+        try{
+            compose.setContent{MaterialTheme{
+                com.domenota.medialoader.ui.screens.music.LyricsTimingEditor(player,0,10000,rows,false,"Композиция",
+                    allowed={true},loadWave={FloatArray(200){.4f}},onClose={},message=null,onSave={saved=it})
+            }}
+            compose.onNodeWithTag("timing-selected-text").assertTextEquals("Вторая настоящая строка")
+            compose.onNodeWithTag("timing-rows").assertExists()
+            compose.onNodeWithText("Подтвердить").assertIsDisplayed().performClick()
+            compose.onNodeWithTag("timing-save").assertIsDisplayed().performClick()
+            compose.runOnIdle{
+                assertEquals(rows[0],saved?.get(0))
+                assertEquals(2000L,saved?.get(1)?.startMs)
+                assertEquals(3000L,saved?.get(1)?.endMs)
+                assertTrue(saved?.get(1)?.confirmed==true)
+            }
+        }finally{player.release()}
+    }
 }

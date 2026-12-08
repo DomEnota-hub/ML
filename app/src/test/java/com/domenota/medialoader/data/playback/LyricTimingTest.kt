@@ -18,7 +18,7 @@ class LyricTimingTest {
         val rows=listOf(LyricTimingRow("Первая строка"),r("Припев",700,1000),LyricTimingRow("Припев",8000,status=LyricTimingStatus.SOURCE))
         assertTrue(LyricTiming.valid(rows,10000))
         val display=LyricTiming.display(base,rows)
-        assertEquals(3,display.timingRows?.size);assertNull(display.seek(0,0,10000));assertEquals(-1,display.active(8500))
+        assertEquals(3,display.timingRows?.size);assertNull(display.seek(0,0,10000));assertEquals(2,display.active(8500))
     }
     @Test fun shiftsPreserveLengthAndRejectOverlapOrOutOfRange() {
         val rows=listOf(r("Первая строка",100,500),r("Припев",700,1000))
@@ -33,5 +33,14 @@ class LyricTimingTest {
         assertFalse(LyricTiming.sameWords(base,rows.dropLast(1)))
         assertFalse(LyricTiming.valid(listOf(r("Первая",200,100)),1000))
         assertFalse(LyricTiming.valid(listOf(r("Первая",100,400),r("строка",300,500)),1000))
+    }
+
+    @Test fun mergeKeepsClearedManualRowsAndDoesNotOverlapConfirmedIntervals() {
+        val manual=listOf(r("Первая строка",100,900),LyricTimingRow("Припев",status=LyricTimingStatus.DRAFT),LyricTimingRow("Припев"))
+        val ai=listOf(r("Первая строка",200,500),r("Припев",1000,1500),r("Припев",800,1200))
+        assertEquals(manual,LyricTiming.merge(manual,ai,10000))
+        val good=ai.toMutableList().apply{this[2]=r("Припев",5000,6000)}
+        val merged=LyricTiming.merge(manual,good,10000)
+        assertEquals(manual.take(2),merged.take(2));assertEquals(LyricTimingStatus.DRAFT,merged[2].status)
     }
 }

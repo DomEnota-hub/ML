@@ -25,7 +25,7 @@ internal data class TrackLyrics(val plain: String, val timed: List<LyricLine>, v
         return if(index>=0 && timed[index].endMs?.let{position>=it}==true)-1 else index
     }
     fun seek(index: Int, correctionMs: Long, durationMs: Long): Long? =
-        (if(timingRows!=null)timingRows.getOrNull(index)?.takeIf{it.confirmed}?.startMs else timed.getOrNull(index)?.atMs)
+        (if(timingRows!=null)timingRows.getOrNull(index)?.takeIf{it.confirmed||it.status==LyricTimingStatus.SOURCE}?.startMs else timed.getOrNull(index)?.atMs)
             ?.let { (it - correctionMs.coerceIn(-60000,60000)).coerceAtLeast(0) }
             ?.takeIf { durationMs > 0 && it <= durationMs }
 }

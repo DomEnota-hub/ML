@@ -32,8 +32,16 @@ internal object LyricTiming {
         }
         return true
     }
-    fun active(rows:List<LyricTimingRow>,position:Long):Int =
-        rows.indexOfFirst{it.confirmed && position>=requireNotNull(it.startMs) && position<requireNotNull(it.endMs)}
+    fun active(rows:List<LyricTimingRow>,position:Long):Int {
+        val explicit=rows.indexOfFirst{it.confirmed && position>=requireNotNull(it.startMs) && position<requireNotNull(it.endMs)}
+        if(explicit>=0)return explicit
+        // Untouched imported onset-only LRC retains its old behavior. An explicit
+        // interval ending before the playhead never gets extended across a gap.
+        val latest=rows.indices.filter{rows[it].startMs?.let{s->s<=position}==true}
+            .maxWithOrNull(compareBy<Int>{rows[it].startMs}.thenBy{it})?:return -1
+        val row=rows[latest]
+        return if(row.status==LyricTimingStatus.SOURCE && (row.endMs==null || position<row.endMs))latest else -1
+    }
 
     fun shift(rows:List<LyricTimingRow>,indices:IntRange,delta:Long,duration:Long):List<LyricTimingRow>? {
         if(delta !in -86400000..86400000)return null
@@ -44,7 +52,8 @@ internal object LyricTiming {
     }
     fun display(base:TrackLyrics,rows:List<LyricTimingRow>):TrackLyrics =
         base.copy(plain=rows.joinToString("\n"){it.text},
-            timed=rows.filter{it.confirmed}.map{LyricLine(requireNotNull(it.startMs),it.text,it.endMs)},
+            timed=rows.filter{it.confirmed || it.status==LyricTimingStatus.SOURCE&&it.startMs!=null}
+                .map{LyricLine(requireNotNull(it.startMs),it.text,it.endMs)}.sortedBy{it.atMs},
             timingRows=rows)
 
     // Line layout can change, but never silently add/remove words from the source.
@@ -60,6 +69,8 @@ internal object LyricTiming {
         for(i in manual.indices) {
             val m=manual[i];val a=ai[i]
             if(m.status!=LyricTimingStatus.UNSET || a.startMs==null || a.endMs==null)continue
+            if(result.take(i).any{it.confirmed && requireNotNull(it.endMs)>a.startMs} ||
+                result.drop(i+1).any{it.confirmed && requireNotNull(it.startMs)<a.endMs})continue
             val candidate=result.mapIndexed{j,r->if(i==j)a.copy(status=LyricTimingStatus.DRAFT) else r}
             if(valid(candidate,duration))result=candidate
         }

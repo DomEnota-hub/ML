@@ -6478,6 +6478,10 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.data.playback.LyricTimingTest#mergeKeepsClearedManualRowsAndDoesNotOverlapConfirmedIntervals": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.data.playback.LyricTimingTest#partialRowsStayVisibleAndNeverInventTiming": {
     "skipped": false,
     "failed": false
@@ -10135,6 +10139,10 @@
     "failed": false
   },
   "com.domenota.medialoader.ui.screens.MusicPlayerControlsTest#bookmarksUseHeaderToggleAndCloseOnTrackChange": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.screens.MusicPlayerControlsTest#intervalEditorShowsActualRowsAndSavesIndependentBounds": {
     "skipped": false,
     "failed": false
   },

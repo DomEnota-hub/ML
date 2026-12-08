@@ -200,6 +200,7 @@ internal class LocalTrackLyrics(private val context:Context) {
         val saved=synchronized(DuplicatePrivacyGuard.lock){
             if(!admitted(access,allowed)||versionKey(access,allowed)!=version||read(access,allowed)!=base)return@synchronized false
             val existing=readRecord(file(version))
+            if(existing==null && (file(version).exists()||File(file(version).path+".bak").exists()))return@synchronized false
             val current=runCatching{manualRows(version,access,base,existing)}.getOrElse{return@synchronized false}
             if(current!=expected)return@synchronized false
             if(existing!=null && !runCatching{existing.getInt("schema")==2 && existing.getString("key")==version &&
@@ -208,7 +209,8 @@ internal class LocalTrackLyrics(private val context:Context) {
                 .put("plain","").put("timed",JSONArray()).put("alignmentOnly",true)
             if(rows==null)o.remove("manualTiming") else o.put("manualTiming",JSONObject().put("base",fingerprint(base))
                 .put("duration",duration).put("rows",JSONArray().apply{rows.forEach{r->put(JSONArray().put(r.text)
-                    .put(r.startMs?:JSONObject.NULL).put(r.endMs?:JSONObject.NULL).put(r.status.name))}}))
+                    .put(r.startMs?:JSONObject.NULL).put(r.endMs?:JSONObject.NULL)
+                    .put(if(r.status==LyricTimingStatus.AI)LyricTimingStatus.MANUAL.name else r.status.name))}}))
             val keys=aliases(access);if(keys.size !in 1..256)return@synchronized false
             o.put("aliases",JSONArray(keys.sorted()))
             val bytes=o.toString().toByteArray(Charsets.UTF_8);if(bytes.size>2*LyricsParser.MAX_BYTES)return@synchronized false
@@ -254,6 +256,7 @@ internal class LocalTrackLyrics(private val context:Context) {
         return synchronized(DuplicatePrivacyGuard.lock){
             if(!admitted(access,allowed)||versionKey(access,allowed)!=version||read(access,allowed)!=base)return@synchronized false
             val previous=readRecord(file(version))
+            if(previous==null && (file(version).exists()||File(file(version).path+".bak").exists()))return@synchronized false
             if(previous!=null && !runCatching{previous.getInt("schema")==2&&previous.getString("key")==version&&
                 recordAliases(previous).any(aliases(access)::contains)}.getOrDefault(false))return@synchronized false
             val o=previous?:JSONObject().put("schema",2).put("key",version).put("origin","LRCLIB").put("preferred",false)

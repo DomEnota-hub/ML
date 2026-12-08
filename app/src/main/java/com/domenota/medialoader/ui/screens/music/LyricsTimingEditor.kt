@@ -80,6 +80,7 @@ internal fun LyricsTimingEditor(player:Player,positionMs:Long,durationMs:Long,in
         val v=if(start)value.coerceIn(0,durationMs-1) else value.coerceIn(1,durationMs)
         update(if(start)r.copy(startMs=v,status=LyricTimingStatus.DRAFT) else r.copy(endMs=v,status=LyricTimingStatus.DRAFT));edgeStart=start}
     fun confirm():Boolean {
+        if(!usable())return false
         val r=rows.getOrNull(selected)?:return false
         val next=rows.mapIndexed{i,item->if(i==selected)r.copy(status=LyricTimingStatus.MANUAL) else item}
         if(!LyricTiming.valid(next,durationMs)){notice="Проверьте границы и пересечение строк";return false}
@@ -108,9 +109,9 @@ internal fun LyricsTimingEditor(player:Player,positionMs:Long,durationMs:Long,in
     LaunchedEffect(positionMs,dragging,zoom){
         if(!dragging)scrub=positionMs.coerceIn(0,durationMs.coerceAtLeast(0))
         val span=(durationMs/zoom).coerceAtLeast(1)
-        if(playing&&positionMs !in (center-span/2)..(center+span/2))center=positionMs
+        if(!dragging&&playing&&positionMs !in (center-span/2)..(center+span/2))center=positionMs
         val r=rows.getOrNull(selected)
-        if(loop&&playing&&r?.startMs!=null&&r.endMs!=null&&r.endMs>r.startMs&&positionMs>=r.endMs)seek(r.startMs)
+        if(!dragging&&loop&&playing&&r?.startMs!=null&&r.endMs!=null&&r.endMs>r.startMs&&positionMs>=r.endMs)seek(r.startMs)
     }
     val span=(durationMs/zoom).coerceAtLeast(1)
     val left=(center-span/2).coerceIn(0,(durationMs-span).coerceAtLeast(0))
@@ -128,7 +129,7 @@ internal fun LyricsTimingEditor(player:Player,positionMs:Long,durationMs:Long,in
                 Text("${rows.count{it.confirmed}}/${rows.size}",color=accent,style=MaterialTheme.typography.titleLarge)
             }
             LinearProgressIndicator(progress={rows.count{it.confirmed}.toFloat()/rows.size.coerceAtLeast(1)},modifier=Modifier.fillMaxWidth().height(3.dp),color=accent)
-            Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+            FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)){
                 FilterChip(!realtime,{realtime=false},label={Text("Точная настройка")})
                 FilterChip(realtime,{realtime=true;loop=false},label={Text("В реальном времени")})
             }
@@ -167,11 +168,11 @@ internal fun LyricsTimingEditor(player:Player,positionMs:Long,durationMs:Long,in
                             val a=x(r.startMs).coerceIn(0f,size.width);val b=x(r.endMs).coerceIn(0f,size.width)
                             if(b>a)drawRect(accent.copy(alpha=.18f),Offset(a,0f),Size(b-a,size.height))
                         }}
-                        if(wave.isNotEmpty())for(i in wave.indices){
+                        if(wave.isNotEmpty())for(i in ((left*wave.size/durationMs.coerceAtLeast(1)).toInt().coerceIn(0,wave.lastIndex))..((right*wave.size/durationMs.coerceAtLeast(1)).toInt().coerceIn(0,wave.lastIndex))){
                             val time=i.toLong()*durationMs/wave.size;val px=x(time)
                             if(px in 0f..size.width){
                                 val h=wave[i].coerceIn(0f,1f)*size.height*.45f
-                                drawLine(if(row?.startMs?.let{time>=it}==true&&row.endMs?.let{time<it}==true)accent else colors.onSurfaceVariant,
+                                drawLine(if(row?.startMs?.let{time>=it}==true&&row?.endMs?.let{time<it}==true)accent else colors.onSurfaceVariant,
                                     Offset(px,size.height/2-h),Offset(px,size.height/2+h),strokeWidth=2.dp.toPx())
                             }
                         }
@@ -189,7 +190,8 @@ internal fun LyricsTimingEditor(player:Player,positionMs:Long,durationMs:Long,in
                     if(realtime){
                         Button(onClick={
                             val r=rows.getOrNull(selected)?:return@Button
-                            if(edgeStart){mark(true,player.currentPosition);edgeStart=false}
+                            if(!usable())return@Button
+                            if(edgeStart){update(r.copy(startMs=player.currentPosition.coerceIn(0,durationMs-1),endMs=null,status=LyricTimingStatus.DRAFT));edgeStart=false}
                             else {
                                 val candidate=r.copy(endMs=player.currentPosition,status=LyricTimingStatus.MANUAL)
                                 val next=rows.mapIndexed{i,item->if(i==selected)candidate else item}
@@ -272,7 +274,7 @@ internal fun LyricsTimingEditor(player:Player,positionMs:Long,durationMs:Long,in
                 if(!realtime)TextButton(onClick={if(confirm())nextLine()},enabled=!busy&&row?.startMs!=null&&row.endMs!=null){Text("Подтвердить")}
             }
             (notice?:message)?.let{Text(it,color=colors.error,style=MaterialTheme.typography.bodySmall)}
-            Button(onClick={onSave(rows)},enabled=!busy&&valid,modifier=Modifier.fillMaxWidth().padding(bottom=6.dp).testTag("timing-save"),
+            Button(onClick={if(usable())onSave(rows)},enabled=!busy&&valid,modifier=Modifier.fillMaxWidth().padding(bottom=6.dp).testTag("timing-save"),
                 colors=ButtonDefaults.buttonColors(containerColor=accent,contentColor=colors.onPrimary)){
                 Text(if(busy)"Сохранение…" else "Сохранить синхронизацию")
             }
@@ -282,7 +284,7 @@ internal fun LyricsTimingEditor(player:Player,positionMs:Long,durationMs:Long,in
             dismissButton={TextButton(onClick={closeConfirm=false}){Text("Продолжить")}})
         if(restoreConfirm)AlertDialog(onDismissRequest={restoreConfirm=false},title={Text("Удалить ручную синхронизацию?")},
             text={Text("Исходный текст и прежние AI/LRC метки сохранятся.")},
-            confirmButton={TextButton(onClick={restoreConfirm=false;onSave(null)}){Text("Удалить")}},
+            confirmButton={TextButton(onClick={restoreConfirm=false;if(usable())onSave(null)}){Text("Удалить")}},
             dismissButton={TextButton(onClick={restoreConfirm=false}){Text("Отмена")}})
         if(splitOpen&&row!=null){
             val positions=row.text.indices.filter{row.text[it]==' '&&it>0&&it<row.text.lastIndex&&row.text[it-1]!=' '&&row.text[it+1]!=' '}

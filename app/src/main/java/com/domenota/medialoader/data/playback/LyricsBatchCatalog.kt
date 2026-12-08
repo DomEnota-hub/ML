@@ -33,7 +33,8 @@ internal class LyricsBatchCatalog private constructor(
         private fun permissionSignature(context:Context)=PhoneMediaLibrary.permissions(AppMode.MUSIC).map{
             ContextCompat.checkSelfPermission(context,it)==PackageManager.PERMISSION_GRANTED
         }
-        suspend fun read(app:Context,targetUri:String?=null,continueWork:()->Boolean):LyricsBatchCatalog {
+        suspend fun read(app:Context,continueWork:()->Boolean):LyricsBatchCatalog = read(app,null,continueWork)
+        suspend fun read(app:Context,targetUri:String?,continueWork:()->Boolean):LyricsBatchCatalog {
             val repo=MediaRepository.get(app)
             val gate=WaveformAdmission.read(app,repo)
             val epoch=DuplicatePrivacyGuard.generation(app)
@@ -46,7 +47,6 @@ internal class LyricsBatchCatalog private constructor(
                 if(!continueWork())error("Stopped")
                 if(row.mediaType!=MediaType.AUDIO||row.state!=DownloadState.COMPLETED||row.hidden||row.isPrivate)continue
                 val uri=row.savedUri ?:continue
-                if(targetUri!=null && uri!=targetUri)continue
                 val aliases=PublicMediaIdentity.capture(app,uri)+row.id
                 val ref=LibraryMediaRef(row.id,aliases,row,row.id)
                 if(gate.allowsLyricsRef(app,ref))appRefs.add(ref)
@@ -59,7 +59,6 @@ internal class LyricsBatchCatalog private constructor(
                 currentCoroutineContext().ensureActive()
                 if(!continueWork())error("Stopped")
                 val uri=row.savedUri ?: continue
-                if(targetUri!=null && uri!=targetUri)continue
                 val aliases=phone.identities[uri].orEmpty()+row.id
                 val ref=LibraryMediaRef(row.id,aliases,row,null)
                 if(gate.allowsLyricsRef(app,ref))phoneRefs.add(ref)
@@ -72,6 +71,8 @@ internal class LyricsBatchCatalog private constructor(
                 if(!gate.allowsLyricsRef(app,ref))continue
                 val access=AudioBookmarkAdmission(ref,epoch)
                 val uri=ref.item.savedUri ?: continue
+                // Preserve the full public/physical merge and admission; only skip unrelated version probes.
+                if(targetUri!=null && uri!=targetUri)continue
                 val key=store.versionKey(access){continueWork()&&gate.currentFast(app,repo,uri)&&permissions==permissionSignature(app)}
                 if(key!=null)entries.putIfAbsent(key,access)
             }
