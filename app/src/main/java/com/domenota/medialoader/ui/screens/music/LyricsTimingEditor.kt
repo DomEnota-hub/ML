@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
@@ -55,6 +56,7 @@ internal fun LyricsTimingEditor(player:Player,positionMs:Long,durationMs:Long,in
     onClose:()->Unit,message:String?,onSave:(List<LyricTimingRow>?)->Unit) {
     val accent=musicPlaybackAccent;val colors=MaterialTheme.colorScheme
     val currentAllowed by rememberUpdatedState(allowed)
+    val currentBusy by rememberUpdatedState(busy)
     val currentClose by rememberUpdatedState(onClose)
     var rows by remember{mutableStateOf(initial)}
     var selected by remember{mutableIntStateOf(initial.indexOfFirst{!it.confirmed}.coerceAtLeast(0))}
@@ -67,6 +69,7 @@ internal fun LyricsTimingEditor(player:Player,positionMs:Long,durationMs:Long,in
     var dragging by remember{mutableStateOf(false)}
     var dragSnapshot by remember{mutableStateOf<List<LyricTimingRow>?>(null)}
     var peaks by remember{mutableStateOf(FloatArray(0))}
+    var waveLoading by remember{mutableStateOf(true)}
     var playing by remember{mutableStateOf(player.isPlaying)}
     var speed by remember{mutableFloatStateOf(player.playbackParameters.speed)}
     var undo by remember{mutableStateOf<List<List<LyricTimingRow>>>(emptyList())}
@@ -79,7 +82,7 @@ internal fun LyricsTimingEditor(player:Player,positionMs:Long,durationMs:Long,in
     val list=rememberLazyListState()
     val row=rows.getOrNull(selected)
     val valid=LyricTiming.valid(rows,durationMs)
-    fun usable()=!busy&&currentAllowed()
+    fun usable()=!currentBusy&&currentAllowed()
     fun seek(value:Long){if(usable()&&player.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM))
         player.seekTo(value.coerceIn(0,(durationMs-1).coerceAtLeast(0)))}
     fun change(next:List<LyricTimingRow>){if(!usable()||next==rows)return;if(!dragging)undo=(undo+listOf(rows)).takeLast(40);redo=emptyList();rows=next
@@ -101,7 +104,7 @@ internal fun LyricsTimingEditor(player:Player,positionMs:Long,durationMs:Long,in
     fun nextLine(){if(selected<rows.lastIndex){selected++;edgeStart=true;loop=false;rows[selected].startMs?.let{center=it}}}
     fun close(){if(busy)return;if(rows!=initial)closeConfirm=true else currentClose()}
     LaunchedEffect(Unit){
-        try{val wave=loadWave{preview->if(currentAllowed())peaks=preview};if(currentAllowed()&&wave.isNotEmpty())peaks=wave}catch(c:CancellationException){throw c}catch(_:Exception){}
+        try{val wave=loadWave{preview->if(currentAllowed())peaks=preview};if(currentAllowed()&&wave.isNotEmpty())peaks=wave}catch(c:CancellationException){throw c}catch(_:Exception){}finally{waveLoading=false}
     }
     DisposableEffect(player){
         val original=player.playbackParameters
@@ -130,7 +133,11 @@ internal fun LyricsTimingEditor(player:Player,positionMs:Long,durationMs:Long,in
     val right=left+span
     EditorWindow(onDismissRequest=::close){
         Surface(Modifier.fillMaxSize(),color=colors.surface){
+        BoxWithConstraints(Modifier.fillMaxSize()){
+        val smallWindow=maxHeight<580.dp
+        val panelMax=(maxHeight-240.dp).coerceAtLeast(104.dp)
         Column(Modifier.fillMaxSize().padding(horizontal=12.dp,vertical=4.dp).testTag("timing-screen"),verticalArrangement=Arrangement.spacedBy(3.dp)){
+            Column(Modifier.weight(1f).fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(3.dp)){
             Row(verticalAlignment=Alignment.CenterVertically){
                 IconButton(onClick=::close,enabled=!busy){Icon(Icons.AutoMirrored.Rounded.ArrowBack,"Назад",tint=accent)}
                 Text("Синхронизация текста",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge,color=accent)
@@ -145,8 +152,8 @@ internal fun LyricsTimingEditor(player:Player,positionMs:Long,durationMs:Long,in
                 FilterChip(!realtime,{realtime=false},modifier=Modifier.weight(1f),label={Text("Точная настройка",maxLines=1)})
                 FilterChip(realtime,{realtime=true;loop=false},modifier=Modifier.weight(1f),label={Text("В реальном времени",maxLines=1)})
             }
-            Surface(modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(18.dp),color=colors.surfaceContainerHigh){
-                Column(Modifier.fillMaxWidth().padding(8.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
+            Surface(modifier=Modifier.fillMaxWidth().then(if(smallWindow)Modifier.heightIn(max=panelMax) else Modifier),shape=RoundedCornerShape(18.dp),color=colors.surfaceContainerHigh){
+                Column(Modifier.fillMaxWidth().then(if(smallWindow)Modifier.verticalScroll(rememberScrollState()) else Modifier).padding(8.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
                     Text(row?.text.orEmpty(),style=MaterialTheme.typography.titleMedium,color=accent,fontWeight=FontWeight.Medium,
                         modifier=Modifier.heightIn(max=48.dp).verticalScroll(rememberScrollState()).testTag("timing-selected-text"))
                     Row(verticalAlignment=Alignment.CenterVertically){
@@ -159,7 +166,7 @@ internal fun LyricsTimingEditor(player:Player,positionMs:Long,durationMs:Long,in
                         }}){Text("${speed}×")}
                         TextButton(onClick={zoom=if(zoom>=16)1 else zoom*2
                             center=(if(edgeStart)row?.startMs else row?.endMs)?:scrub},
-                            modifier=Modifier.testTag("timing-zoom")){Text("${zoom}×")}
+                            modifier=Modifier.testTag("timing-zoom").semantics{contentDescription="Масштаб ${zoom}×"}){Text("${zoom}×")}
                     }
                     val wave=peaks;val playhead=scrub
                     Canvas(Modifier.fillMaxWidth().height(58.dp).testTag("timing-wave")
@@ -229,7 +236,7 @@ internal fun LyricsTimingEditor(player:Player,positionMs:Long,durationMs:Long,in
                             }
                         }
                     }
-                    if(peaks.isEmpty())Text("Загрузка звуковой волны…",style=MaterialTheme.typography.labelSmall,color=colors.onSurfaceVariant)
+                    if(peaks.isEmpty())Text(if(waveLoading)"Загрузка звуковой волны…" else "Звуковая волна недоступна",style=MaterialTheme.typography.labelSmall,color=colors.onSurfaceVariant)
                     Slider(value=(scrub.toDouble()/durationMs.coerceAtLeast(1)).toFloat().coerceIn(0f,1f),
                         onValueChange={dragging=true;scrub=(it*durationMs).toLong()},onValueChangeFinished={dragging=false;center=scrub;seek(scrub)},enabled=!busy,accentColor=accent,modifier=Modifier.testTag("timing-seek"))
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
@@ -299,6 +306,9 @@ internal fun LyricsTimingEditor(player:Player,positionMs:Long,durationMs:Long,in
                     }
                 }
             }
+            }
+            // Footer is measured outside the weighted editor body: even a very
+            // long line or a short window cannot push the save action off-screen.
             var toolsOpen by remember{mutableStateOf(false)}
             Row(verticalAlignment=Alignment.CenterVertically){
                 TextButton(onClick={toolsOpen=true},enabled=!busy&&row!=null){Text("Инструменты")}
@@ -323,6 +333,7 @@ internal fun LyricsTimingEditor(player:Player,positionMs:Long,durationMs:Long,in
                 colors=ButtonDefaults.buttonColors(containerColor=accent,contentColor=colors.onPrimary)){
                 Text(if(busy)"Сохранение…" else "Сохранить синхронизацию")
             }
+        }
         }
         }
         if(closeConfirm)AlertDialog(onDismissRequest={closeConfirm=false},title={Text("Выйти без сохранения?")},
@@ -360,7 +371,7 @@ private fun TimingNudgeButton(delta:Long,modifier:Modifier,enabled:Boolean,accen
                 // Initial step on press, then repeat after a deliberate hold.
                 latest()
                 val repeating=scope.launch{delay(400);while(true){latest();delay(100)}}
-                try{do{val event=awaitPointerEvent();val pressed=event.changes.any{it.pressed};event.changes.forEach{it.consume()}}while(pressed)}
+                try{var pressed=true;while(pressed){val event=awaitPointerEvent();pressed=event.changes.any{it.pressed};event.changes.forEach{it.consume()}}}
                 finally{repeating.cancel()}
             }
         }else Modifier)

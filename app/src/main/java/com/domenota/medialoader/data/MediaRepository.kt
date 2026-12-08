@@ -100,7 +100,6 @@ import com.domenota.medialoader.data.storage.StorageManager
 import com.domenota.medialoader.data.storage.LegacyMediaMigration
 import com.domenota.medialoader.data.storage.StorageMigrationProgress
 import com.domenota.medialoader.data.storage.StorageSettings
-import com.domenota.medialoader.ui.components.loadAudioWaveform
 import com.domenota.medialoader.data.playback.BackgroundMediaWork
 import com.domenota.medialoader.data.playback.PublicMediaIdentity
 import java.util.concurrent.ConcurrentHashMap
@@ -290,7 +289,6 @@ class MediaRepository private constructor(context: Context) {
     private val sourceCoverGate = Semaphore(2)
     private val sourceProfiles = com.domenota.medialoader.data.download.SourceDownloadProfiles(appContext)
     private val recognitionScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val waveformGate = Semaphore(1)
     private val musicPostProcessGate = Semaphore(1)
     private val privateMoveBatch = com.domenota.medialoader.data.privatevault.PrivateMoveBatch()
     internal val privateMoveBatchActive = privateMoveBatch.active

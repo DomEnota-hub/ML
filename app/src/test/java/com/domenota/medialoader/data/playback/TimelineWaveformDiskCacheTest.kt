@@ -62,4 +62,28 @@ class TimelineWaveformDiskCacheTest {
         assertNull(TimelineWaveformDiskCache.read(detail,1024))
         assertEquals(listOf(.1f,.7f),TimelineWaveformDiskCache.read(legacy,2))
     }
+
+    @Test fun simultaneousPreparationOfSameDetailedFileDecodesOnce(){
+        val file=File(temp.newFolder(),"same.wave")
+        val count=java.util.concurrent.atomic.AtomicInteger()
+        val entered=java.util.concurrent.CountDownLatch(1)
+        val unblock=java.util.concurrent.CountDownLatch(1)
+        val pool=java.util.concurrent.Executors.newFixedThreadPool(2)
+        try{
+            val first=pool.submit<WaveformPreparation>{
+                TimelineWaveformDiskCache.prepare(file,12000){
+                    count.incrementAndGet();entered.countDown();check(unblock.await(5,java.util.concurrent.TimeUnit.SECONDS))
+                    List(12000){.4f}
+                }
+            }
+            assertTrue(entered.await(5,java.util.concurrent.TimeUnit.SECONDS))
+            val second=pool.submit<WaveformPreparation>{
+                TimelineWaveformDiskCache.prepare(file,12000){count.incrementAndGet();error("duplicate decode")}
+            }
+            unblock.countDown()
+            assertEquals(WaveformOutcome.GENERATED,first.get(5,java.util.concurrent.TimeUnit.SECONDS).outcome)
+            assertEquals(WaveformOutcome.CACHED,second.get(5,java.util.concurrent.TimeUnit.SECONDS).outcome)
+            assertEquals(1,count.get())
+        }finally{unblock.countDown();pool.shutdownNow()}
+    }
 }

@@ -6782,6 +6782,10 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.data.playback.TimelineWaveformDiskCacheTest#simultaneousPreparationOfSameDetailedFileDecodesOnce": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.data.playback.TrackLyricsTest#lrcSortsRepeatedStampsAndUsesOffset": {
     "skipped": false,
     "failed": false
@@ -9255,6 +9259,10 @@
     "failed": false
   },
   "com.domenota.medialoader.ui.components.SharedMediaThumbnailBudgetTest#viewerPostersAreBoundedAndClosedSessionsRejectLateInsertions": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.components.UnifiedWaveformCacheTest#oldPreviewIsAvailableBeforeUpgradeAndNewVersionPrefersSharedDetail": {
     "skipped": false,
     "failed": false
   },
