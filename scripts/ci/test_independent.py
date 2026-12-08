@@ -19,6 +19,10 @@ class PlannerTests(unittest.TestCase):
         plan = self.plan('[ci build]')
         self.assertEqual([j['kind'] for j in plan['jobs']], ['build'])
         self.assertEqual(plan['test_count'], 0)
+    def test_planner_only(self):
+        plan = self.plan('[ci planner]')
+        self.assertEqual([j['kind'] for j in plan['jobs']], ['planner'])
+        self.assertEqual(plan['test_count'], 0)
     def test_parallel_groups(self):
         plan = self.plan('[ci build,core,app,ui shards=2 parallel=3]')
         self.assertEqual(plan['parallel'], 3)

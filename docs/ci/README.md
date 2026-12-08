@@ -18,6 +18,7 @@
 | Только профильные тесты | `[ci tests profiles=storage,privacy shards=4 parallel=4]` |
 | Конкретный класс или метод | `[ci tests filters=core.diagnostics.AccountBrowserPolicyTest#everyHttpsLoginProviderCanNavigateButOnlyRutubeCanConfirm shards=1]` |
 | Сборка и конкретные тесты | `[ci build,tests filters=ui.screens.MusicPlayerControlsTest]` |
+| Только тесты планировщика CI (Python, без Android) | `[ci planner]` |
 | Только исходные guard-проверки | `[ci guards]` |
 | Только компиляция androidTest (без устройства) | `[ci device]` |
 | Полный независимый набор, без прежней квалификации | `[ci full shards=4 parallel=6]` |
@@ -30,7 +31,7 @@ Dispatch принимает те же stages, profiles, filters, shards, paralle
 
 Build собирает :app:assembleRelease ARM64, сохраняет неподписанный APK, исходный архив и SHA-256, проверяет пакет/ABI/DEX и отсутствие подписи/секретов. Не запускает тесты приложения. Артефакт UNQUALIFIED означает отсутствие полной квалификации, а не неуспешную сборку; использовать только как частный кандидат для ручной проверки владельцем, после проверки источника, хешей и собственной офлайн-подписи. Не маркировать stable или QUALIFIED автоматически. Старые потребители QA_ONLY/QUALIFIED продолжают проверять свои исходные receipts без ослабления. Не загружать ключ/GAPI в CI.
 
-Проверка самого планировщика (без Android): `python3 scripts/ci/test_independent.py`. Активные прогоны не отменять и не менять их рабочий SHA до получения артефакта. Параллельный CI-редизайн вести в отдельной ветке, затем интегрировать после завершения выдачи APK.
+Проверка самого планировщика (без Android): `[ci planner]` или `python3 scripts/ci/test_independent.py`. Активные прогоны не отменять и не менять их рабочий SHA до получения артефакта. Параллельный CI-редизайн вести в отдельной ветке, затем интегрировать после завершения выдачи APK.
 
 ## Исторический регламент v2
 

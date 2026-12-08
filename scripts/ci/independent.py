@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / 'ci-output'
 PLAN = OUT / 'independent-plan.json'
 PREFIX = 'com.domenota.medialoader.'
-STAGES = ('build', 'lint', 'core', 'app', 'ui', 'tests', 'guards', 'device')
+STAGES = ('build', 'lint', 'core', 'app', 'ui', 'tests', 'guards', 'device', 'planner')
 GROUPS = ('core', 'app', 'ui')
 
 def load(name, path):
@@ -205,6 +205,8 @@ def run():
     result = {'sha': data['sha'], 'job': job, 'qualification': False}
     if kind == 'tests':
         result.update(run_tests(gate, data['selected'][job['id']]))
+    elif kind == 'planner':
+        subprocess.run([sys.executable, 'scripts/ci/test_independent.py'], cwd=ROOT, check=True)
     elif kind == 'guards':
         subprocess.run(['bash', 'scripts/ci/source-guards.sh'], cwd=ROOT, check=True)
     else:
