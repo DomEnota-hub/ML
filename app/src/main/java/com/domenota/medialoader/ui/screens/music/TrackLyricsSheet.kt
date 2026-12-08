@@ -157,6 +157,9 @@ internal fun TrackLyricsSheet(
 ) {
     val context=LocalContext.current
     val store=remember(context){LocalTrackLyrics(context)}
+    val experimental=com.domenota.medialoader.ui.navigation.rememberExperimentalLyrics(context)
+    val alignmentState by com.domenota.medialoader.data.playback.alignment.LyricsAlignmentCoordinator.state.collectAsState()
+    val model=remember(context){com.domenota.medialoader.data.editor.GigaAmModelStore(context)}
     val correctionPreferences=remember(context){LyricsCorrectionPreferences(context)}
     var correctionStep by remember(correctionPreferences){mutableLongStateOf(correctionPreferences.read())}
     val scope=rememberCoroutineScope()
@@ -169,6 +172,8 @@ internal fun TrackLyricsSheet(
     val alive=remember(key){AtomicBoolean(true)}
     DisposableEffect(alive){ onDispose{alive.set(false)} }
     var lyrics by remember(key){mutableStateOf<TrackLyrics?>(null)}
+    var alignmentNotice by remember(key,experimental){mutableStateOf<String?>(null)}
+    var alignedLyrics by remember(key,experimental){mutableStateOf<TrackLyrics?>(null)}
     var loadedVersion by remember(key){mutableStateOf<String?>(null)}
     var editing by remember(key){mutableStateOf(false)}
     var editBase by remember(key){mutableStateOf<TrackLyrics?>(null)}
@@ -264,9 +269,11 @@ internal fun TrackLyricsSheet(
         busy=true;message=null
         scope.launch {
             try {
+                val archiveRevision=com.domenota.medialoader.data.archive.SimpleArchiveStore.revision()
                 val verified=authorize()
                 val job=currentCoroutineContext()[Job]
-                val saved=withContext(Dispatchers.IO){store.editText(verified,version,expected,edits){alive.get() && job?.isActive!=false}}
+                val saved=withContext(Dispatchers.IO){store.editText(verified,version,expected,edits){alive.get() && job?.isActive!=false &&
+                    com.domenota.medialoader.data.archive.SimpleArchiveStore.revisionCurrent(archiveRevision)}}
                 if(key===latestKey && currentMedia()!=null){
                     if(saved!=null){lyrics=saved;closeEditor()} else message="Текст изменился или недоступен"
                 }
@@ -276,7 +283,49 @@ internal fun TrackLyricsSheet(
         }
     }
     val ready=access!=null && currentMedia()!=null && !loading
-    val data=lyrics?.takeIf{ready}
+    LaunchedEffect(key,experimental,lyrics,loadedVersion,alignmentState.serial,ready,busy){
+        alignedLyrics=null
+        val expected=lyrics
+        val version=loadedVersion
+        if(!experimental || !ready || busy || expected==null || expected.timed.isNotEmpty() || version==null)return@LaunchedEffect
+        try {
+            val verified=authorize()
+            val job=currentCoroutineContext()[Job]
+            val found=withContext(Dispatchers.IO){
+                val allowed={alive.get() && job?.isActive!=false && com.domenota.medialoader.data.playback.alignment.ExperimentalLyricsAccess.allowed(context)}
+                if(store.versionKey(verified,allowed)!=version)null
+                else store.readWithExperimentalAlignment(verified,allowed)?.takeIf{store.versionKey(verified,allowed)==version}
+            }
+            if(key===latestKey && currentMedia()!=null && lyrics==expected && loadedVersion==version &&
+                com.domenota.medialoader.data.playback.alignment.ExperimentalLyricsAccess.allowed(context))alignedLyrics=found
+        }catch(cancelled:CancellationException){throw cancelled}
+        catch(_:Exception){/* Ordinary lyrics stay available. */}
+    }
+    val data=lyrics?.takeIf{ready}?.let{base->
+        if(experimental && base.timed.isEmpty())alignedLyrics?.takeIf{it.plain==base.plain && it.origin==base.origin}?:base else base
+    }
+    fun startAlignment(){
+        val expected=lyrics?:return
+        val version=loadedVersion?:return
+        if(!experimental || busy || expected.timed.isNotEmpty())return
+        busy=true;alignmentNotice=null
+        scope.launch {
+            try {
+                val verified=authorize()
+                val job=currentCoroutineContext()[Job]
+                val actual=withContext(Dispatchers.IO){
+                    val allowed={alive.get() && job?.isActive!=false && com.domenota.medialoader.data.playback.alignment.ExperimentalLyricsAccess.allowed(context)}
+                    if(store.versionKey(verified,allowed)==version)store.read(verified,allowed) else null
+                }
+                check(actual==expected && key===latestKey && currentMedia()!=null){"Текст изменился"}
+                check(model.installed()){"GigaAM не установлена. AI-модели → GigaAM"}
+                com.domenota.medialoader.data.playback.alignment.LyricsAlignmentCoordinator.start(context,verified,version,expected)
+            }catch(cancelled:CancellationException){throw cancelled}
+            catch(error:Exception){if(key===latestKey && com.domenota.medialoader.data.playback.alignment.ExperimentalLyricsAccess.allowed(context))alignmentNotice=error.message?:"Синхронизация недоступна"}
+            finally{if(key===latestKey)busy=false}
+        }
+    }
+    val alignmentForTrack=experimental && loadedVersion!=null && alignmentState.version==loadedVersion
     val plainLines=remember(data){data?.plain?.lines().orEmpty()}
     val listState=rememberLazyListState()
     val plainListState=rememberLazyListState()
@@ -292,6 +341,7 @@ internal fun TrackLyricsSheet(
             try {
                 val verified=authorize()
                 check(verified.keys.any{it in access?.keys.orEmpty()} && currentMedia()!=null)
+                if(lyrics?.timed?.isEmpty()==true && !com.domenota.medialoader.data.playback.alignment.ExperimentalLyricsAccess.allowed(context))return@launch
                 val actual=player.duration.takeIf{it>0} ?: durationMs
                 if(target<actual && player.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)) player.seekTo(target)
             } catch(cancelled:CancellationException){throw cancelled}
@@ -339,6 +389,25 @@ internal fun TrackLyricsSheet(
                     if(lyrics!=null && ready && !busy && loadedVersion!=null) {
                         item { TextButton(onClick={editBase=lyrics;changes=emptyMap();selectedLine=-1;editing=true},modifier=Modifier.fillMaxWidth()){Text("Редактировать текст")} }
                         item { TextButton(onClick={restoreConfirm=true},modifier=Modifier.fillMaxWidth()){Text("Восстановить оригинал")} }
+                    }
+                    if(experimental && ready && lyrics?.timed?.isEmpty()==true && !editing) {
+                        item {
+                            Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                                Text("Экспериментальная синхронизация",style=MaterialTheme.typography.labelMedium)
+                                alignmentNotice?.let{Text(it,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.error)}
+                                if(alignmentForTrack && alignmentState.running){
+                                    LyricsLookupProgress()
+                                    Text(alignmentState.message.orEmpty(),style=MaterialTheme.typography.bodySmall)
+                                    TextButton(onClick={com.domenota.medialoader.data.playback.alignment.LyricsAlignmentCoordinator.cancel()}){Text("Отменить")}
+                                }else{
+                                    TextButton(onClick=::startAlignment,enabled=!busy && !alignmentState.running && data?.timed?.isEmpty()==true,
+                                        modifier=Modifier.fillMaxWidth()){Text("Синхронизировать текст")}
+                                    if(alignmentForTrack)com.domenota.medialoader.data.playback.alignment.LyricsAlignmentCoordinator.messageFor(alignmentState,data)?.let{
+                                        Text(it,style=MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                            }
+                        }
                     }
                     if(data?.timed?.isNotEmpty()==true) {
                         item {

@@ -31,6 +31,19 @@ internal object LyricsAlignmentCoordinator {
     private var executionToken:String?=null
     @Volatile private var cancelled=false
     private lateinit var app:Context
+    private val accessListener=android.content.SharedPreferences.OnSharedPreferenceChangeListener{prefs,_->
+        if(!ExperimentalLyricsAccess.allowed(prefs))revoke(app)
+    }
+    @Synchronized fun revoke(context:Context) {
+        if(!initialized){AtomicFile(File(context.noBackupFilesDir,"lyrics-alignment-job-v1.json")).delete();return}
+        cancelled=true
+        if(job!=null){job?.cancel();return}
+        val r=pending
+        executionToken=null;notificationTaskId=null;pending=null;supplied=null
+        checkpoint().delete()
+        if(r!=null)report(r).report(TaskStatus.CANCELLED,details=details(r))
+        mutable.value=State(serial=mutable.value.serial+1)
+    }
     private fun checkpoint()=AtomicFile(File(app.noBackupFilesDir,"lyrics-alignment-job-v1.json"))
     private fun digest(s:String)=MessageDigest.getInstance("SHA-256").digest(s.toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it.toInt() and 255)}
     fun messageFor(value:State,current:TrackLyrics?):String? = value.message.takeIf {
@@ -46,7 +59,10 @@ internal object LyricsAlignmentCoordinator {
         catch(t:Throwable){f.failWrite(output);throw t}
     }
     @Synchronized fun initialize(context:Context) {
+        if(!ExperimentalLyricsAccess.allowed(context))return
         if(initialized)return;initialized=true;app=context.applicationContext
+        val prefs=ExperimentalLyricsAccess.preferences(app)
+        prefs.registerOnSharedPreferenceChangeListener(accessListener)
         pending=runCatching {
             if(checkpoint().baseFile.length() !in 1..2048)return@runCatching null
             val o=JSONObject(checkpoint().readFully().toString(Charsets.UTF_8))
@@ -58,6 +74,7 @@ internal object LyricsAlignmentCoordinator {
     }
     @Synchronized private fun paused(r:Request) {
         if(pending!=r)return
+        if(!ExperimentalLyricsAccess.allowed(app)||cancelled){revoke(app);return}
         executionToken=null;notificationTaskId=null
         mutable.value=State(r.version,false,"Синхронизация прервана. Можно повторить из Центра задач",mutable.value.serial+1)
         report(r).report(TaskStatus.PAUSED,details=details(r,true,failure=TaskFailure.INTERRUPTED),
@@ -73,9 +90,11 @@ internal object LyricsAlignmentCoordinator {
     }
     @Synchronized private fun resume(r:Request) {
         if(pending!=r||mutable.value.running)return
+        if(!ExperimentalLyricsAccess.allowed(app)){revoke(app);return}
         activate(r,null)
     }
     @Synchronized fun start(context:Context,access:AudioBookmarkAdmission,version:String,original:TrackLyrics) {
+        check(ExperimentalLyricsAccess.allowed(context)){"Экспериментальный режим выключен"}
         initialize(context)
         check(!mutable.value.running){"Уже выполняется синхронизация другого трека"}
         check(original.timed.isEmpty()&&original.plain.isNotBlank())
@@ -87,6 +106,7 @@ internal object LyricsAlignmentCoordinator {
         save(r);pending=r;activate(r,access)
     }
     private fun activate(r:Request,access:AudioBookmarkAdmission?) {
+        check(ExperimentalLyricsAccess.allowed(app)){"Экспериментальный режим выключен"}
         val reporter=report(r)
         supplied=access;cancelled=false;notificationTaskId=reporter.taskId
         val execution=TaskCorrelation.create().value
@@ -101,6 +121,7 @@ internal object LyricsAlignmentCoordinator {
     @Synchronized fun cancel(token:String?=null) {
         if(token!=null&&pending?.token?.value!=token&&executionToken!=token)return
         cancelled=true;job?.cancel()
+        if(job==null && pending!=null){revoke(app)}
     }
     @Synchronized fun token()=executionToken
     @Synchronized fun promotionFailed(token:String,error:Exception) {
@@ -125,14 +146,14 @@ internal object LyricsAlignmentCoordinator {
         var resultMessage="Не удалось синхронизировать текст"
         try {
             BackgroundMediaWork.setBusy("lyrics-alignment",true)
-            fun checkRunning(){coroutine.ensureActive();if(cancelled)throw CancellationException("Cancelled")}
+            fun checkRunning(){coroutine.ensureActive();if(cancelled||!ExperimentalLyricsAccess.allowed(app))throw CancellationException("Cancelled")}
             checkRunning()
             // A sheet lease proves its UI read, not a durable background admission.
             // Every start, including an ordinary supplied request, gets the same proof.
-            val catalog=LyricsBatchCatalog.read(app){!cancelled&&coroutine.isActive}
+            val catalog=LyricsBatchCatalog.read(app){!cancelled&&coroutine.isActive&&ExperimentalLyricsAccess.allowed(app)}
             val access=catalog.entries[r.version] ?: error("Исходный трек изменился или недоступен")
             val store=LocalTrackLyrics(app)
-            fun allowed()=!cancelled&&coroutine.isActive&&runCatching{access.requireCurrent(app)}.isSuccess&&
+            fun allowed()=!cancelled&&coroutine.isActive&&ExperimentalLyricsAccess.allowed(app)&&runCatching{access.requireCurrent(app)}.isSuccess&&
                 catalog.allowed(access)
             fun current()=allowed()&&store.versionKey(access,::allowed)==r.version
             check(current())
@@ -164,8 +185,8 @@ internal object LyricsAlignmentCoordinator {
                 }
             }
         }catch(cancel:CancellationException){
-            status=if(cancelled)TaskStatus.CANCELLED else TaskStatus.PAUSED
-            outcomes=TaskOutcomes();resultMessage=if(cancelled)"Синхронизация отменена" else "Синхронизация прервана"
+            status=if(cancelled||!ExperimentalLyricsAccess.allowed(app))TaskStatus.CANCELLED else TaskStatus.PAUSED
+            outcomes=TaskOutcomes();resultMessage=if(status==TaskStatus.CANCELLED)"Синхронизация отменена" else "Синхронизация прервана"
         }catch(oom:OutOfMemoryError){failure=TaskFailure.DECODE;resultMessage="Недостаточно памяти для синхронизации. Обычный текст сохранён"}
         catch(error:Exception){failure=TaskFailureClassifier.from(error);resultMessage=error.message?:resultMessage}
         finally {
@@ -174,14 +195,17 @@ internal object LyricsAlignmentCoordinator {
                 service.finishNotice(token)
                 synchronized(this@LyricsAlignmentCoordinator){
                     job=null;supplied=null;executionToken=null
+                    if(cancelled||!ExperimentalLyricsAccess.allowed(app)){
+                        status=TaskStatus.CANCELLED;failure=null;outcomes=TaskOutcomes();resultMessage="Синхронизация отменена"
+                    }
                     if(status.terminal){checkpoint().delete();pending=null;notificationTaskId=null}
-                }
-                if(status==TaskStatus.PAUSED)paused(r)
-                else {
-                    reporter.report(status,files=if(status==TaskStatus.COMPLETE||status==TaskStatus.PARTIAL)countProgress(1,1)else null,
-                        errors=if(status==TaskStatus.FAILED)1 else 0,details=details(r,recovered,outcomes,failure))
-                    mutable.value=State(r.version,false,resultMessage,mutable.value.serial+1,
-                        completedTextHash=if(status==TaskStatus.COMPLETE)r.text else null)
+                    if(status==TaskStatus.PAUSED)paused(r)
+                    else {
+                        reporter.report(status,files=if(status==TaskStatus.COMPLETE||status==TaskStatus.PARTIAL)countProgress(1,1)else null,
+                            errors=if(status==TaskStatus.FAILED)1 else 0,details=details(r,recovered,outcomes,failure))
+                        mutable.value=State(r.version,false,resultMessage,mutable.value.serial+1,
+                            completedTextHash=if(status==TaskStatus.COMPLETE)r.text else null)
+                    }
                 }
                 TaskHistoryStore.persistCurrent(TaskCenter.registry)
             }

@@ -17,6 +17,9 @@ import kotlinx.coroutines.withContext
 
 /** Optional, explicitly downloaded MIT model. No audio/text network requests. */
 internal class GigaAmModelStore(context:Context) {
+    private val app=context.applicationContext
+    private fun allowed()=com.domenota.medialoader.data.playback.alignment.ExperimentalLyricsAccess.allowed(app)
+    private fun requireAllowed(){check(allowed()){"Экспериментальный режим выключен"}}
     private val folder=File(context.applicationContext.filesDir,"ai-models/gigaam-v3-ctc")
     private val model get()=File(folder,FILENAME)
     companion object {
@@ -36,15 +39,17 @@ internal class GigaAmModelStore(context:Context) {
         }
         return digest.digest().joinToString(""){"%02x".format(it.toInt() and 255)}==SHA256
     }
-    suspend fun verifyInstalled()=withContext(Dispatchers.IO){lock.withLock{valid()}}
+    suspend fun verifyInstalled()=withContext(Dispatchers.IO){lock.withLock{allowed()&&valid()&&allowed()}}
     suspend fun <T> withModel(block:suspend (File)->T):T=withContext(Dispatchers.IO){
         lock.withLock {
+            requireAllowed()
             if(!valid())throw IOException("Установите GigaAM в разделе AI-моделей")
-            block(model)
+            requireAllowed();block(model)
         }
     }
     suspend fun install(onProgress:(Int)->Unit={}):Unit=withContext(Dispatchers.IO){lock.withLock {
-        if(valid()){onProgress(100);return@withLock}
+        requireAllowed()
+        if(valid()){requireAllowed();onProgress(100);return@withLock}
         check(folder.isDirectory||folder.mkdirs())
         if(StatFs(folder.path).availableBytes<512L*1024*1024)throw IOException("Для установки GigaAM нужно 512 МБ свободного места")
         val part=File(folder,FILENAME+".part");part.delete()
@@ -56,18 +61,20 @@ internal class GigaAmModelStore(context:Context) {
             connection.inputStream.use { input->FileOutputStream(part).use { output->
                 val b=ByteArray(65536)
                 while(true){
-                    currentCoroutineContext().ensureActive();val n=input.read(b);if(n<0)break
+                    currentCoroutineContext().ensureActive();requireAllowed();val n=input.read(b);if(n<0)break
                     count+=n;if(count>BYTES)throw IOException("Неверный размер GigaAM")
                     digest.update(b,0,n);output.write(b,0,n);onProgress((count*100/BYTES).toInt().coerceAtMost(99))
                 };output.fd.sync()
             }}
             if(count!=BYTES||digest.digest().joinToString(""){"%02x".format(it.toInt() and 255)}!=SHA256)throw IOException("Проверка SHA-256 GigaAM не пройдена")
+            currentCoroutineContext().ensureActive();requireAllowed()
             if(model.exists()&&!model.delete())throw IOException("Не удалось заменить GigaAM")
             if(!part.renameTo(model))throw IOException("Не удалось установить GigaAM")
             onProgress(100)
         }finally{connection.disconnect();part.delete()}
     }}
     suspend fun uninstall():Unit=withContext(Dispatchers.IO){lock.withLock {
+        requireAllowed()
         for(f in listOf(model,File(folder,FILENAME+".part")))if(f.exists()&&!f.delete())throw IOException("Не удалось удалить GigaAM")
     }}
 }

@@ -99,7 +99,7 @@ internal class LocalTrackLyrics(private val context:Context) {
         val record=synchronized(DuplicatePrivacyGuard.lock) {
             if(admitted(access,allowed)){
                 val json=readRecord(file(version))
-                load(version,access,json) to (json?.optBoolean("preferred",false)==true)
+                Triple(load(version,access,json),json?.optBoolean("preferred",false)==true,json)
             }else null
         }
         if(!admitted(access,allowed)) return null
@@ -113,7 +113,7 @@ internal class LocalTrackLyrics(private val context:Context) {
         val result=imported ?: embedded?.takeIf{it.timed.isNotEmpty()} ?: sibling ?: embedded ?: cached
         return result?.let { original->
             val base=if(corrections) synchronized(DuplicatePrivacyGuard.lock){
-                if(!admitted(access,allowed))null else corrected(version,access,original) ?: original
+                if(!admitted(access,allowed))null else corrected(version,access,original,record?.third) ?: original
             } else original
             if(base==null || !experimental || base.timed.isNotEmpty())base else synchronized(DuplicatePrivacyGuard.lock){
                 if(!admitted(access,allowed))null else readAlignment(version,access,base) ?: base
@@ -125,8 +125,8 @@ internal class LocalTrackLyrics(private val context:Context) {
 
     private fun fingerprint(base:TrackLyrics):String = hash(JSONArray().put(base.origin.name).put(base.plain)
         .put(JSONArray().apply{base.timed.forEach{put(JSONArray().put(it.atMs).put(it.text))}}).toString())
-    private fun correctionRows(version:String,access:AudioBookmarkAdmission,base:TrackLyrics):Map<Int,String>?=runCatching {
-        val o=readRecord(file(version)) ?: return@runCatching null
+    private fun correctionRows(version:String,access:AudioBookmarkAdmission,base:TrackLyrics,o:JSONObject?=readRecord(file(version))):Map<Int,String>?=runCatching {
+        if(o==null || !o.has("corrections"))return@runCatching null
         if(o.getInt("schema")!=2 || o.getString("key")!=version || recordAliases(o).none(aliases(access)::contains))return@runCatching null
         val patch=o.getJSONObject("corrections")
         if(patch.getString("base")!=fingerprint(base))return@runCatching null
@@ -135,8 +135,8 @@ internal class LocalTrackLyrics(private val context:Context) {
         for(i in 0 until rows.length()){val row=rows.getJSONArray(i);require(map.put(row.getInt(0),row.getString(1))==null)}
         map.takeIf{LyricsTextEdits.apply(base,it)!=null}
     }.getOrNull()
-    private fun corrected(version:String,access:AudioBookmarkAdmission,base:TrackLyrics):TrackLyrics? =
-        correctionRows(version,access,base)?.let{LyricsTextEdits.apply(base,it)}
+    private fun corrected(version:String,access:AudioBookmarkAdmission,base:TrackLyrics,record:JSONObject?):TrackLyrics? =
+        correctionRows(version,access,base,record)?.let{LyricsTextEdits.apply(base,it)}
 
     /** Atomic compare-and-save. Null edits explicitly restore the original; no source file writes. */
     fun editText(access:AudioBookmarkAdmission,version:String,expected:TrackLyrics,edits:Map<Int,String>?,allowed:()->Boolean):TrackLyrics? {

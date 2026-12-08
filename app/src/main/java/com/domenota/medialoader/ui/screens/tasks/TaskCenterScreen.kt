@@ -105,6 +105,9 @@ internal fun TaskCenterScreen(journalAllowed:Boolean=false,canReadJournal:()->Bo
     val tasks by TaskCenter.registry.tasks.collectAsStateWithLifecycle()
     val live by TaskCenter.registry.liveTasks.collectAsStateWithLifecycle()
     val known by TaskCenter.registry.registeredOwners.collectAsStateWithLifecycle()
+    val experimental=com.domenota.medialoader.ui.navigation.rememberExperimentalLyrics(androidx.compose.ui.platform.LocalContext.current)
+    val visibleTasks=remember(tasks,experimental){tasks.filter{experimental||it.details?.operation!=TaskOperation.LYRICS_ALIGNMENT}}
+    val visibleLive=remember(live,experimental){live.filter{experimental||it.details?.operation!=TaskOperation.LYRICS_ALIGNMENT}}
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var settingsStart by rememberSaveable { mutableStateOf(ControlPage.ROOT.name) }
     val journalSession=com.domenota.medialoader.ui.screens.LocalTaskJournalSession.current
@@ -118,7 +121,7 @@ internal fun TaskCenterScreen(journalAllowed:Boolean=false,canReadJournal:()->Bo
     LaunchedEffect(journalAllowed){if(!journalAllowed)related=null}
     BackHandler(enabled=settingsOpen){settingsOpen=false}
     if(settingsOpen)TaskControlSettingsScreen(ocr,recognitionMode,onRecognitionModeChange,ControlPage.valueOf(settingsStart)){settingsOpen=false}
-    else TaskCenterContent(tasks,live,known,onBack,{settingsStart=ControlPage.ROOT.name;settingsOpen=true},TaskCenter.registry::dispatch,
+    else TaskCenterContent(visibleTasks,visibleLive,known,onBack,{settingsStart=ControlPage.ROOT.name;settingsOpen=true},TaskCenter.registry::dispatch,
         onJournal=if(journalAllowed){{token->if(canReadJournal())journalSession.open(token)}}else null,ocr=ocr,initialOcrFocus=initialOcrFocus,initialTaskId=initialTaskId,notificationSequence=notificationSequence,modifier=if(related!=null)Modifier.clearAndSetSemantics{} else Modifier,
         onControlPage={settingsStart=it.name;settingsOpen=true})
     related?.takeIf{journalAllowed}?.let{token->RelatedTaskJournal(token,canReadJournal,journalSession.viewer){journalSession.clear()}}

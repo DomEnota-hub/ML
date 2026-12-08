@@ -486,6 +486,7 @@ fun SettingsScreen(
     var extendedLog by remember(context) { mutableStateOf(AppLog.isExtended()) }
     var detailedPerf by remember(context) { mutableStateOf(AppLog.isDetailedPerformance()) }
     val developerVisible=com.domenota.medialoader.ui.navigation.rememberJournalUnlocked(prefs)
+    val experimentalLyrics=com.domenota.medialoader.ui.navigation.rememberExperimentalLyrics(context)
     androidx.compose.runtime.LaunchedEffect(openJournal,developerVisible){
         if(openJournal){
             if(developerVisible && com.domenota.medialoader.ui.navigation.JournalAccess.allowed(prefs)){
@@ -552,6 +553,7 @@ fun SettingsScreen(
         aboutUnlockArmedUntil = 0L
         aboutTapCount = 0
         com.domenota.medialoader.ui.navigation.JournalAccess.setAllowed(prefs,enabled)
+        if(!enabled)com.domenota.medialoader.data.playback.alignment.ExperimentalLyricsAccess.setEnabled(context,false)
         AppLog.i("Settings", if (enabled) "Developer section enabled" else "Developer section disabled")
         AppNotice.post(
             context,
@@ -1311,6 +1313,13 @@ fun SettingsScreen(
                     "Инструменты восстановления", grouped = true,
                     iconTone = SettingIconTone.RECOVERY_LAB,
                     onClick = { setRecoveryLabOpen(true) })
+                GroupDivider()
+                SettingRow(Icons.Rounded.Science,"Экспериментальная синхронизация",
+                    if(experimentalLyrics)"GigaAM · включена" else "GigaAM · выключена",
+                    grouped=true,iconTone=SettingIconTone.RECOVERY_LAB,showChevron=false,
+                    trailing={Switch(checked=experimentalLyrics,onCheckedChange={value->
+                        com.domenota.medialoader.data.playback.alignment.ExperimentalLyricsAccess.setEnabled(context,value)
+                    })},onClick={com.domenota.medialoader.data.playback.alignment.ExperimentalLyricsAccess.setEnabled(context,!experimentalLyrics)})
             }
         }
     }

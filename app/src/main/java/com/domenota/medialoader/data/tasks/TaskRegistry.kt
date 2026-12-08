@@ -258,5 +258,8 @@ internal object TaskCenter {
     fun initialize(context: android.content.Context) {
         TaskHistoryStore.start(context.applicationContext,registry)
         com.domenota.medialoader.data.playback.LyricsBatchCoordinator.initialize(context.applicationContext)
+        if(com.domenota.medialoader.data.playback.alignment.ExperimentalLyricsAccess.allowed(context))
+            com.domenota.medialoader.data.playback.alignment.LyricsAlignmentCoordinator.initialize(context)
+        else com.domenota.medialoader.data.playback.alignment.LyricsAlignmentCoordinator.revoke(context)
     }
 }

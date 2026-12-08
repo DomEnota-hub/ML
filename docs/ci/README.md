@@ -47,3 +47,6 @@ CI #345: the isolated diagnostic UI test still failed during initial setContent,
 
 ### QA-252: drawing gesture coverage
 The media label includes PhotoEraserPathTest and PhotoDrawingTest for the shared drawing viewport and mark renderer, VideoGesturePolicyTest and ThumbnailRetryPolicyTest for the previously committed QA-252 changes. Full existing guard, lint, androidTest and ARM64 requirements remain unchanged.
+
+### QA-253: opt-in lyrics alignment
+The media label includes AiModelCatalogTest for the experimental model visibility contract. Manual lyrics edits and version-scoped experimental access are covered by LocalTrackLyricsTest, JournalAccessTest, LyricsAlignmentResumeTest and existing playback/task/guard cases. Quick media is the scoped validation for this change; no release or stable qualification is implied.

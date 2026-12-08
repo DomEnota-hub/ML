@@ -169,7 +169,8 @@ internal object TaskNotifications {
             val policy=TaskPushPreferences.get(context)
             var shown=emptyMap<String,PushTopic>()
             combine(registry.liveTasks,policy.state){rows,settings->rows to settings}.sample(1000).collect{(rows,settings)->
-                val live=rows.filter{it.kind in ownKinds&&!it.idle&&!it.status.terminal&&settings.allows(PushTopic.from(it.kind),PushEvent.PROGRESS)}
+                val live=rows.filter{it.kind in ownKinds&&!it.idle&&!it.status.terminal&&
+                    (it.details?.operation!=TaskOperation.LYRICS_ALIGNMENT||com.domenota.medialoader.data.playback.alignment.ExperimentalLyricsAccess.allowed(context))&&settings.allows(PushTopic.from(it.kind),PushEvent.PROGRESS)}
                 val ids=live.associate{it.id to PushTopic.from(it.kind)}
                 shown.filterKeys{it !in ids}.forEach{(id,topic)->policy.cancel(topic,"live",id.hashCode())}
                 for(row in live)runCatching {

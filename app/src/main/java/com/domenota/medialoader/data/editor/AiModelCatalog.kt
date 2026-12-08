@@ -51,6 +51,7 @@ internal object AiModelCatalog {
 
     // Retain reviewed research pins without exposing installation or update actions.
     val activeEntries = entries.filterNot { it.kind == Kind.GIGAAM }
+    fun visibleEntries(experimental:Boolean):List<Entry> = if(experimental)entries else activeEntries
 
     fun entry(kind: Kind): Entry = entries.single { it.kind == kind }
 

@@ -22,6 +22,8 @@ class AiModelCatalogTest {
     @Test fun activeCatalogKeepsAllPhotoModelsButExcludesDormantAlignment() {
         assertEquals(Kind.entries.toSet()-Kind.GIGAAM,AiModelCatalog.activeEntries.map{it.kind}.toSet())
         assertTrue(AiModelCatalog.entries.any{it.kind==Kind.GIGAAM})
+        assertEquals(AiModelCatalog.activeEntries,AiModelCatalog.visibleEntries(false))
+        assertEquals(AiModelCatalog.entries,AiModelCatalog.visibleEntries(true))
     }
 
     @Test fun offlineAndImportModelsNeverPretendToHavePublishedNetworkUpdates() {

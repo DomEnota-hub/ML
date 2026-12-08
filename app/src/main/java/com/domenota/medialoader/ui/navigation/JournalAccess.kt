@@ -10,7 +10,9 @@ internal object JournalAccess {
         prefs.getBoolean("developer_visible",prefs.getBoolean("logs_unlocked",false))
 
     fun setAllowed(prefs:SharedPreferences,allowed:Boolean){
-        prefs.edit().putBoolean("developer_visible",allowed).remove("logs_unlocked").apply()
+        prefs.edit().putBoolean("developer_visible",allowed).remove("logs_unlocked").apply {
+            if(!allowed)remove(com.domenota.medialoader.data.playback.alignment.ExperimentalLyricsAccess.KEY)
+        }.apply()
     }
 }
 

@@ -105,6 +105,8 @@ internal object TaskHistoryStore {
         return indexingWait(s,localChargeOnly,charging,powerSave)
     }
     private fun notifyCompletion(context: Context,row:TaskSnapshot) {
+        if(row.details?.operation==TaskOperation.LYRICS_ALIGNMENT &&
+            !com.domenota.medialoader.data.playback.alignment.ExperimentalLyricsAccess.allowed(context))return
         if(!TaskNotifications.completionOwned(row.kind,row.status))return
         if(Build.VERSION.SDK_INT>=33 && context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)return
         runCatching {

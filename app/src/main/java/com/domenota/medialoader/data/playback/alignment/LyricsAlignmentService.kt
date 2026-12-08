@@ -29,7 +29,7 @@ class LyricsAlignmentService:Service() {
             if(!runs.hasOwner())stopSelfResult(startId)
             return START_NOT_STICKY
         }
-        if(!runs.claim(token,startId,LyricsAlignmentCoordinator.token())) {
+        if(!ExperimentalLyricsAccess.allowed(this)||!runs.claim(token,startId,LyricsAlignmentCoordinator.token())) {
             if(!runs.hasOwner())stopSelfResult(startId)
             return START_NOT_STICKY
         }

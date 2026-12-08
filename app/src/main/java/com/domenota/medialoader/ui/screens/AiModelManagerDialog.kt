@@ -69,6 +69,9 @@ import com.domenota.medialoader.data.tasks.*
 @Composable
 internal fun AiModelManagerDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
+    val experimental=com.domenota.medialoader.ui.navigation.rememberExperimentalLyrics(context)
+    val gigaam=remember(context){com.domenota.medialoader.data.editor.GigaAmModelStore(context)}
+    var gigaamReady by remember{mutableStateOf(false)}
     val lama = remember(context) { LaMaModelStore(context.applicationContext) }
     val mobile = remember(context) { MobileSamModelStore(context.applicationContext) }
     val people = remember(context) { PersonDetectorModelStore(context.applicationContext) }
@@ -130,7 +133,7 @@ internal fun AiModelManagerDialog(onDismiss: () -> Unit) {
     }
 
     fun download(kind: String, offline: Boolean = false) {
-        if (active != null || checking) return
+        if (active != null || checking || (kind=="gigaam" && !com.domenota.medialoader.data.playback.alignment.ExperimentalLyricsAccess.allowed(context))) return
         cancelUpdateCheck()
         updateResults = emptyMap()
         error = null
@@ -140,7 +143,10 @@ internal fun AiModelManagerDialog(onDismiss: () -> Unit) {
                 val report = TaskReporter.create(TaskOwner.MODEL, TaskKind.MODEL)
                 report.report()
             try {
-                if (kind == "lama") {
+                if(kind=="gigaam") {
+                    gigaam.install{progress=it;report.report(percent=it.coerceIn(0,100))}
+                    gigaamReady=gigaam.verifyInstalled()
+                } else if (kind == "lama") {
                     lama.install { progress = it; report.report(percent=it.coerceIn(0,100)) }
                     lamaReady = lama.verifyInstalled()
                 } else if (kind == "mobile") {
@@ -158,7 +164,7 @@ internal fun AiModelManagerDialog(onDismiss: () -> Unit) {
                     else reflection.downloadAndAssemble { progress = it; report.report(percent=it.coerceIn(0,100)) }
                     reflectionReady = reflection.verifyInstalled()
                 }
-                report.report(if (when(kind) { "lama" -> lamaReady; "mobile" -> mobileReady; "people" -> peopleReady; "glare" -> glareReady; "reflection" -> reflectionReady; else -> false }) TaskStatus.COMPLETE else TaskStatus.FAILED)
+                report.report(if (when(kind) { "gigaam" -> gigaamReady; "lama" -> lamaReady; "mobile" -> mobileReady; "people" -> peopleReady; "glare" -> glareReady; "reflection" -> reflectionReady; else -> false }) TaskStatus.COMPLETE else TaskStatus.FAILED)
 
             } catch (cancel: CancellationException) {
                     report.report(TaskStatus.CANCELLED)
@@ -174,7 +180,7 @@ internal fun AiModelManagerDialog(onDismiss: () -> Unit) {
         }
     }
     fun delete(kind: String) {
-        if (active != null || checking) return
+        if (active != null || checking || (kind=="gigaam" && !com.domenota.medialoader.data.playback.alignment.ExperimentalLyricsAccess.allowed(context))) return
         cancelUpdateCheck()
         updateResults = emptyMap()
         error = null
@@ -183,7 +189,9 @@ internal fun AiModelManagerDialog(onDismiss: () -> Unit) {
         pendingDelete = null
         job = scope.launch {
             try {
-                if (kind == "lama") {
+                if(kind=="gigaam"){
+                    gigaam.uninstall();gigaamReady=false
+                } else if (kind == "lama") {
                     lama.uninstall()
                     lamaReady = false
                 } else if (kind == "mobile") {
@@ -221,7 +229,7 @@ internal fun AiModelManagerDialog(onDismiss: () -> Unit) {
                 val verified = mapOf(
                     "lama" to lamaReady, "mobile" to mobileReady, "people" to peopleReady,
                     "glare" to glareReady, "reflection" to reflectionReady,
-                )
+                ) + if(experimental)mapOf("gigaam" to gigaamReady) else emptyMap()
                 val results = OwnerModelCatalog.check(verified)
                 if (generation == checkGeneration) updateResults = results
             } catch (cancel: CancellationException) {
@@ -237,6 +245,16 @@ internal fun AiModelManagerDialog(onDismiss: () -> Unit) {
         }
     }
 
+    LaunchedEffect(experimental) {
+        if(experimental){
+            gigaamReady=try{gigaam.verifyInstalled()}catch(cancel:CancellationException){throw cancel}catch(_:Exception){false}
+        }else{
+            gigaamReady=false
+            if(active=="gigaam")job?.cancel()
+            if(pendingDelete=="gigaam")pendingDelete=null
+            cancelUpdateCheck();updateResults=updateResults-"gigaam"
+        }
+    }
     LaunchedEffect(Unit) {
         try {
             lamaReady = lama.verifyInstalled()
@@ -292,16 +310,16 @@ internal fun AiModelManagerDialog(onDismiss: () -> Unit) {
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     val ready = mapOf("lama" to lamaReady, "mobile" to mobileReady, "people" to peopleReady,
-                        "glare" to glareReady, "reflection" to reflectionReady)
+                        "glare" to glareReady, "reflection" to reflectionReady) + if(experimental)mapOf("gigaam" to gigaamReady) else emptyMap()
                     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Text("Обработка на устройстве", style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                        Text(if (checking) "…" else "${ready.values.count { it }}/${AiModelCatalog.activeEntries.size}",
+                        Text(if (checking) "…" else "${ready.values.count { it }}/${AiModelCatalog.visibleEntries(experimental).size}",
                             fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
                     }
                     val enabled = !checking && active == null
-                    AiModelCatalog.activeEntries.forEach { entry ->
+                    AiModelCatalog.visibleEntries(experimental).forEach { entry ->
                         val key = entry.kind.key
                         val icon = when (entry.kind) {
                             AiModelUpdateChecker.Kind.LAMA -> Icons.Rounded.AutoFixHigh
