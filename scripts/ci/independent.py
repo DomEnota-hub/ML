@@ -128,6 +128,8 @@ def inventory():
 def plan():
     gate = load('ml_gate', 'scripts/ci/gate.py')
     gate.clean_inputs()
+    policy = load('ml_policy', 'scripts/ci/repository_policy.py')
+    policy.main()
     req = request(os.environ)
     def profile_selector(names):
         focused = load('ml_focused', 'scripts/ci/focused.py')

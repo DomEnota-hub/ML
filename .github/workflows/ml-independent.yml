@@ -1,7 +1,7 @@
 name: MediaLoader independent checks
 on:
   push:
-    branches: ['research/**', 'feature/**', 'fix/**', 'release/**', 'ci/**', 'main']
+    branches: ['research/ml-ci-optimization-20261126', 'research/ml-ci-independent-v3']
   workflow_dispatch:
     inputs:
       stages:
@@ -42,6 +42,12 @@ jobs:
         with:
           ref: ${{ env.ML_EXPECTED_SHA }}
           persist-credentials: false
+      - name: Reject stale branch or missing CI sources
+        run: |
+          if [ ! -f scripts/ci/independent.py ]; then
+            echo 'Select the current working branch research/ml-ci-optimization-20261126, not historical main.' >&2
+            exit 1
+          fi
       - name: Select exact independent jobs
         id: plan
         env:
