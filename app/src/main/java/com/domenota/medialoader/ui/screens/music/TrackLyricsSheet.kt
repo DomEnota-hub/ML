@@ -86,11 +86,11 @@ internal object LyricsPanelAnchors {
 }
 
 @Composable
-internal fun LyricsExpandablePanel(onDismissRequest:()->Unit,onBackRequest:()->Unit,content:@Composable ()->Unit) {
+internal fun LyricsExpandablePanel(onDismissRequest:()->Unit,onBackRequest:()->Unit,fullScreen:Boolean=false,content:@Composable ()->Unit) {
     val hostView=LocalView.current
     val latestDismiss by rememberUpdatedState(onDismissRequest)
     val scope=rememberCoroutineScope()
-    var settled by rememberSaveable{mutableStateOf(LyricsPanelPosition.NORMAL.name)}
+    var settled by rememberSaveable(fullScreen){mutableStateOf(if(fullScreen)LyricsPanelPosition.FULL.name else LyricsPanelPosition.NORMAL.name)}
     Dialog(onDismissRequest=onBackRequest,properties=DialogProperties(
         dismissOnBackPress=true,dismissOnClickOutside=false,usePlatformDefaultWidth=false,decorFitsSystemWindows=false)) {
         com.domenota.medialoader.ui.theme.TransparentWindowNavigation()
@@ -134,10 +134,10 @@ internal fun LyricsExpandablePanel(onDismissRequest:()->Unit,onBackRequest:()->U
                         interactionSource=remember{MutableInteractionSource()},indication=null,onClick=onDismissRequest)
                         .semantics{contentDescription="Закрыть текст песни"})
                     Surface(Modifier.fillMaxWidth().height(panelHeight),
-                        shape=RoundedCornerShape(topStart=24.dp,topEnd=24.dp),
-                        color=MaterialTheme.colorScheme.surfaceContainerHigh) {
+                        shape=if(fullScreen)RoundedCornerShape(0.dp) else RoundedCornerShape(topStart=24.dp,topEnd=24.dp),
+                        color=if(fullScreen)MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceContainerHigh) {
                         Column(Modifier.fillMaxSize().clipToBounds()){
-                            Box(Modifier.fillMaxWidth().height(40.dp).testTag("lyrics-panel-handle").draggable(
+                            if(!fullScreen)Box(Modifier.fillMaxWidth().height(40.dp).testTag("lyrics-panel-handle").draggable(
                                 state=drag,orientation=Orientation.Vertical,
                                 onDragStarted={animation?.cancel()},
                                 onDragStopped={settle(LyricsPanelAnchors.target(height,full))}
@@ -213,6 +213,9 @@ internal fun TrackLyricsSheet(
     var alignmentNotice by remember(key,experimental){mutableStateOf<String?>(null)}
     var alignedLyrics by remember(key,experimental){mutableStateOf<TrackLyrics?>(null)}
     var loadedVersion by remember(key){mutableStateOf<String?>(null)}
+    var timingOpen by remember(key){mutableStateOf(false)}
+    var manualTiming by remember(key){mutableStateOf<List<LyricTimingRow>?>(null)}
+    var timingReady by remember(key){mutableStateOf(false)}
     var editing by remember(key){mutableStateOf(false)}
     var addingText by remember(key){mutableStateOf(false)}
     var manualDraft by remember(key){mutableStateOf("")}
@@ -372,7 +375,7 @@ internal fun TrackLyricsSheet(
                 val saved=withContext(Dispatchers.IO){store.editText(verified,version,expected,edits){alive.get() && job?.isActive!=false &&
                     com.domenota.medialoader.data.archive.SimpleArchiveStore.revisionCurrent(archiveRevision)}}
                 if(key===latestKey && currentMedia()!=null){
-                    if(saved!=null){lyrics=saved;closeEditor()} else message="Текст изменился или недоступен"
+                    if(saved!=null){lyrics=saved;if(edits==null)manualTiming=null;closeEditor()} else message="Текст изменился или недоступен"
                 }
             }catch(cancelled:CancellationException){throw cancelled}
             catch(_:Exception){if(key===latestKey)message="Не удалось сохранить поправки"}
@@ -398,8 +401,25 @@ internal fun TrackLyricsSheet(
         }catch(cancelled:CancellationException){throw cancelled}
         catch(_:Exception){/* Ordinary lyrics stay available. */}
     }
+    LaunchedEffect(key,lyrics,loadedVersion,ready) {
+        timingReady=false;manualTiming=null
+        val base=lyrics?:return@LaunchedEffect
+        val version=loadedVersion?:return@LaunchedEffect
+        if(!ready)return@LaunchedEffect
+        try {
+            val verified=authorize();val job=currentCoroutineContext()[Job]
+            val rows=withContext(Dispatchers.IO){
+                val allowed={alive.get()&&job?.isActive!=false}
+                if(store.versionKey(verified,allowed)==version)store.readManualTiming(verified,base,allowed) else null
+            }
+            if(key===latestKey&&currentMedia()!=null&&lyrics==base){manualTiming=rows;timingReady=true}
+        }catch(cancelled:CancellationException){throw cancelled}
+        catch(_:Exception){/* fail closed */}
+    }
     val data=lyrics?.takeIf{ready}?.let{base->
-        if(experimental && base.timed.isEmpty())alignedLyrics?.takeIf{it.plain==base.plain && it.origin==base.origin}?:base else base
+        val manual=manualTiming
+        if(manual!=null)LyricTiming.display(base,manual)
+        else if(experimental && base.timed.isEmpty())alignedLyrics?.takeIf{it.plain==base.plain && it.origin==base.origin}?:base else base
     }
     fun startAlignment(){
         val expected=lyrics?:return
@@ -443,16 +463,58 @@ internal fun TrackLyricsSheet(
             try {
                 val verified=authorize()
                 check(verified.keys.any{it in access?.keys.orEmpty()} && currentMedia()!=null)
-                if(lyrics?.timed?.isEmpty()==true && !com.domenota.medialoader.data.playback.alignment.ExperimentalLyricsAccess.allowed(context))return@launch
+                if(manualTiming==null && lyrics?.timed?.isEmpty()==true && !com.domenota.medialoader.data.playback.alignment.ExperimentalLyricsAccess.allowed(context))return@launch
                 val actual=player.duration.takeIf{it>0} ?: durationMs
                 if(target<actual && player.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)) player.seekTo(target)
             } catch(cancelled:CancellationException){throw cancelled}
             catch(_:Exception){if(key===latestKey)message="Позиция недоступна"}
         }
     }
+    if(timingOpen && ready && timingReady && lyrics!=null && data!=null) {
+        val base=requireNotNull(lyrics);val seed=remember(key,manualTiming,data){manualTiming?:LyricTiming.seed(data)}
+        val expected=manualTiming
+        val verifiedAccess=access
+        val version=loadedVersion
+        LyricsTimingEditor(player=player,positionMs=positionMs,durationMs=durationMs,initial=seed,busy=busy,
+            title=player.currentMediaItem?.mediaMetadata?.title?.toString().orEmpty(),
+            allowed={alive.get()&&currentMedia()!=null&&key===latestKey&&verifiedAccess!=null&&
+                runCatching{verifiedAccess.requireCurrent(context)}.isSuccess},
+            loadWave={ 
+                val verified=authorize();val job=currentCoroutineContext()[Job]
+                withContext(Dispatchers.IO){
+                    val allowed={alive.get()&&job?.isActive!=false&&runCatching{verified.requireCurrent(context)}.isSuccess}
+                    val repo=com.domenota.medialoader.data.MediaRepository.get(context)
+                    val gate=WaveformAdmission.read(context,repo)
+                    val uri=requireNotNull(verified.ref.item.savedUri)
+                    if(!allowed()||!gate.allowsLyricsRef(context,verified.ref)||store.versionKey(verified,allowed)!=version)floatArrayOf()
+                    else {
+                        val peaks=com.domenota.medialoader.ui.components.loadAudioWaveform(context,android.net.Uri.parse(uri))
+                        if(allowed()&&gate.current(context,repo)&&gate.currentFast(context,repo,uri)&&store.versionKey(verified,allowed)==version)peaks else floatArrayOf()
+                    }
+                }
+            },
+            onClose={timingOpen=false},message=message,onSave={rows->
+                if(!busy && version!=null){
+                    busy=true;message=null
+                    scope.launch {
+                        try{
+                            val revision=com.domenota.medialoader.data.archive.SimpleArchiveStore.revision()
+                            val verified=authorize();val job=currentCoroutineContext()[Job]
+                            val saved=withContext(Dispatchers.IO){store.saveManualTiming(verified,version,base,expected,rows,durationMs){
+                                alive.get()&&job?.isActive!=false&&com.domenota.medialoader.data.archive.SimpleArchiveStore.revisionCurrent(revision)}}
+                            if(key===latestKey&&currentMedia()!=null){if(saved){manualTiming=rows;correction=0;timingOpen=false}
+                                else message="Текст изменился или не удалось сохранить интервалы"}
+                        }catch(cancelled:CancellationException){throw cancelled}
+                        catch(_:Exception){if(key===latestKey)message="Не удалось сохранить интервалы"}
+                        finally{if(key===latestKey)busy=false}
+                    }
+                }
+            })
+        return
+    }
     LyricsExpandablePanel(onDismissRequest=onDismiss,onBackRequest={if(addingText && !busy)closeAdd() else if(editing)closeEditor() else if(settingsOpen && manualOpen)manualOpen=false else if(settingsOpen)settingsOpen=false else onDismiss()}) {
         if(restoreConfirm)AlertDialog(onDismissRequest={restoreConfirm=false},title={Text("Восстановить оригинал?")},
-            text={Text("Локальные поправки будут удалены. Исходный текст сохранится.")},
+            text={Text("Локальные поправки текста и ручные интервалы будут удалены. Исходный текст сохранится.")},
             confirmButton={TextButton(onClick={restoreConfirm=false;lyrics?.let{saveEdits(it,null)}}){Text("Восстановить")}},
             dismissButton={TextButton(onClick={restoreConfirm=false}){Text("Отмена")}})
         Column(Modifier.fillMaxSize().padding(horizontal=20.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -495,7 +557,7 @@ internal fun TrackLyricsSheet(
             } else if(settingsOpen) {
                 // One scrolling page; no song lines or nested scrolling in settings.
                 LazyColumn(state=settingsListState,modifier=Modifier.fillMaxWidth().weight(1f),
-                    contentPadding=PaddingValues(bottom=20.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                    contentPadding=PaddingValues(top=4.dp,bottom=20.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                     if(!manualOpen && ready && data!=null) {
                         item { LyricsSourceSummary(data,experimental && lyrics?.timed?.isEmpty()==true && data.timed.isNotEmpty()) }
                     }
@@ -503,7 +565,9 @@ internal fun TrackLyricsSheet(
                         item {
                             LyricsSettingsGroup {
                                 if(lyrics!=null && loadedVersion!=null){
-                                    LyricsSettingsAction(Icons.Rounded.Edit,"Редактировать текст",{editBase=lyrics;changes=emptyMap();selectedLine=-1;editing=true},enabled=!busy)
+                                    LyricsSettingsAction(Icons.Rounded.Edit,"Редактировать текст",{editBase=lyrics;changes=emptyMap();selectedLine=-1;editing=true},enabled=!busy && manualTiming==null)
+                                    HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant,modifier=Modifier.padding(start=50.dp,end=14.dp))
+                                    LyricsSettingsAction(Icons.Rounded.Settings,"Настроить синхронизацию",{message=null;timingOpen=true},enabled=!busy && timingReady && seekAvailable && durationMs>0 && !alignmentState.running)
                                     HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant,modifier=Modifier.padding(start=50.dp,end=14.dp))
                                     LyricsSettingsAction(Icons.Rounded.History,"Восстановить оригинал",{restoreConfirm=true},enabled=!busy)
                                     HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant,modifier=Modifier.padding(start=50.dp,end=14.dp))
@@ -617,11 +681,11 @@ internal fun TrackLyricsSheet(
                 }
             } else {
                 if(data!=null) {
-                    if(data.timed.isNotEmpty()) {
+                    if(data.timed.isNotEmpty() || data.timingRows!=null) {
                         LazyColumn(state=listState,modifier=Modifier.fillMaxWidth().weight(1f).clipToBounds().testTag("lyrics-timed-list"),
                             contentPadding=PaddingValues(top=4.dp,bottom=24.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                            itemsIndexed(data.timed){index,line->
-                                Text(line.text,
+                            itemsIndexed(data.timingRows?.map{it.text}?:data.timed.map{it.text}){index,line->
+                                Text(line,
                                     modifier=Modifier.fillMaxWidth().clickable(enabled=seekAvailable && data.seek(index,correction,durationMs)!=null){seek(index)}.padding(vertical=9.dp),
                                     style=MaterialTheme.typography.titleMedium,
                                     color=if(index==active)musicPlaybackAccent else MaterialTheme.colorScheme.onSurfaceVariant,

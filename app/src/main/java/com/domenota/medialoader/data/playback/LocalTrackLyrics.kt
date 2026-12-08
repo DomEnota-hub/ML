@@ -81,7 +81,7 @@ internal class LocalTrackLyrics(private val context:Context) {
                 }
                 val lyrics=read(access,allowed)
                 if(!admitted(access,allowed)||key(uri)!=version||!readable(uri))return@withPermit null
-                val value=when{lyrics==null->LyricsPresence.NONE;lyrics.timed.isNotEmpty()->LyricsPresence.TIMED;else->LyricsPresence.PLAIN}
+                val value=when{lyrics==null->LyricsPresence.NONE;lyrics.timed.isNotEmpty()||readManualTiming(access,lyrics,allowed)?.any{it.confirmed}==true->LyricsPresence.TIMED;else->LyricsPresence.PLAIN}
                 synchronized(presenceLock) {
                     if(revision==presenceRevision.value)presenceCache[address]=value
                 }
@@ -156,6 +156,8 @@ internal class LocalTrackLyrics(private val context:Context) {
             if(next.isEmpty())o.remove("corrections") else o.put("corrections",JSONObject().put("base",fingerprint(original))
                 .put("rows",JSONArray().apply{next.forEach{(i,text)->put(JSONArray().put(i).put(text))}}))
             // Old AI timing cannot silently attach to edited words, even on restore.
+            if(edits!=null && current!=corrected && o.has("manualTiming"))return@synchronized null
+            if(edits==null)o.remove("manualTiming")
             if(current!=corrected)o.remove("alignment")
             val keys=aliases(access);if(keys.size !in 1..256)return@synchronized null
             o.put("aliases",JSONArray(keys.sorted()))
@@ -168,6 +170,54 @@ internal class LocalTrackLyrics(private val context:Context) {
         }
         if(result!=null)invalidatePresence(version)
         return result?.takeIf{admitted(access,allowed)&&versionKey(access,allowed)==version&&readable(source(access))}
+    }
+    private fun manualRows(version:String,access:AudioBookmarkAdmission,base:TrackLyrics,o:JSONObject?=readRecord(file(version))):List<LyricTimingRow>? {
+        if(o==null || !o.has("manualTiming"))return null
+        require(o.getInt("schema")==2 && o.getString("key")==version && recordAliases(o).any(aliases(access)::contains))
+        val patch=o.getJSONObject("manualTiming")
+        require(patch.getString("base")==fingerprint(base))
+        val rows=patch.getJSONArray("rows");require(rows.length() in 1..LyricsParser.MAX_LINES)
+        val result=(0 until rows.length()).map{i->rows.getJSONArray(i).let{r->
+            LyricTimingRow(r.getString(0),if(r.isNull(1))null else r.getLong(1),if(r.isNull(2))null else r.getLong(2),
+                LyricTimingStatus.valueOf(r.getString(3))) }}
+        require(LyricTiming.valid(result,patch.getLong("duration")) && LyricTiming.sameWords(base,result))
+        return result
+    }
+    fun readManualTiming(access:AudioBookmarkAdmission,base:TrackLyrics,allowed:()->Boolean):List<LyricTimingRow>? {
+        val version=versionKey(access,allowed)?:return null
+        val result=synchronized(DuplicatePrivacyGuard.lock){
+            if(!admitted(access,allowed)||read(access,allowed)!=base)null
+            else runCatching{manualRows(version,access,base)}.getOrNull()
+        }
+        return result?.takeIf{admitted(access,allowed)&&versionKey(access,allowed)==version&&readable(source(access))}
+    }
+    /** Manual timing is a separate atomic overlay. The original, corrections and AI records are never replaced. */
+    fun saveManualTiming(access:AudioBookmarkAdmission,version:String,base:TrackLyrics,expected:List<LyricTimingRow>?,
+        rows:List<LyricTimingRow>?,duration:Long,allowed:()->Boolean):Boolean {
+        if(rows!=null && (!LyricTiming.valid(rows,duration)||!LyricTiming.sameWords(base,rows)))return false
+        if(!admitted(access,allowed)||versionKey(access,allowed)!=version)return false
+        val saved=synchronized(DuplicatePrivacyGuard.lock){
+            if(!admitted(access,allowed)||versionKey(access,allowed)!=version||read(access,allowed)!=base)return@synchronized false
+            val existing=readRecord(file(version))
+            val current=runCatching{manualRows(version,access,base,existing)}.getOrElse{return@synchronized false}
+            if(current!=expected)return@synchronized false
+            if(existing!=null && !runCatching{existing.getInt("schema")==2 && existing.getString("key")==version &&
+                recordAliases(existing).any(aliases(access)::contains)}.getOrDefault(false))return@synchronized false
+            val o=existing?:JSONObject().put("schema",2).put("key",version).put("origin","LRCLIB").put("preferred",false)
+                .put("plain","").put("timed",JSONArray()).put("alignmentOnly",true)
+            if(rows==null)o.remove("manualTiming") else o.put("manualTiming",JSONObject().put("base",fingerprint(base))
+                .put("duration",duration).put("rows",JSONArray().apply{rows.forEach{r->put(JSONArray().put(r.text)
+                    .put(r.startMs?:JSONObject.NULL).put(r.endMs?:JSONObject.NULL).put(r.status.name))}}))
+            val keys=aliases(access);if(keys.size !in 1..256)return@synchronized false
+            o.put("aliases",JSONArray(keys.sorted()))
+            val bytes=o.toString().toByteArray(Charsets.UTF_8);if(bytes.size>2*LyricsParser.MAX_BYTES)return@synchronized false
+            check(root.isDirectory||root.mkdirs());val atomic=AtomicFile(file(version));val out=atomic.startWrite()
+            try{out.write(bytes);check(admitted(access,allowed)&&key(source(access))==version);atomic.finishWrite(out)}
+            catch(t:Throwable){atomic.failWrite(out);throw t}
+            true
+        }
+        if(saved)invalidatePresence(version)
+        return saved&&admitted(access,allowed)&&versionKey(access,allowed)==version
     }
     fun importDocument(access:AudioBookmarkAdmission,document:Uri,allowed:()->Boolean):TrackLyrics? {
         if(!admitted(access,allowed) || document.scheme!="content") return null
@@ -282,7 +332,7 @@ internal class LocalTrackLyrics(private val context:Context) {
             // Do not replace an embedded/sidecar/network/imported text or an unreadable prior record.
             if(requireAbsent && (file(version).exists() || File(file(version).path+".bak").exists() || readOriginal(access,allowed)!=null))return@synchronized false
             // Explicit version replacement requires restoring local edits first.
-            if(readRecord(file(version))?.has("corrections")==true)return@synchronized false
+            if(readRecord(file(version))?.let{it.has("corrections")||it.has("manualTiming")}==true)return@synchronized false
             if(!preferred && lyrics.origin==LyricsOrigin.LRCLIB && (load(version,access)?.origin==LyricsOrigin.IMPORTED || readRecord(file(version))?.optBoolean("preferred",false)==true)) return@synchronized false
             runCatching {
                 check(root.isDirectory || root.mkdirs())

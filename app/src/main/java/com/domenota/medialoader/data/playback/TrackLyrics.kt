@@ -5,25 +5,28 @@ import java.io.InputStream
 import java.util.Locale
 
 internal enum class LyricsOrigin { EMBEDDED, SIDECAR, IMPORTED, LRCLIB }
-internal data class LyricLine(val atMs: Long, val text: String)
-internal data class TrackLyrics(val plain: String, val timed: List<LyricLine>, val origin: LyricsOrigin) {
+internal data class LyricLine(val atMs: Long, val text: String, val endMs:Long?=null)
+internal data class TrackLyrics(val plain: String, val timed: List<LyricLine>, val origin: LyricsOrigin, val timingRows:List<LyricTimingRow>?=null) {
     init {
         require(plain.length <= LyricsParser.MAX_TEXT && timed.size <= LyricsParser.MAX_LINES)
-        require(timed.all { it.atMs >= 0 && it.text.length <= LyricsParser.MAX_TEXT })
+        require(timed.all { it.atMs >= 0 && (it.endMs==null || it.endMs>it.atMs) && it.text.length <= LyricsParser.MAX_TEXT })
         require(timed.zipWithNext().all { (a,b) -> a.atMs <= b.atMs })
     }
     fun active(positionMs: Long, correctionMs: Long = 0): Int {
         val position = positionMs.coerceAtLeast(0) + correctionMs.coerceIn(-60000,60000)
+        timingRows?.let{return LyricTiming.active(it,position)}
         var left = 0
         var right = timed.size
         while (left < right) {
             val mid = (left + right) ushr 1
             if (timed[mid].atMs <= position) left = mid + 1 else right = mid
         }
-        return left - 1
+        val index=left-1
+        return if(index>=0 && timed[index].endMs?.let{position>=it}==true)-1 else index
     }
     fun seek(index: Int, correctionMs: Long, durationMs: Long): Long? =
-        timed.getOrNull(index)?.let { (it.atMs - correctionMs.coerceIn(-60000,60000)).coerceAtLeast(0) }
+        (if(timingRows!=null)timingRows.getOrNull(index)?.takeIf{it.confirmed}?.startMs else timed.getOrNull(index)?.atMs)
+            ?.let { (it - correctionMs.coerceIn(-60000,60000)).coerceAtLeast(0) }
             ?.takeIf { durationMs > 0 && it <= durationMs }
 }
 

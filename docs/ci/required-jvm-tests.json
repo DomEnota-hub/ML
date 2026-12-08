@@ -6462,6 +6462,22 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.data.playback.LyricTimingTest#gapsAndRepeatedOccurrencesHaveIndependentBounds": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.LyricTimingTest#partialRowsStayVisibleAndNeverInventTiming": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.LyricTimingTest#shiftsPreserveLengthAndRejectOverlapOrOutOfRange": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.LyricTimingTest#splitMergePreservesWordsAndInvalidIntervalsCannotBeSaved": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.data.playback.LyricsAlignmentMessageTest#successRequiresRereadTimedLyricsForTheSameOriginalText": {
     "skipped": false,
     "failed": false

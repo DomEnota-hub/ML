@@ -57,7 +57,7 @@ internal fun LyricsSourceSummary(data:TrackLyrics,experimentalAlignment:Boolean)
             horizontalArrangement=Arrangement.spacedBy(12.dp)) {
             Icon(Icons.Rounded.Lyrics,null,tint=musicPlaybackAccent,modifier=Modifier.size(28.dp))
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
-                Text(if(data.timed.isEmpty())"Обычный текст" else "Синхронизированный текст",style=MaterialTheme.typography.titleMedium)
+                Text(if(data.timingRows!=null)"Настроенные интервалы" else if(data.timed.isEmpty())"Обычный текст" else "Синхронизированный текст",style=MaterialTheme.typography.titleMedium)
                 Text(if(experimentalAlignment)"AI-синхронизация · $source" else source,
                     style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
