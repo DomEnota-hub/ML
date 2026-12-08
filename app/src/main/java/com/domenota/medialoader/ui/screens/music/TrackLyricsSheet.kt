@@ -169,6 +169,12 @@ internal fun TrackLyricsSheet(
     val alive=remember(key){AtomicBoolean(true)}
     DisposableEffect(alive){ onDispose{alive.set(false)} }
     var lyrics by remember(key){mutableStateOf<TrackLyrics?>(null)}
+    var loadedVersion by remember(key){mutableStateOf<String?>(null)}
+    var editing by remember(key){mutableStateOf(false)}
+    var editBase by remember(key){mutableStateOf<TrackLyrics?>(null)}
+    var changes by remember(key){mutableStateOf<Map<Int,String>>(emptyMap())}
+    var selectedLine by remember(key){mutableIntStateOf(-1)}
+    var restoreConfirm by remember(key){mutableStateOf(false)}
     var access by remember(key){mutableStateOf<AudioBookmarkAdmission?>(null)}
     var loading by remember(key){mutableStateOf(true)}
     var busy by remember(key){mutableStateOf(false)}
@@ -194,11 +200,13 @@ internal fun TrackLyricsSheet(
         check(currentMedia()!=null && key===latestKey && alive.get())
         return AudioBookmarkAdmission(ref,epoch).also{it.requireCurrent(context)}
     }
-    suspend fun read(verified:AudioBookmarkAdmission):TrackLyrics? {
+    suspend fun read(verified:AudioBookmarkAdmission):Pair<String?,TrackLyrics?> {
         val job=currentCoroutineContext()[Job]
         return withContext(Dispatchers.IO) {
             val allowed={alive.get() && job?.isActive!=false}
-            store.read(verified,allowed)
+            val version=store.versionKey(verified,allowed)
+            val result=store.read(verified,allowed)
+            if(version!=null && store.versionKey(verified,allowed)==version) version to result else null to null
         }
     }
     suspend fun lookup(verified:AudioBookmarkAdmission,manual:Pair<String,String>?=null) {
@@ -222,7 +230,7 @@ internal fun TrackLyricsSheet(
                 if(found!=null) {
                     val saved=withContext(Dispatchers.IO){store.saveNetwork(verified,target,found,allowed)}
                     if(key===latestKey && currentMedia()!=null){
-                        if(saved!=null){lyrics=saved;message=null}
+                        if(saved!=null){lyrics=saved;loadedVersion=target.version;message=null}
                         else message="Не удалось сохранить текст"
                     }
                 } else {
@@ -240,14 +248,32 @@ internal fun TrackLyricsSheet(
         loading=true
         try {
             val verified=authorize()
-            val found=read(verified)
+            val (version,found)=read(verified)
             if(currentMedia()!=null && key===latestKey) {
-                access=verified;lyrics=found
+                access=verified;lyrics=found;loadedVersion=version
                 if(found==null){busy=true;try{lookup(verified)}finally{if(key===latestKey)busy=false}}
             }
         } catch(cancelled:CancellationException){throw cancelled}
         catch(_:Exception){if(key===latestKey)message="Трек недоступен"}
         finally {if(key===latestKey)loading=false}
+    }
+    fun closeEditor(){editing=false;editBase=null;changes=emptyMap();selectedLine=-1}
+    fun saveEdits(expected:TrackLyrics,edits:Map<Int,String>?) {
+        val version=loadedVersion ?: return
+        if(busy)return
+        busy=true;message=null
+        scope.launch {
+            try {
+                val verified=authorize()
+                val job=currentCoroutineContext()[Job]
+                val saved=withContext(Dispatchers.IO){store.editText(verified,version,expected,edits){alive.get() && job?.isActive!=false}}
+                if(key===latestKey && currentMedia()!=null){
+                    if(saved!=null){lyrics=saved;closeEditor()} else message="Текст изменился или недоступен"
+                }
+            }catch(cancelled:CancellationException){throw cancelled}
+            catch(_:Exception){if(key===latestKey)message="Не удалось сохранить поправки"}
+            finally{if(key===latestKey)busy=false}
+        }
     }
     val ready=access!=null && currentMedia()!=null && !loading
     val data=lyrics?.takeIf{ready}
@@ -272,24 +298,48 @@ internal fun TrackLyricsSheet(
             catch(_:Exception){if(key===latestKey)message="Позиция недоступна"}
         }
     }
-    LyricsExpandablePanel(onDismissRequest=onDismiss,onBackRequest={if(settingsOpen)settingsOpen=false else onDismiss()}) {
+    LyricsExpandablePanel(onDismissRequest=onDismiss,onBackRequest={if(editing)closeEditor() else if(settingsOpen)settingsOpen=false else onDismiss()}) {
+        if(restoreConfirm)AlertDialog(onDismissRequest={restoreConfirm=false},title={Text("Восстановить оригинал?")},
+            text={Text("Локальные поправки будут удалены. Исходный текст сохранится.")},
+            confirmButton={TextButton(onClick={restoreConfirm=false;lyrics?.let{saveEdits(it,null)}}){Text("Восстановить")}},
+            dismissButton={TextButton(onClick={restoreConfirm=false}){Text("Отмена")}})
         Column(Modifier.fillMaxSize().padding(horizontal=20.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                 if(settingsOpen) {
-                    IconButton(onClick={settingsOpen=false}) {
+                    IconButton(onClick={if(editing)closeEditor() else settingsOpen=false}) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack,"Назад к тексту")
                     }
                     }
-                Text(if(settingsOpen)"Настройки текста" else "Текст песни",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
+                Text(if(editing)"Редактирование" else if(settingsOpen)"Настройки текста" else "Текст песни",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
+                if(editing)TextButton(onClick={editBase?.let{saveEdits(it,changes)}},enabled=!busy && changes.isNotEmpty() && changes.values.all{it.isNotBlank()}){Text("Готово")}
                 if(!settingsOpen)IconButton(onClick={settingsOpen=true}) {
                     Icon(Icons.Rounded.Settings,"Настройки текста")
                     }
             }
             if(loading || busy) LyricsLookupProgress()
-            if(settingsOpen) {
+            if(editing) {
+                val original=editBase
+                if(original!=null && ready)LazyColumn(modifier=Modifier.fillMaxWidth().weight(1f),contentPadding=PaddingValues(bottom=24.dp),
+                    verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                    itemsIndexed(LyricsTextEdits.rows(original)){index,line->
+                        if(index==selectedLine)OutlinedTextField(value=changes[index]?:line,onValueChange={value->
+                            if(value.length<=LyricsParser.MAX_TEXT && value.none{it=='\n'||it=='\r'||it=='\u0000'}){
+                                changes=if(value==line)changes-index else changes+(index to value)
+                            }
+                        },enabled=!busy,modifier=Modifier.fillMaxWidth(),singleLine=true)
+                        else Text(changes[index]?:line,Modifier.fillMaxWidth().clickable(enabled=!busy){selectedLine=index}.padding(vertical=9.dp),
+                            color=if(index in changes)musicPlaybackAccent else MaterialTheme.colorScheme.onSurface)
+                    }
+                }
+                message?.let{Text(it,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)}
+            } else if(settingsOpen) {
                 // One scrolling page; no song lines or nested scrolling in settings.
                 LazyColumn(state=settingsListState,modifier=Modifier.fillMaxWidth().weight(1f),
                     contentPadding=PaddingValues(bottom=20.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                    if(lyrics!=null && ready && !busy && loadedVersion!=null) {
+                        item { TextButton(onClick={editBase=lyrics;changes=emptyMap();selectedLine=-1;editing=true},modifier=Modifier.fillMaxWidth()){Text("Редактировать текст")} }
+                        item { TextButton(onClick={restoreConfirm=true},modifier=Modifier.fillMaxWidth()){Text("Восстановить оригинал")} }
+                    }
                     if(data?.timed?.isNotEmpty()==true) {
                         item {
                             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
@@ -340,7 +390,7 @@ internal fun TrackLyricsSheet(
                                             store.replaceNetwork(verified,target,version){alive.get() && job?.isActive!=false}
                                         }
                                         if(key===latestKey && currentMedia()!=null){
-                                            if(found!=null){lyrics=found;candidates=emptyList();correction=0L}
+                                            if(found!=null){lyrics=found;loadedVersion=target.version;candidates=emptyList();correction=0L}
                                             else message="Не удалось сохранить текст"
                                         }
                                     } catch(cancelled:CancellationException){throw cancelled}

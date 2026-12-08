@@ -11509,5 +11509,13 @@
   "com.domenota.medialoader.ui.screens.PhotoEraserPathTest#secondFingerLatchesTransformUntilGestureEnds": {
     "skipped": false,
     "failed": false
+  },
+  "com.domenota.medialoader.data.playback.LocalTrackLyricsTest#textEditsKeepOriginalAndTimesAndRejectStaleOrRevokedWrites": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.LocalTrackLyricsTest#plainCorrectionInvalidatesOnlyGeneratedTimingAndIsRemovedByPrivacy": {
+    "skipped": false,
+    "failed": false
   }
 }

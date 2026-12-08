@@ -217,4 +217,44 @@ class LocalTrackLyricsTest {
             assertNull(store.read(a){true})
         }finally{audio.delete()}
     }
+    @Test fun textEditsKeepOriginalAndTimesAndRejectStaleOrRevokedWrites() {
+        val audio=File.createTempFile("lyrics-edits-",".mp3",context.cacheDir).apply{writeBytes(byteArrayOf(1,2,3))}
+        val doc=Uri.parse("content://test.lyrics/edits")
+        org.robolectric.Shadows.shadowOf(context.contentResolver).registerInputStreamSupplier(doc){java.io.ByteArrayInputStream("[00:01]Incorrect\n[00:02]Incorrect".toByteArray())}
+        try {
+            val a=access(audio);val store=LocalTrackLyrics(context)
+            val base=requireNotNull(store.importDocument(a,doc){true});val version=requireNotNull(store.versionKey(a){true})
+            val corrected=requireNotNull(store.editText(a,version,base,mapOf(1 to "Correct")){true})
+            assertEquals(listOf(1000L,2000L),corrected.timed.map{it.atMs})
+            assertEquals(listOf("Incorrect","Correct"),corrected.timed.map{it.text})
+            assertEquals("Incorrect\nCorrect",corrected.plain)
+            assertEquals(base,store.readOriginal(a){true})
+            assertEquals(corrected,LocalTrackLyrics(context).read(a){true})
+            assertNull(store.editText(a,version,base,mapOf(0 to "Stale")){true})
+            assertNull(store.editText(a,version,corrected,mapOf(0 to "Revoked")){false})
+            assertNull(store.editText(a,version,corrected,mapOf(0 to "Invalid\nrow")){true})
+            assertNull(store.importDocument(a,doc){true})
+            assertEquals(base,store.editText(a,version,corrected,null){true})
+            assertEquals(base,store.read(a){true})
+            assertArrayEquals(byteArrayOf(1,2,3),audio.readBytes())
+            audio.appendBytes(byteArrayOf(4));assertNull(store.editText(a,version,base,mapOf(0 to "Changed")){true})
+        }finally{audio.delete()}
+    }
+    @Test fun plainCorrectionInvalidatesOnlyGeneratedTimingAndIsRemovedByPrivacy() {
+        val audio=File.createTempFile("lyrics-edits-plain-",".mp3",context.cacheDir).apply{writeBytes(byteArrayOf(1,2,3))}
+        val doc=Uri.parse("content://test.lyrics/edits-plain")
+        org.robolectric.Shadows.shadowOf(context.contentResolver).registerInputStreamSupplier(doc){java.io.ByteArrayInputStream("One\nTwo".toByteArray())}
+        try {
+            val a=access(audio);val store=LocalTrackLyrics(context)
+            val base=requireNotNull(store.importDocument(a,doc){true});val version=requireNotNull(store.versionKey(a){true})
+            assertNotNull(store.saveAlignment(a,version,base,listOf(LyricLine(100,"One"),LyricLine(200,"Two"))){true})
+            val corrected=requireNotNull(store.editText(a,version,base,mapOf(0 to "First")){true})
+            assertEquals("First\nTwo",corrected.plain)
+            assertEquals(corrected,store.readWithExperimentalAlignment(a){true})
+            assertNull(store.saveAlignment(a,version,base,listOf(LyricLine(100,"One"),LyricLine(200,"Two"))){true})
+            synchronized(DuplicatePrivacyGuard.lock){LocalTrackLyrics.clearForPrivacy(context,a.ref.key,a.ref.aliases)}
+            assertNull(store.read(a){true})
+        }finally{audio.delete()}
+    }
+
 }
