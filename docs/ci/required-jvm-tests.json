@@ -11565,5 +11565,13 @@
   "com.domenota.medialoader.core.logging.CurrentLogExplanationTest#lyricsTimelineEventsAreExplainedWithoutExposingMediaIdentifiers": {
     "skipped": false,
     "failed": false
+  },
+  "com.domenota.medialoader.ui.components.FullSongQueryFieldTest#bothThemesUseNeutralInkEvenWhenParentTextStyleHasAccent": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.components.FullSongQueryFieldTest#bothProviderDialogsUseSharedQueryFieldsWithoutReplacingCallbacks": {
+    "skipped": false,
+    "failed": false
   }
 }

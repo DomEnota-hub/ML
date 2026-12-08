@@ -41,7 +41,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import com.domenota.medialoader.ui.components.NeutralTextButton as TextButton
@@ -843,7 +842,7 @@ fun HitMozSearchDialog(
                         TextButton(onClick = onDismiss) { Text("Закрыть") }
                     }
 
-                    OutlinedTextField(
+                    FullSongQueryField(
                         value = artist,
                         onValueChange = {
                             if (artist != it) {
@@ -851,11 +850,10 @@ fun HitMozSearchDialog(
                                 invalidateSearchAfterEdit()
                             }
                         },
-                        label = { Text("Исполнитель") },
-                        singleLine = true,
+                        label = "Исполнитель",
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    OutlinedTextField(
+                    FullSongQueryField(
                         value = title,
                         onValueChange = {
                             if (title != it) {
@@ -863,8 +861,7 @@ fun HitMozSearchDialog(
                                 invalidateSearchAfterEdit()
                             }
                         },
-                        label = { Text("Название") },
-                        singleLine = true,
+                        label = "Название",
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {

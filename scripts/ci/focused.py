@@ -39,6 +39,7 @@ PROFILES['media'] = ' '.join(dict.fromkeys(
        'ui.screens.PlaylistTracksScreenTest', 'ui.screens.PhotoEditorStageOneUiTest',
        'data.editor.PhotoEditorIntegratedRegressionTest', 'ui.components.HitMozSearchPageGateTest',
        'ui.components.HitMozSelectionGuardTest', 'ui.components.MuzmoDomProbePolicyTest',
+       'ui.components.FullSongQueryFieldTest',
        'ui.components.ProgressivePreviewTest', 'ui.screens.PhotoEraserPathTest',
        'data.editor.PhotoDrawingTest', 'data.editor.VideoGesturePolicyTest',
        'data.preview.ThumbnailRetryPolicyTest', 'data.editor.AiModelCatalogTest']))

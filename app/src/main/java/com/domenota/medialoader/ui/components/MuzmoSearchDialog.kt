@@ -449,12 +449,10 @@ fun MuzmoSearchDialog(
                         }
                         TextButton(onClick = onDismiss) { Text("Закрыть") }
                     }
-                    OutlinedTextField(artist, { if (artist != it) { artist = it; reset() } },
-                        label = { Text("Исполнитель") }, singleLine = true,
-                        modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(title, { if (title != it) { title = it; reset() } },
-                        label = { Text("Название") }, singleLine = true,
-                        modifier = Modifier.fillMaxWidth())
+                    FullSongQueryField(artist, { if (artist != it) { artist = it; reset() } },
+                        label = "Исполнитель", modifier = Modifier.fillMaxWidth())
+                    FullSongQueryField(title, { if (title != it) { title = it; reset() } },
+                        label = "Название", modifier = Modifier.fillMaxWidth())
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = ::search,
                             enabled = artist.isNotBlank() || title.isNotBlank()) {
