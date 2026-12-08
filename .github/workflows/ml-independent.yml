@@ -1,0 +1,110 @@
+name: MediaLoader independent checks
+on:
+  push:
+    branches: ['research/**', 'feature/**', 'fix/**', 'release/**', 'ci/**', 'main']
+  workflow_dispatch:
+    inputs:
+      stages:
+        description: Comma-separated build,lint,core,app,ui,tests,guards,device; or full (explicit)
+        default: build
+        type: string
+      profiles:
+        description: Optional existing risk profiles (comma-separated); tests stage only
+        default: ''
+        type: string
+      filters:
+        description: Optional exact test class or Class#method (comma-separated); tests stage only
+        default: ''
+        type: string
+      shards:
+        description: Maximum JVM shards per selected group (1-8)
+        default: '2'
+        type: string
+      parallel:
+        description: Maximum simultaneous matrix jobs (1-16)
+        default: '4'
+        type: string
+permissions:
+  contents: read
+env:
+  ML_EXPECTED_SHA: ${{ github.sha }}
+  ML_CI_PROFILE: 'true'
+jobs:
+  plan:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[ci ')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      parallel: ${{ steps.plan.outputs.parallel }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.ML_EXPECTED_SHA }}
+          persist-credentials: false
+      - name: Select exact independent jobs
+        id: plan
+        env:
+          REQUEST_STAGES: ${{ inputs.stages }}
+          REQUEST_PROFILES: ${{ inputs.profiles }}
+          REQUEST_FILTERS: ${{ inputs.filters }}
+          REQUEST_SHARDS: ${{ inputs.shards }}
+          REQUEST_PARALLEL: ${{ inputs.parallel }}
+          HEAD_MESSAGE: ${{ github.event.head_commit.message }}
+        run: python3 scripts/ci/independent.py plan
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ml-plan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ci-output/independent-plan.json
+          if-no-files-found: error
+          retention-days: 7
+  checks:
+    name: ${{ matrix.job.name }}
+    needs: plan
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJSON(needs.plan.outputs.parallel) }}
+      matrix:
+        job: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CI_JOB: ${{ toJSON(matrix.job) }}
+      CI_KIND: ${{ matrix.job.kind }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.ML_EXPECTED_SHA }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ml-plan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ci-output/
+      - name: Validate exact stage selection
+        run: python3 scripts/ci/independent.py check
+      - uses: ./.github/actions/ml-ci-setup
+        if: env.CI_KIND != 'guards'
+        with:
+          lane: ${{ matrix.job.kind == 'build' && 'arm64' || matrix.job.kind == 'tests' && 'jvm' || matrix.job.kind }}
+          epoch: v1
+      - name: Run selected stage only
+        run: python3 scripts/ci/independent.py run
+      - uses: actions/upload-artifact@v4
+        if: success() && env.CI_KIND == 'build'
+        with:
+          name: ml-build-${{ github.run_id }}-UNQUALIFIED-arm64
+          path: arm64-candidate/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ml-check-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.job.id }}
+          path: |
+            ci-output/
+            app/build/test-results/
+            app/build/ml-jvm-shards/
+            app/build/reports/
+            build/reports/profile/
+          retention-days: 7

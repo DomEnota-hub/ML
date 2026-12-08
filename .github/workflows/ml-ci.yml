@@ -1,4 +1,4 @@
-name: MediaLoader exact-source CI
+name: MediaLoader legacy explicit qualification
 on:
   pull_request:
     branches: [feature/ml-17209-batch1-stability-ui-vault, feature/ml-17209-batch2-vault-private-qa, feature/ml-stage5-qa-selective-archive, feature/ml-17211-simple-archive-replacement, ci/ml-17211-workflow-cleanup]
@@ -10,7 +10,7 @@ on:
         description: Quick feedback, focused QA candidate, full verification, stable qualification or opt-in performance
         type: choice
         options: [quick, qa, verify, qualify, perf]
-        default: verify
+        default: quick
       quick_profiles:
         description: Quick/QA; comma-separated baseline/chrome/collections/archive/privacy/navigation/library/playback/editors/download/storage/diagnostics
         default: baseline
