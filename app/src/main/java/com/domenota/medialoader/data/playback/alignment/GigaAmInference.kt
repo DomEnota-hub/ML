@@ -70,7 +70,9 @@ internal object GigaAmInference {
                 }
             }
             check();progress("Проверка синхронизации",null)
-            CtcLyricsAligner.align(emissions.toTypedArray(),lines.toTypedArray(),::check)
+            CtcLyricsAligner.alignPartial(emissions.toTypedArray(),lines.toTypedArray(),::check){detail->
+                com.domenota.medialoader.core.logging.AppLog.i("LyricsAlignment","ALIGNMENT_QUALITY · $detail")
+            }
         }
     }
 }

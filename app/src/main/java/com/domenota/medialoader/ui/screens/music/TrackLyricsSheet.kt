@@ -419,7 +419,7 @@ internal fun TrackLyricsSheet(
     val data=lyrics?.takeIf{ready}?.let{base->
         val manual=manualTiming
         if(manual!=null)LyricTiming.display(base,manual)
-        else if(experimental && base.timed.isEmpty())alignedLyrics?.takeIf{it.plain==base.plain && it.origin==base.origin}?:base else base
+        else if(experimental && base.timed.isEmpty())alignedLyrics?.takeIf{(it.timingRows!=null || it.plain==base.plain) && it.origin==base.origin}?:base else base
     }
     fun startAlignment(){
         val expected=lyrics?:return
@@ -471,7 +471,12 @@ internal fun TrackLyricsSheet(
         }
     }
     if(timingOpen && ready && timingReady && lyrics!=null && data!=null) {
-        val base=requireNotNull(lyrics);val seed=remember(key,manualTiming,data){manualTiming?:LyricTiming.seed(data)}
+        val base=requireNotNull(lyrics);val seed=remember(key){
+            val ai=alignedLyrics?.timingRows
+            val manual=manualTiming
+            if(manual!=null && experimental && ai!=null)LyricTiming.merge(manual,ai,durationMs)
+            else manual?:LyricTiming.seed(requireNotNull(data))
+        }
         val expected=manualTiming
         val verifiedAccess=access
         val version=loadedVersion
@@ -559,7 +564,7 @@ internal fun TrackLyricsSheet(
                 LazyColumn(state=settingsListState,modifier=Modifier.fillMaxWidth().weight(1f),
                     contentPadding=PaddingValues(top=4.dp,bottom=20.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                     if(!manualOpen && ready && data!=null) {
-                        item { LyricsSourceSummary(data,experimental && lyrics?.timed?.isEmpty()==true && data.timed.isNotEmpty()) }
+                        item { LyricsSourceSummary(data,experimental && manualTiming==null && lyrics?.timed?.isEmpty()==true && (data.timed.isNotEmpty()||data.timingRows!=null)) }
                     }
                     if(!manualOpen && ready) {
                         item {
@@ -580,7 +585,7 @@ internal fun TrackLyricsSheet(
                             }
                         }
                     }
-                    if(!manualOpen && experimental && ready && lyrics?.timed?.isEmpty()==true && !editing && data?.timed?.isEmpty()==true) {
+                    if(!manualOpen && experimental && ready && lyrics?.timed?.isEmpty()==true && !editing && (data?.timed?.isEmpty()==true || data?.timingRows?.any{!it.confirmed}==true)) {
                         item {
                             LyricsAlignmentCard(alignmentState,alignmentForTrack,alignmentNotice,
                                 com.domenota.medialoader.data.playback.alignment.LyricsAlignmentCoordinator.messageFor(alignmentState,data).takeIf{alignmentForTrack},

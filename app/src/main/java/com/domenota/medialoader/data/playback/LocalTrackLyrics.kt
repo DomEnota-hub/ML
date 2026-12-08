@@ -158,6 +158,7 @@ internal class LocalTrackLyrics(private val context:Context) {
             // Old AI timing cannot silently attach to edited words, even on restore.
             if(edits!=null && current!=corrected && o.has("manualTiming"))return@synchronized null
             if(edits==null)o.remove("manualTiming")
+            if(current!=corrected)o.remove("aiIntervals")
             if(current!=corrected)o.remove("alignment")
             val keys=aliases(access);if(keys.size !in 1..256)return@synchronized null
             o.put("aliases",JSONArray(keys.sorted()))
@@ -232,7 +233,45 @@ internal class LocalTrackLyrics(private val context:Context) {
         if(!admitted(access,allowed))return null
         return key(source(access))?.takeIf{admitted(access,allowed)}
     }
+    private fun readAiRows(version:String,access:AudioBookmarkAdmission,base:TrackLyrics):List<LyricTimingRow>?=runCatching {
+        val o=readRecord(file(version))?:return@runCatching null
+        require(o.getInt("schema")==2&&o.getString("key")==version&&recordAliases(o).any(aliases(access)::contains))
+        val patch=o.getJSONObject("aiIntervals")
+        require(patch.getString("base")==fingerprint(base)&&patch.getString("model")==com.domenota.medialoader.data.editor.GigaAmModelStore.SHA256)
+        require(patch.getString("revision")=="gigaam-intervals-v1")
+        val data=patch.getJSONArray("rows");require(data.length() in 1..500)
+        val rows=(0 until data.length()).map{i->data.getJSONArray(i).let{r->
+            LyricTimingRow(r.getString(0),if(r.isNull(1))null else r.getLong(1),if(r.isNull(2))null else r.getLong(2),
+                LyricTimingStatus.valueOf(r.getString(3))) }}
+        rows.takeIf{it.map{r->r.text}==LyricTiming.seed(base).map{r->r.text}&&LyricTiming.valid(it,86400000)&&
+            it.all{r->r.status in setOf(LyricTimingStatus.UNSET,LyricTimingStatus.AI,LyricTimingStatus.DRAFT)}}
+    }.getOrNull()
+    fun saveAiIntervals(access:AudioBookmarkAdmission,version:String,base:TrackLyrics,rows:List<LyricTimingRow>,allowed:()->Boolean):Boolean {
+        if(base.timed.isNotEmpty()||rows.size>500||rows.map{it.text}!=LyricTiming.seed(base).map{it.text}||
+            !LyricTiming.valid(rows,86400000)||rows.none{it.startMs!=null}||
+            rows.any{it.status !in setOf(LyricTimingStatus.UNSET,LyricTimingStatus.AI,LyricTimingStatus.DRAFT)})return false
+        if(!admitted(access,allowed)||versionKey(access,allowed)!=version)return false
+        return synchronized(DuplicatePrivacyGuard.lock){
+            if(!admitted(access,allowed)||versionKey(access,allowed)!=version||read(access,allowed)!=base)return@synchronized false
+            val previous=readRecord(file(version))
+            if(previous!=null && !runCatching{previous.getInt("schema")==2&&previous.getString("key")==version&&
+                recordAliases(previous).any(aliases(access)::contains)}.getOrDefault(false))return@synchronized false
+            val o=previous?:JSONObject().put("schema",2).put("key",version).put("origin","LRCLIB").put("preferred",false)
+                .put("plain","").put("timed",JSONArray()).put("alignmentOnly",true)
+            val keys=aliases(access);if(keys.size !in 1..256)return@synchronized false
+            o.put("aliases",JSONArray(keys.sorted())).put("aiIntervals",JSONObject().put("base",fingerprint(base))
+                .put("model",com.domenota.medialoader.data.editor.GigaAmModelStore.SHA256).put("revision","gigaam-intervals-v1")
+                .put("rows",JSONArray().apply{rows.forEach{r->put(JSONArray().put(r.text).put(r.startMs?:JSONObject.NULL)
+                    .put(r.endMs?:JSONObject.NULL).put(r.status.name))}}))
+            val bytes=o.toString().toByteArray(Charsets.UTF_8);if(bytes.size>2*LyricsParser.MAX_BYTES)return@synchronized false
+            check(root.isDirectory||root.mkdirs());val atomic=AtomicFile(file(version));val out=atomic.startWrite()
+            try{out.write(bytes);check(admitted(access,allowed)&&key(source(access))==version);atomic.finishWrite(out)}
+            catch(t:Throwable){atomic.failWrite(out);throw t}
+            true
+        }
+    }
     private fun readAlignment(version:String,access:AudioBookmarkAdmission,base:TrackLyrics):TrackLyrics?=runCatching {
+        readAiRows(version,access,base)?.let{return@runCatching LyricTiming.display(base,it)}
         val o=readRecord(file(version)) ?: return@runCatching null
         if(o.getInt("schema")!=2 || o.getString("key")!=version || recordAliases(o).none(aliases(access)::contains))return@runCatching null
         val alignment=o.getJSONObject("alignment")

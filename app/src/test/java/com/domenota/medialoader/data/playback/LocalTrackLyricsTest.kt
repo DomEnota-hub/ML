@@ -300,4 +300,28 @@ class LocalTrackLyricsTest {
         }finally{sidecar.delete();audio.delete()}
     }
 
+
+    @Test fun manualIntervalsPersistSeparatelyAndAiCannotOverwriteThem() {
+        val audio=File.createTempFile("lyrics-intervals-",".mp3",context.cacheDir).apply{writeBytes(byteArrayOf(1,2,3))}
+        val a=access(audio)
+        try{
+            val store=LocalTrackLyrics(context);val v=requireNotNull(store.versionKey(a){true})
+            val base=requireNotNull(store.savePlainText(a,v,"Первая\nВторая"){true})
+            val manual=listOf(LyricTimingRow("Первая",100,900,LyricTimingStatus.MANUAL),LyricTimingRow("Вторая"))
+            assertTrue(store.saveManualTiming(a,v,base,null,manual,5000){true})
+            assertEquals(manual,LocalTrackLyrics(context).readManualTiming(a,base){true})
+            assertEquals(base,store.read(a){true})
+            assertFalse(store.saveManualTiming(a,v,base,null,null,5000){true})
+            assertFalse(store.saveManualTiming(a,v,base,manual,null,5000){false})
+            val ai=listOf(LyricTimingRow("Первая",200,800,LyricTimingStatus.AI),LyricTimingRow("Вторая",2000,3000,LyricTimingStatus.DRAFT))
+            assertTrue(store.saveAiIntervals(a,v,base,ai){true})
+            assertEquals(manual,store.readManualTiming(a,base){true})
+            assertEquals(ai,store.readWithExperimentalAlignment(a){true}?.timingRows)
+            val merged=LyricTiming.merge(manual,ai,5000)
+            assertEquals(manual[0],merged[0]);assertEquals(ai[1],merged[1])
+            assertTrue(store.saveManualTiming(a,v,base,manual,null,5000){true})
+            assertNull(store.readManualTiming(a,base){true})
+            assertEquals(ai,store.readWithExperimentalAlignment(a){true}?.timingRows)
+        }finally{audio.delete()}
+    }
 }

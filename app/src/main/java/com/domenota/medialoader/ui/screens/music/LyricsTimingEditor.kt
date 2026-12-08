@@ -3,6 +3,8 @@ package com.domenota.medialoader.ui.screens.music
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
@@ -51,6 +53,7 @@ internal fun LyricsTimingEditor(player:Player,positionMs:Long,durationMs:Long,in
     var center by remember{mutableLongStateOf(positionMs)}
     var scrub by remember{mutableLongStateOf(positionMs)}
     var dragging by remember{mutableStateOf(false)}
+    var dragSnapshot by remember{mutableStateOf<List<LyricTimingRow>?>(null)}
     var peaks by remember{mutableStateOf(FloatArray(0))}
     var playing by remember{mutableStateOf(player.isPlaying)}
     var speed by remember{mutableFloatStateOf(player.playbackParameters.speed)}
@@ -67,7 +70,7 @@ internal fun LyricsTimingEditor(player:Player,positionMs:Long,durationMs:Long,in
     fun usable()=!busy&&currentAllowed()
     fun seek(value:Long){if(usable()&&player.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM))
         player.seekTo(value.coerceIn(0,(durationMs-1).coerceAtLeast(0)))}
-    fun change(next:List<LyricTimingRow>){if(!usable()||next==rows)return;undo=(undo+listOf(rows)).takeLast(40);redo=emptyList();rows=next
+    fun change(next:List<LyricTimingRow>){if(!usable()||next==rows)return;if(!dragging)undo=(undo+listOf(rows)).takeLast(40);redo=emptyList();rows=next
         selected=selected.coerceIn(0,rows.lastIndex);notice=null}
     fun update(next:LyricTimingRow){change(rows.mapIndexed{i,r->if(i==selected)next else r})}
     fun select(index:Int){if(!usable()||index !in rows.indices)return;selected=index;edgeStart=true;loop=false
@@ -129,10 +132,10 @@ internal fun LyricsTimingEditor(player:Player,positionMs:Long,durationMs:Long,in
                 FilterChip(!realtime,{realtime=false},label={Text("Точная настройка")})
                 FilterChip(realtime,{realtime=true;loop=false},label={Text("В реальном времени")})
             }
-            Surface(shape=RoundedCornerShape(18.dp),color=colors.surfaceContainerHigh){
-                Column(Modifier.fillMaxWidth().padding(10.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+            Surface(modifier=Modifier.weight(1.7f),shape=RoundedCornerShape(18.dp),color=colors.surfaceContainerHigh){
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(10.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
                     Text(row?.text.orEmpty(),style=MaterialTheme.typography.titleMedium,color=accent,fontWeight=FontWeight.Medium,
-                        modifier=Modifier.heightIn(max=90.dp).testTag("timing-selected-text"))
+                        modifier=Modifier.heightIn(max=90.dp).verticalScroll(rememberScrollState()).testTag("timing-selected-text"))
                     Row(verticalAlignment=Alignment.CenterVertically){
                         Text(timingLabel(scrub),style=MaterialTheme.typography.headlineSmall,color=accent,modifier=Modifier.weight(1f))
                         IconButton(onClick={if(usable()&&player.isCommandAvailable(Player.COMMAND_PLAY_PAUSE)){if(playing)player.pause() else player.play()}},enabled=!busy){
@@ -149,12 +152,12 @@ internal fun LyricsTimingEditor(player:Player,positionMs:Long,durationMs:Long,in
                         }.pointerInput(left,right,selected){
                             var movingStart=false
                             detectDragGestures(onDragStart={p->
-                                dragging=true
+                                dragging=true;dragSnapshot=rows
                                 val at=left+(p.x/size.width).coerceIn(0f,1f).times(span).toLong()
                                 val r=rows.getOrNull(selected)
                                 movingStart=if(r?.startMs==null)true else if(r.endMs==null)false else abs(at-r.startMs)<=abs(at-r.endMs)
                                 edgeStart=movingStart
-                            },onDragEnd={dragging=false;seek(scrub)},onDragCancel={dragging=false}){change,_->
+                            },onDragEnd={dragging=false;dragSnapshot?.let{if(it!=rows)undo=(undo+listOf(it)).takeLast(40)};dragSnapshot=null;seek(scrub)},onDragCancel={dragging=false;dragSnapshot?.let{rows=it};dragSnapshot=null}){change,_->
                                 change.consume();val at=left+(change.position.x/size.width).coerceIn(0f,1f).times(span).toLong()
                                 scrub=at;mark(movingStart,at)
                             }
@@ -244,7 +247,7 @@ internal fun LyricsTimingEditor(player:Player,positionMs:Long,durationMs:Long,in
                                     if(r.status==LyricTimingStatus.AI)" · AI" else if(r.status==LyricTimingStatus.MANUAL)" · вручную" else "",
                                     style=MaterialTheme.typography.labelMedium,color=colors.onSurfaceVariant)
                             }
-                            if(i==selected)IconButton(onClick={update(LyricTimingRow(r.text))},enabled=!busy){Icon(Icons.Rounded.DeleteOutline,"Очистить метки")}
+                            if(i==selected)IconButton(onClick={update(LyricTimingRow(r.text,status=LyricTimingStatus.DRAFT))},enabled=!busy){Icon(Icons.Rounded.DeleteOutline,"Очистить метки")}
                         }
                     }
                 }
@@ -266,7 +269,7 @@ internal fun LyricsTimingEditor(player:Player,positionMs:Long,durationMs:Long,in
                     }
                 }
                 Spacer(Modifier.weight(1f))
-                if(!realtime)TextButton(onClick={if(confirm())nextLine()},enabled=!busy&&row?.startMs!=null&&row.endMs!=null){Text("Подтвердить →")}
+                if(!realtime)TextButton(onClick={if(confirm())nextLine()},enabled=!busy&&row?.startMs!=null&&row.endMs!=null){Text("Подтвердить")}
             }
             (notice?:message)?.let{Text(it,color=colors.error,style=MaterialTheme.typography.bodySmall)}
             Button(onClick={onSave(rows)},enabled=!busy&&valid,modifier=Modifier.fillMaxWidth().padding(bottom=6.dp).testTag("timing-save"),

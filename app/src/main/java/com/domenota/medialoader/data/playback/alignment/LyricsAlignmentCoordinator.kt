@@ -154,7 +154,7 @@ internal object LyricsAlignmentCoordinator {
             // A sheet lease proves its UI read, not a durable background admission.
             // Every start, including an ordinary supplied request, gets the same proof.
             val preparationStarted=android.os.SystemClock.elapsedRealtime()
-            val catalog=LyricsBatchCatalog.read(app){!cancelled&&coroutine.isActive&&ExperimentalLyricsAccess.allowed(app)}
+            val catalog=LyricsBatchCatalog.read(app,supplied?.ref?.item?.savedUri){!cancelled&&coroutine.isActive&&ExperimentalLyricsAccess.allowed(app)}
             AppLog.i("LyricsAlignment","ALIGNMENT_PREP · stage=CATALOG · elapsedMs=${android.os.SystemClock.elapsedRealtime()-preparationStarted} · entries=${catalog.entries.size}")
             val access=catalog.entries[r.version] ?: error("Исходный трек изменился или недоступен")
             val store=LocalTrackLyrics(app)
@@ -186,9 +186,17 @@ internal object LyricsAlignmentCoordinator {
                 }else{
                     progress("Сохранение синхронизации",null)
                     check(catalog.current()){"Доступ к медиатеке изменился"}
-                    val timed=lines.mapIndexed{i,line->LyricLine(aligned.onsetsMs[i],line)}
-                    check(store.saveAlignment(access,r.version,original,timed,::current)!=null){"Текст изменился или результат не сохранён"}
-                    status=TaskStatus.COMPLETE;outcomes=TaskOutcomes(generated=1);resultMessage="Текст синхронизирован"
+                    val rows=lines.mapIndexed{i,line->
+                        if(aligned.onsetsMs[i]<0) LyricTimingRow(line)
+                        else LyricTimingRow(line,aligned.onsetsMs[i],aligned.endsMs[i],
+                            if(aligned.trusted[i])LyricTimingStatus.AI else LyricTimingStatus.DRAFT)
+                    }
+                    check(store.saveAiIntervals(access,r.version,original,rows,::current)){"Текст изменился или результат не сохранён"}
+                    val confirmed=rows.count{it.confirmed}
+                    status=if(confirmed==rows.size)TaskStatus.COMPLETE else TaskStatus.PARTIAL
+                    outcomes=TaskOutcomes(generated=1)
+                    resultMessage=if(confirmed==rows.size)"Текст синхронизирован" else
+                        "Подготовлены фрагменты: ${rows.count{it.startMs!=null}}/${rows.size}. Проверьте интервалы вручную"
                 }
             }
         }catch(cancel:CancellationException){

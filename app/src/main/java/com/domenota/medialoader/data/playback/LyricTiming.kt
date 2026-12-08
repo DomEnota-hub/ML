@@ -11,7 +11,7 @@ internal data class LyricTimingRow(val text:String,val startMs:Long?=null,val en
 /** The row index identifies an occurrence, even when the words repeat. */
 internal object LyricTiming {
     fun seed(base:TrackLyrics):List<LyricTimingRow> = base.timingRows ?: if(base.timed.isNotEmpty())
-        base.timed.filter{it.text.isNotBlank()}.map{LyricTimingRow(it.text,it.atMs,status=LyricTimingStatus.SOURCE)}
+        base.timed.filter{it.text.isNotBlank()}.map{LyricTimingRow(it.text,it.atMs,it.endMs,status=LyricTimingStatus.SOURCE)}
         else base.plain.lines().filter{it.isNotBlank()}.map{LyricTimingRow(it)}
 
     fun valid(rows:List<LyricTimingRow>,duration:Long):Boolean {
@@ -51,5 +51,18 @@ internal object LyricTiming {
     fun sameWords(base:TrackLyrics,rows:List<LyricTimingRow>):Boolean {
         fun words(values:List<String>)=values.joinToString(" ").trim().replace(Regex("\\s+")," ")
         return words(seed(base).map{it.text})==words(rows.map{it.text})
+    }
+
+    /** Keep every user-edited/cleared row. Only fill untouched source/unset rows with exact occurrence matches. */
+    fun merge(manual:List<LyricTimingRow>,ai:List<LyricTimingRow>,duration:Long):List<LyricTimingRow> {
+        if(manual.map{it.text}!=ai.map{it.text})return manual
+        var result=manual
+        for(i in manual.indices) {
+            val m=manual[i];val a=ai[i]
+            if(m.status!=LyricTimingStatus.UNSET || a.startMs==null || a.endMs==null)continue
+            val candidate=result.mapIndexed{j,r->if(i==j)a.copy(status=LyricTimingStatus.DRAFT) else r}
+            if(valid(candidate,duration))result=candidate
+        }
+        return result
     }
 }

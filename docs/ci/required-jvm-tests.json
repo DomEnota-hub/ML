@@ -6086,6 +6086,10 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.data.playback.CtcLyricsAlignerTest#partialUsesOnlyUniqueExactAcousticDraftsAndNeverInventsMissingRows": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.data.playback.CtcLyricsAlignerTest#repeatsRequireBlankAndPausesDoNotReceiveInterpolatedLines": {
     "failed": false,
     "skipped": false
@@ -6093,6 +6097,10 @@
   "com.domenota.medialoader.data.playback.CtcLyricsAlignerTest#silenceAndUnrelatedTextDeclineInsteadOfProducingTiming": {
     "failed": false,
     "skipped": false
+  },
+  "com.domenota.medialoader.data.playback.CtcLyricsAlignerTest#strictAlignmentIncludesEndAndLeavesInstrumentalGap": {
+    "skipped": false,
+    "failed": false
   },
   "com.domenota.medialoader.data.playback.CtcLyricsAlignerTest#unsupportedTextAndInvalidProbabilitiesDeclineAndCancellationPropagates": {
     "failed": false,
@@ -6383,6 +6391,10 @@
     "failed": false
   },
   "com.domenota.medialoader.data.playback.LocalTrackLyricsTest#localSidecarRequiresLivePublicSourceAndNeverWritesAudio": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.LocalTrackLyricsTest#manualIntervalsPersistSeparatelyAndAiCannotOverwriteThem": {
     "skipped": false,
     "failed": false
   },

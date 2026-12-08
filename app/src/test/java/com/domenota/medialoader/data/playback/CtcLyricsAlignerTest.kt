@@ -46,4 +46,20 @@ class CtcLyricsAlignerTest {
         val p=Array(15000){peaks(1)[0]}
         assertNull(CtcLyricsAligner.align(p,arrayOf("аб".repeat(3000))) {})
     }
+
+    @Test fun partialUsesOnlyUniqueExactAcousticDraftsAndNeverInventsMissingRows() {
+        val p=peaks(33,1,2,3,4,5,6,7,8,33,0,33,9,10,33)
+        val reports=mutableListOf<String>()
+        val r=requireNotNull(CtcLyricsAligner.alignPartial(p,arrayOf("абвгдежз","неизвестный текст"),{},reports::add))
+        assertEquals(40L,r.onsetsMs[0]);assertEquals(360L,r.endsMs[0])
+        assertFalse(r.trusted[0]);assertEquals(-1L,r.onsetsMs[1])
+        assertTrue(reports.any{it.startsWith("PARTIAL_DRAFT")})
+        assertNull(CtcLyricsAligner.alignPartial(p,arrayOf("абвгдежз","абвгдежз","другой текст"),{}){})
+    }
+    @Test fun strictAlignmentIncludesEndAndLeavesInstrumentalGap() {
+        val r=requireNotNull(CtcLyricsAligner.align(peaks(33,1,33,33,33,0,33,33,2,33),arrayOf("а","б")){})
+        assertArrayEquals(longArrayOf(40,320),r.onsetsMs)
+        assertArrayEquals(longArrayOf(80,360),r.endsMs)
+        assertTrue(r.trusted.all{it})
+    }
 }
