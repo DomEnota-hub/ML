@@ -59,7 +59,7 @@ class SettingsIconPaletteTest {
         }
     }
     /**
-     * All 37 visible settings items have their own accent. This catches the
+     * All 40 listed settings items have their own accent. This catches the
      * shared PLAYER/FOLDER colours that survived the previous QA releases.
      */
     @Test fun everyVisibleSettingsRowHasItsOwnColourInBothThemes() {
@@ -98,13 +98,14 @@ class SettingsIconPaletteTest {
             SettingIconTone.ADVANCED_LOG,
             SettingIconTone.PERFORMANCE,
             SettingIconTone.RECOVERY_LAB,
+            SettingIconTone.LYRICS_ALIGNMENT,
             SettingIconTone.AI_MODELS,
             SettingIconTone.SHORTCUTS,
             SettingIconTone.SHORTCUT_STYLE,
             SettingIconTone.SHORTCUT_GALLERY,
             SettingIconTone.SHORTCUT_MUSIC,
         )
-        assertEquals(39, rows.size)
+        assertEquals(40, rows.size)
         for (dark in listOf(false, true)) {
             val samples = rows.map { it.swatch(dark) }
             val duplicateColors = samples.groupingBy { it.foreground }.eachCount().filterValues { it > 1 }.keys

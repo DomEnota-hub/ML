@@ -1314,9 +1314,9 @@ fun SettingsScreen(
                     iconTone = SettingIconTone.RECOVERY_LAB,
                     onClick = { setRecoveryLabOpen(true) })
                 GroupDivider()
-                SettingRow(Icons.Rounded.Science,"Экспериментальная синхронизация",
+                SettingRow(Icons.Rounded.GraphicEq,"Экспериментальная синхронизация",
                     if(experimentalLyrics)"GigaAM · включена" else "GigaAM · выключена",
-                    grouped=true,iconTone=SettingIconTone.RECOVERY_LAB,showChevron=false,
+                    grouped=true,iconTone=SettingIconTone.LYRICS_ALIGNMENT,showChevron=false,
                     trailing={Switch(checked=experimentalLyrics,onCheckedChange={value->
                         com.domenota.medialoader.data.playback.alignment.ExperimentalLyricsAccess.setEnabled(context,value)
                     })},onClick={com.domenota.medialoader.data.playback.alignment.ExperimentalLyricsAccess.setEnabled(context,!experimentalLyrics)})
