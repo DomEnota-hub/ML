@@ -65,7 +65,9 @@ internal object LyricsAudioDecoder {
                 mime=="audio/mpeg" && rawMpegAudio(context,uri)
             checkWork()
             AppLog.i("LyricsAlignment","PCM_SOURCE · mime=$safeMime · sourceStartUs=$sourceStartUs · rawMp3=$rawMp3 · rate=${format.getInteger(MediaFormat.KEY_SAMPLE_RATE)} · channels=${format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)}")
-            val timeline=PcmTimeline(sourceStartUs,rawMp3)
+            // The zero-origin MPEG audio case is also eligible; the timeline itself
+            // requires the exact first short slot and subsequent full slot cadence.
+            val timeline=PcmTimeline(sourceStartUs,rawMp3,mime=="audio/mpeg")
             val codec = MediaCodec.createDecoderByType(mime)
             decoder = codec
             codec.configure(format,null,null,0); codec.start()
@@ -76,7 +78,8 @@ internal object LyricsAudioDecoder {
             var inputDone = false
             var emptyPolls = 0
             val info = MediaCodec.BufferInfo()
-            var started=false;var accepted=0L
+            var started=false;var accepted=0L;var outputBuffers=0
+            AppLog.i("LyricsAlignment","PCM_CODEC · name=${codec.name.takeIf{it.matches(Regex("[A-Za-z0-9._-]{1,100}"))} ?: "other"} · encoderDelay=${if(format.containsKey(MediaFormat.KEY_ENCODER_DELAY))format.getInteger(MediaFormat.KEY_ENCODER_DELAY) else -1} · encoderPadding=${if(format.containsKey(MediaFormat.KEY_ENCODER_PADDING))format.getInteger(MediaFormat.KEY_ENCODER_PADDING) else -1}")
             while (true) {
                 active.ensureActive()
                 if (!inputDone) {
@@ -110,7 +113,14 @@ internal object LyricsAudioDecoder {
                             val frames=buffer.remaining()/frameBytes
                             // Validate every real buffer, including preroll, on the raw clock.
                             // Zero-length EOS/configuration buffers have no meaningful timestamp.
-                            timeline.accept(info.presentationTimeUs,frames,rate)
+                            if(frames>0 && outputBuffers++<3)
+                                AppLog.i("LyricsAlignment","PCM_BUFFER · index=$outputBuffers · ptsUs=${info.presentationTimeUs} · frames=$frames · rate=$rate · flags=${info.flags}")
+                            val initialGap=timeline.accept(info.presentationTimeUs,frames,rate)
+                            if(initialGap>0){
+                                val converter=requireNotNull(resampler){"Начальный кадр PCM не сохранён"}
+                                AppLog.i("LyricsAlignment","PCM_INITIAL_SLOT · paddedFrames=$initialGap · rate=$rate · ptsUs=${info.presentationTimeUs}")
+                                repeat(initialGap){converter.accept(0f)}
+                            }
                             val mapped=if(frames>0)timeline.playbackPtsUs(info.presentationTimeUs) else 0L
                             val skip=PcmTimeline.skipBeforeZero(mapped,frames,rate)
                             buffer.position(buffer.position()+skip*frameBytes)

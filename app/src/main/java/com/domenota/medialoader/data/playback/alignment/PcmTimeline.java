@@ -25,10 +25,13 @@ public final class PcmTimeline {
     }
   }
   private long frames=0,originUs=0;
-  private int rate=0;
+  private int rate=0, buffers=0;
+  private final boolean allowMpegInitialSlot;
   private final long clockOriginUs;
   public PcmTimeline(){this(0L,false);}
-  public PcmTimeline(long firstSourcePtsUs,boolean rawMp3) {
+  public PcmTimeline(long firstSourcePtsUs,boolean rawMp3) {this(firstSourcePtsUs,rawMp3,false);}
+  public PcmTimeline(long firstSourcePtsUs,boolean rawMp3,boolean allowMpegInitialSlot) {
+    this.allowMpegInitialSlot=allowMpegInitialSlot;
     if(firstSourcePtsUs>=-ROUNDING_US && firstSourcePtsUs<=ROUNDING_US)clockOriginUs=0L;
     else if(rawMp3 && firstSourcePtsUs>0L && firstSourcePtsUs<=MAX_START_OFFSET_US)clockOriginUs=firstSourcePtsUs;
     else throw new Failure(Reason.SOURCE_ORIGIN,firstSourcePtsUs,0L);
@@ -38,8 +41,9 @@ public final class PcmTimeline {
     if(ptsUs< -1000000L || ptsUs>601000000L)throw new Failure(Reason.RANGE,ptsUs,0L);
     return ptsUs-clockOriginUs;
   }
-  public void accept(long ptsUs,int count,int sampleRate) {
-    if(count<=0)return;
+  /** Returns the number of silent source-rate frames needed before this buffer. */
+  public int accept(long ptsUs,int count,int sampleRate) {
+    if(count<=0)return 0;
     if(sampleRate<8000 || sampleRate>384000)throw new Failure(Reason.RANGE,ptsUs,0L);
     long mapped=playbackPtsUs(ptsUs);
     if(rate==0) {
@@ -49,8 +53,25 @@ public final class PcmTimeline {
     }
     if(rate!=sampleRate)throw new Failure(Reason.RATE_CHANGED,ptsUs,originUs+frames*1000000L/rate);
     long expected=originUs+frames*1000000L/rate;
-    if(Math.abs(ptsUs-expected)>ROUNDING_US)throw new Failure(Reason.DISCONTINUITY,ptsUs,expected);
+    int gap=0;
+    if(Math.abs(ptsUs-expected)>ROUNDING_US) {
+      // MPEG-1 Layer III can retain only part of its first decoded slot while
+      // the next output PTS still advances by the entire 1152-sample slot.
+      // Permit only this positive, initial, sample-exact geometry; do not
+      // relax later drift or repair arbitrary missing compressed frames.
+      if(allowMpegInitialSlot && buffers==1 && frames>0 && frames<1152 &&
+          (rate==32000 || rate==44100 || rate==48000) &&
+          count>=1152 && count%1152==0 &&
+          originUs>=clockOriginUs && mapped<=MAX_START_OFFSET_US &&
+          ptsUs>expected &&
+          Math.abs((ptsUs-originUs)*rate-1152L*1000000L)<=2L*rate) {
+        gap=1152-(int)frames;
+        frames+=gap;
+      } else throw new Failure(Reason.DISCONTINUITY,ptsUs,expected);
+    }
     frames+=count;
+    buffers++;
+    return gap;
   }
   /** Drop preroll before playback zero, including fractional-frame rounding. */
   public static int skipBeforeZero(long mappedPtsUs,int count,int sampleRate) {

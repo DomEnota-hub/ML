@@ -51,4 +51,27 @@ class LyricsPcmTimelineTest {
         assertEquals(100,PcmTimeline.skipBeforeZero(-100000,100,44100))
         assertEquals(0,PcmTimeline.skipBeforeZero(1000,100,44100))
     }
+    @Test fun observedMpegInitialShortSlotIsCompensatedExactlyOnce() {
+        val timeline=PcmTimeline(0,false,true)
+        assertEquals(0,timeline.accept(14126,95,44100))
+        assertEquals(1057,timeline.accept(40249,1152,44100))
+        assertEquals(0,timeline.accept(66371,1152,44100))
+        val late=runCatching{timeline.accept(116462,1152,44100)}.exceptionOrNull() as PcmTimeline.Failure
+        assertEquals(PcmTimeline.Reason.DISCONTINUITY,late.reason)
+    }
+    @Test fun initialSlotCompensationRejectsUnprovenGeometry() {
+        for (timeline in listOf(PcmTimeline(0,false,false),PcmTimeline(0,false,true))) {
+            timeline.accept(14126,95,44100)
+            val badPts=if(timeline.clockOriginUs()==0L)40260L else 40249L
+            assertEquals(PcmTimeline.Reason.DISCONTINUITY,(runCatching{timeline.accept(badPts,1152,44100)}.exceptionOrNull() as PcmTimeline.Failure).reason)
+        }
+        val notMpeg=PcmTimeline(0,false,false);notMpeg.accept(14126,95,44100)
+        assertTrue(runCatching{notMpeg.accept(40249,1152,44100)}.isFailure)
+        val shortSecond=PcmTimeline(0,false,true);shortSecond.accept(14126,95,44100)
+        assertTrue(runCatching{shortSecond.accept(40249,95,44100)}.isFailure)
+        val full=PcmTimeline(0,false,true);full.accept(0,1152,44100)
+        assertTrue(runCatching{full.accept(52245,1152,44100)}.isFailure)
+        val overlap=PcmTimeline(0,false,true);overlap.accept(14126,95,44100)
+        assertTrue(runCatching{overlap.accept(10000,1152,44100)}.isFailure)
+    }
 }

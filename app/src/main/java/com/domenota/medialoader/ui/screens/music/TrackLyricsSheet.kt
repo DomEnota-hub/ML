@@ -39,6 +39,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import android.os.Build
+import android.view.WindowManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.MediaItem
@@ -81,6 +87,7 @@ internal object LyricsPanelAnchors {
 
 @Composable
 internal fun LyricsExpandablePanel(onDismissRequest:()->Unit,onBackRequest:()->Unit,content:@Composable ()->Unit) {
+    val hostView=LocalView.current
     val latestDismiss by rememberUpdatedState(onDismissRequest)
     val scope=rememberCoroutineScope()
     var settled by rememberSaveable{mutableStateOf(LyricsPanelPosition.NORMAL.name)}
@@ -88,9 +95,25 @@ internal fun LyricsExpandablePanel(onDismissRequest:()->Unit,onBackRequest:()->U
         dismissOnBackPress=true,dismissOnClickOutside=false,usePlatformDefaultWidth=false,decorFitsSystemWindows=false)) {
         com.domenota.medialoader.ui.theme.TransparentWindowNavigation()
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.scrim.copy(alpha=.24f))){
-            // This is an independent dialog window. Read its raw safe insets rather
-            // than subtracting any insets already consumed by the parent player.
-            BoxWithConstraints(Modifier.fillMaxSize().padding(WindowInsets.safeDrawing.asPaddingValues())){
+            // The dialog may dispatch zero/consumed Compose navigation insets on
+            // some edge-to-edge devices. Combine native window geometry and Compose
+            // safeDrawing (including IME), by maximum, never by summing padding.
+            val dialogView=LocalView.current
+            val configuration=LocalConfiguration.current
+            val nativeInsets=remember(configuration,hostView,dialogView) {
+                val types=WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+                val host=ViewCompat.getRootWindowInsets(hostView)?.getInsetsIgnoringVisibility(types)
+                val dialog=ViewCompat.getRootWindowInsets(dialogView)?.getInsetsIgnoringVisibility(types)
+                val metrics=if(Build.VERSION.SDK_INT>=30) {
+                    hostView.context.getSystemService(WindowManager::class.java)?.currentWindowMetrics?.windowInsets
+                        ?.let{WindowInsetsCompat.toWindowInsetsCompat(it).getInsetsIgnoringVisibility(types)}
+                }else null
+                val all=listOfNotNull(host,dialog,metrics)
+                WindowInsets(left=all.maxOfOrNull{it.left}?:0,top=all.maxOfOrNull{it.top}?:0,
+                    right=all.maxOfOrNull{it.right}?:0,bottom=all.maxOfOrNull{it.bottom}?:0)
+            }
+            val safeInsets=WindowInsets.safeDrawing.union(nativeInsets)
+            BoxWithConstraints(Modifier.fillMaxSize().padding(safeInsets.asPaddingValues())){
                 val density=LocalDensity.current
                 val full=with(density){maxHeight.toPx()}.coerceAtLeast(1f)
                 var height by remember(full){mutableFloatStateOf(LyricsPanelAnchors.height(LyricsPanelPosition.valueOf(settled),full))}

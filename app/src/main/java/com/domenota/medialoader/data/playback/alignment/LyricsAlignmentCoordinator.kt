@@ -153,7 +153,9 @@ internal object LyricsAlignmentCoordinator {
             checkRunning()
             // A sheet lease proves its UI read, not a durable background admission.
             // Every start, including an ordinary supplied request, gets the same proof.
+            val preparationStarted=android.os.SystemClock.elapsedRealtime()
             val catalog=LyricsBatchCatalog.read(app){!cancelled&&coroutine.isActive&&ExperimentalLyricsAccess.allowed(app)}
+            AppLog.i("LyricsAlignment","ALIGNMENT_PREP · stage=CATALOG · elapsedMs=${android.os.SystemClock.elapsedRealtime()-preparationStarted} · entries=${catalog.entries.size}")
             val access=catalog.entries[r.version] ?: error("Исходный трек изменился или недоступен")
             val store=LocalTrackLyrics(app)
             fun allowed()=!cancelled&&coroutine.isActive&&ExperimentalLyricsAccess.allowed(app)&&runCatching{access.requireCurrent(app)}.isSuccess&&
@@ -162,6 +164,7 @@ internal object LyricsAlignmentCoordinator {
             check(current())
             val original=store.read(access,::allowed) ?: error("Исходный текст недоступен")
             check(digest(original.plain)==r.text){"Версия текста изменилась"}
+            AppLog.i("LyricsAlignment","ALIGNMENT_PREP · stage=ADMISSION_READY · elapsedMs=${android.os.SystemClock.elapsedRealtime()-preparationStarted}")
             if(original.timed.isNotEmpty()) {
                 status=TaskStatus.COMPLETE;outcomes=TaskOutcomes(cached=1);resultMessage="Используется сохранённая синхронизация"
             }else{
