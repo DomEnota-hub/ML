@@ -6,6 +6,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.BorderStroke
+import com.domenota.medialoader.ui.components.AppSlider as Slider
+import com.domenota.medialoader.ui.components.EditorWindow
+import com.domenota.medialoader.ui.components.AudioEditorViewport
+import com.domenota.medialoader.ui.components.waveformColumnPeaks
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -23,6 +32,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
@@ -39,7 +51,7 @@ private fun timingLabel(ms:Long?):String=if(ms==null)"—:—" else
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun LyricsTimingEditor(player:Player,positionMs:Long,durationMs:Long,initial:List<LyricTimingRow>,
-    busy:Boolean,title:String,allowed:()->Boolean,loadWave:suspend ()->FloatArray,
+    busy:Boolean,title:String,allowed:()->Boolean,loadWave:suspend ((FloatArray)->Unit)->FloatArray,
     onClose:()->Unit,message:String?,onSave:(List<LyricTimingRow>?)->Unit) {
     val accent=musicPlaybackAccent;val colors=MaterialTheme.colorScheme
     val currentAllowed by rememberUpdatedState(allowed)
@@ -86,10 +98,10 @@ internal fun LyricsTimingEditor(player:Player,positionMs:Long,durationMs:Long,in
         if(!LyricTiming.valid(next,durationMs)){notice="Проверьте границы и пересечение строк";return false}
         change(next);return true
     }
-    fun nextLine(){if(selected<rows.lastIndex){selected++;edgeStart=true;loop=false}}
+    fun nextLine(){if(selected<rows.lastIndex){selected++;edgeStart=true;loop=false;rows[selected].startMs?.let{center=it}}}
     fun close(){if(busy)return;if(rows!=initial)closeConfirm=true else currentClose()}
     LaunchedEffect(Unit){
-        try{val wave=loadWave();if(currentAllowed())peaks=wave}catch(c:CancellationException){throw c}catch(_:Exception){}
+        try{val wave=loadWave{preview->if(currentAllowed())peaks=preview};if(currentAllowed()&&wave.isNotEmpty())peaks=wave}catch(c:CancellationException){throw c}catch(_:Exception){}
     }
     DisposableEffect(player){
         val original=player.playbackParameters
@@ -116,27 +128,27 @@ internal fun LyricsTimingEditor(player:Player,positionMs:Long,durationMs:Long,in
     val span=(durationMs/zoom).coerceAtLeast(1)
     val left=(center-span/2).coerceIn(0,(durationMs-span).coerceAtLeast(0))
     val right=left+span
-    LyricsExpandablePanel(onDismissRequest=::close,onBackRequest=::close,fullScreen=true){
-        Column(Modifier.fillMaxSize().padding(horizontal=16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+    EditorWindow(onDismissRequest=::close){
+        Surface(Modifier.fillMaxSize(),color=colors.surface){
+        Column(Modifier.fillMaxSize().padding(horizontal=12.dp,vertical=4.dp).testTag("timing-screen"),verticalArrangement=Arrangement.spacedBy(3.dp)){
             Row(verticalAlignment=Alignment.CenterVertically){
                 IconButton(onClick=::close,enabled=!busy){Icon(Icons.AutoMirrored.Rounded.ArrowBack,"Назад",tint=accent)}
                 Text("Синхронизация текста",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge,color=accent)
                 IconButton(onClick={restoreConfirm=true},enabled=!busy){Icon(Icons.Rounded.History,"Сбросить ручные интервалы")}
             }
             Row(verticalAlignment=Alignment.CenterVertically){
-                Column(Modifier.weight(1f)){Text(title,style=MaterialTheme.typography.titleMedium)
-                    Text("Редактор временных меток",style=MaterialTheme.typography.labelMedium,color=colors.onSurfaceVariant)}
-                Text("${rows.count{it.confirmed}}/${rows.size}",color=accent,style=MaterialTheme.typography.titleLarge)
+                Text(title,Modifier.weight(1f),style=MaterialTheme.typography.titleSmall,maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                Text("${rows.count{it.confirmed}}/${rows.size}",color=accent,style=MaterialTheme.typography.titleMedium)
             }
             LinearProgressIndicator(progress={rows.count{it.confirmed}.toFloat()/rows.size.coerceAtLeast(1)},modifier=Modifier.fillMaxWidth().height(3.dp),color=accent)
-            FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                FilterChip(!realtime,{realtime=false},label={Text("Точная настройка")})
-                FilterChip(realtime,{realtime=true;loop=false},label={Text("В реальном времени")})
+            Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                FilterChip(!realtime,{realtime=false},modifier=Modifier.weight(1f),label={Text("Точная настройка",maxLines=1)})
+                FilterChip(realtime,{realtime=true;loop=false},modifier=Modifier.weight(1f),label={Text("В реальном времени",maxLines=1)})
             }
-            Surface(modifier=Modifier.weight(1.7f),shape=RoundedCornerShape(18.dp),color=colors.surfaceContainerHigh){
-                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(10.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+            Surface(modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(18.dp),color=colors.surfaceContainerHigh){
+                Column(Modifier.fillMaxWidth().padding(8.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
                     Text(row?.text.orEmpty(),style=MaterialTheme.typography.titleMedium,color=accent,fontWeight=FontWeight.Medium,
-                        modifier=Modifier.heightIn(max=90.dp).verticalScroll(rememberScrollState()).testTag("timing-selected-text"))
+                        modifier=Modifier.heightIn(max=48.dp).verticalScroll(rememberScrollState()).testTag("timing-selected-text"))
                     Row(verticalAlignment=Alignment.CenterVertically){
                         Text(timingLabel(scrub),style=MaterialTheme.typography.headlineSmall,color=accent,modifier=Modifier.weight(1f))
                         IconButton(onClick={if(usable()&&player.isCommandAvailable(Player.COMMAND_PLAY_PAUSE)){if(playing)player.pause() else player.play()}},enabled=!busy){
@@ -145,22 +157,45 @@ internal fun LyricsTimingEditor(player:Player,positionMs:Long,durationMs:Long,in
                             val next=if(speed>.9f).5f else if(speed<.7f).75f else 1f
                             player.playbackParameters=PlaybackParameters(next,1f)
                         }}){Text("${speed}×")}
+                        TextButton(onClick={zoom=if(zoom>=16)1 else zoom*2
+                            center=(if(edgeStart)row?.startMs else row?.endMs)?:scrub},
+                            modifier=Modifier.testTag("timing-zoom")){Text("${zoom}×")}
                     }
                     val wave=peaks;val playhead=scrub
-                    Canvas(Modifier.fillMaxWidth().height(76.dp).testTag("timing-wave")
+                    Canvas(Modifier.fillMaxWidth().height(58.dp).testTag("timing-wave")
                         .pointerInput(left,right,selected,edgeStart){
                             detectTapGestures{p->val v=left+(p.x/size.width).coerceIn(0f,1f).times(span).toLong();scrub=v;seek(v)}
-                        }.pointerInput(left,right,selected){
-                            var movingStart=false
+                        }.pointerInput(zoom,selected,durationMs){
+                            var movingStart:Boolean?=null
+                            var panStart=0L
+                            var totalDx=0f
+                            var gestureLeft=0L
                             detectDragGestures(onDragStart={p->
-                                dragging=true;dragSnapshot=rows
-                                val at=left+(p.x/size.width).coerceIn(0f,1f).times(span).toLong()
+                                dragging=true;dragSnapshot=rows;totalDx=0f
+                                gestureLeft=AudioEditorViewport.centeredStart(center,durationMs,span)
+                                panStart=gestureLeft
                                 val r=rows.getOrNull(selected)
-                                movingStart=if(r?.startMs==null)true else if(r.endMs==null)false else abs(at-r.startMs)<=abs(at-r.endMs)
-                                edgeStart=movingStart
-                            },onDragEnd={dragging=false;dragSnapshot?.let{if(it!=rows)undo=(undo+listOf(it)).takeLast(40)};dragSnapshot=null;seek(scrub)},onDragCancel={dragging=false;dragSnapshot?.let{rows=it};dragSnapshot=null}){change,_->
-                                change.consume();val at=left+(change.position.x/size.width).coerceIn(0f,1f).times(span).toLong()
-                                scrub=at;mark(movingStart,at)
+                                val a=r?.startMs?.let{AudioEditorViewport.xFor(it,size.width.toFloat(),gestureLeft,span)}
+                                val b=r?.endMs?.let{AudioEditorViewport.xFor(it,size.width.toFloat(),gestureLeft,span)}
+                                val near=24.dp.toPx()
+                                movingStart=when{
+                                    a!=null&&abs(a-p.x)<=near&&(b==null||abs(a-p.x)<=abs(b-p.x))->true
+                                    b!=null&&abs(b-p.x)<=near->false
+                                    else->null
+                                }
+                                movingStart?.let{edgeStart=it}
+                            },onDragEnd={dragging=false;dragSnapshot?.let{if(it!=rows)undo=(undo+listOf(it)).takeLast(40)};dragSnapshot=null
+                                if(movingStart!=null)seek(scrub)
+                            },onDragCancel={dragging=false;dragSnapshot?.let{rows=it};dragSnapshot=null}){change,delta->
+                                change.consume()
+                                val marker=movingStart
+                                if(marker!=null){
+                                    val at=AudioEditorViewport.timeAt(change.position.x,size.width.toFloat(),gestureLeft,span,durationMs)
+                                    scrub=at;mark(marker,at)
+                                }else{
+                                    totalDx+=delta.x
+                                    center=AudioEditorViewport.pan(panStart,totalDx,size.width.toFloat(),span,durationMs)+span/2
+                                }
                             }
                         }){
                         fun x(v:Long)=((v-left).toDouble()/span*size.width).toFloat()
@@ -168,23 +203,38 @@ internal fun LyricsTimingEditor(player:Player,positionMs:Long,durationMs:Long,in
                             val a=x(r.startMs).coerceIn(0f,size.width);val b=x(r.endMs).coerceIn(0f,size.width)
                             if(b>a)drawRect(accent.copy(alpha=.18f),Offset(a,0f),Size(b-a,size.height))
                         }}
-                        if(wave.isNotEmpty())for(i in ((left*wave.size/durationMs.coerceAtLeast(1)).toInt().coerceIn(0,wave.lastIndex))..((right*wave.size/durationMs.coerceAtLeast(1)).toInt().coerceIn(0,wave.lastIndex))){
-                            val time=i.toLong()*durationMs/wave.size;val px=x(time)
-                            if(px in 0f..size.width){
-                                val h=wave[i].coerceIn(0f,1f)*size.height*.45f
+                        val visible=AudioEditorViewport.visiblePeaks(wave.asList(),durationMs,left,right)
+                        if(visible.isNotEmpty()){
+                            val columns=(size.width/3.dp.toPx()).toInt().coerceIn(1,visible.size)
+                            val values=waveformColumnPeaks(visible,columns)
+                            val slot=size.width/columns
+                            values.forEachIndexed{i,value->
+                                val time=left+((i+.5)*span/columns).toLong()
+                                val px=(i+.5f)*slot
+                                val h=value.coerceIn(0f,1f)*size.height*.45f
                                 drawLine(if(row?.startMs?.let{time>=it}==true&&row?.endMs?.let{time<it}==true)accent else colors.onSurfaceVariant,
-                                    Offset(px,size.height/2-h),Offset(px,size.height/2+h),strokeWidth=2.dp.toPx())
+                                    Offset(px,size.height/2-h),Offset(px,size.height/2+h),strokeWidth=(slot*.57f).coerceAtMost(2.dp.toPx()))
                             }
                         }
                         listOfNotNull(row?.startMs,row?.endMs).forEach{v->if(v in left..right)drawLine(accent,Offset(x(v),0f),Offset(x(v),size.height),3.dp.toPx())}
                         if(playhead in left..right)drawLine(colors.onSurface,Offset(x(playhead),0f),Offset(x(playhead),size.height),1.5.dp.toPx())
                     }
-                    if(peaks.isEmpty())Text("Звуковая волна пока недоступна",style=MaterialTheme.typography.labelSmall,color=colors.onSurfaceVariant)
+                    if(!realtime)Row(Modifier.fillMaxWidth().testTag("timing-nudges"),horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                        listOf(-500L,-100L,100L,500L).forEach{delta->
+                            TimingNudgeButton(delta,Modifier.weight(1f),!busy&&row!=null,accent){
+                                val r=rows.getOrNull(selected)
+                                val base=(if(edgeStart)r?.startMs else r?.endMs)?:scrub
+                                val v=(base+delta).coerceIn(0,durationMs)
+                                mark(edgeStart,v);center=v;seek(v)
+                            }
+                        }
+                    }
+                    if(peaks.isEmpty())Text("Загрузка звуковой волны…",style=MaterialTheme.typography.labelSmall,color=colors.onSurfaceVariant)
                     Slider(value=(scrub.toDouble()/durationMs.coerceAtLeast(1)).toFloat().coerceIn(0f,1f),
-                        onValueChange={dragging=true;scrub=(it*durationMs).toLong()},onValueChangeFinished={dragging=false;center=scrub;seek(scrub)},enabled=!busy)
+                        onValueChange={dragging=true;scrub=(it*durationMs).toLong()},onValueChangeFinished={dragging=false;center=scrub;seek(scrub)},enabled=!busy,accentColor=accent,modifier=Modifier.testTag("timing-seek"))
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
                         Text(timingLabel(left),style=MaterialTheme.typography.labelSmall)
-                        TextButton(onClick={zoom=if(zoom>=16)1 else zoom*2;center=scrub}){Text("Масштаб ${zoom}×")}
+                        Text("Шкала · ${zoom}×",style=MaterialTheme.typography.labelSmall)
                         Text(timingLabel(right),style=MaterialTheme.typography.labelSmall)
                     }
                     if(realtime){
@@ -200,23 +250,18 @@ internal fun LyricsTimingEditor(player:Player,positionMs:Long,durationMs:Long,in
                             }
                         },modifier=Modifier.fillMaxWidth(),enabled=!busy&&row!=null){Text(if(edgeStart)"Начало строки" else "Конец строки")}
                     }else{
-                        Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                            OutlinedButton(onClick={mark(true,player.currentPosition)},modifier=Modifier.weight(1f),enabled=!busy&&row!=null){Text("Начало")}
-                            OutlinedButton(onClick={mark(false,player.currentPosition)},modifier=Modifier.weight(1f),enabled=!busy&&row!=null){Text("Конец")}
-                        }
                         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                             listOf(true,false).forEach{start->
                                 Surface(Modifier.weight(1f).clickable{edgeStart=start;(if(start)row?.startMs else row?.endMs)?.let{center=it;seek(it)}},
                                     shape=RoundedCornerShape(10.dp),color=if(edgeStart==start)accent.copy(alpha=.12f) else colors.surfaceContainerHighest){
-                                    Column(Modifier.padding(8.dp)){Text(if(start)"Начало" else "Конец",style=MaterialTheme.typography.labelMedium)
-                                        Text(timingLabel(if(start)row?.startMs else row?.endMs),style=MaterialTheme.typography.titleLarge,color=if(edgeStart==start)accent else colors.onSurface)}
-                                }
-                            }
-                        }
-                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
-                            listOf(-500L,-100L,100L,500L).forEach{delta->
-                                TextButton(onClick={val base=(if(edgeStart)row?.startMs else row?.endMs)?:scrub;val v=(base+delta).coerceIn(0,durationMs);mark(edgeStart,v);seek(v)},enabled=!busy){
-                                    Text((if(delta>0)"+" else "−")+(abs(delta)/1000f).toString().replace('.',','))
+                                    Row(Modifier.padding(start=8.dp,top=3.dp,bottom=3.dp),verticalAlignment=Alignment.CenterVertically){
+                                        Column(Modifier.weight(1f)){
+                                            Text(if(start)"Начало" else "Конец",style=MaterialTheme.typography.labelSmall)
+                                            Text(timingLabel(if(start)row?.startMs else row?.endMs),style=MaterialTheme.typography.titleMedium,color=if(edgeStart==start)accent else colors.onSurface)
+                                        }
+                                        IconButton(onClick={mark(start,player.currentPosition)},enabled=!busy&&row!=null,
+                                            modifier=Modifier.size(40.dp)){Icon(Icons.Rounded.Add,if(start)"Установить начало" else "Установить конец")}
+                                    }
                                 }
                             }
                         }
@@ -274,10 +319,11 @@ internal fun LyricsTimingEditor(player:Player,positionMs:Long,durationMs:Long,in
                 if(!realtime)TextButton(onClick={if(confirm())nextLine()},enabled=!busy&&row?.startMs!=null&&row.endMs!=null){Text("Подтвердить")}
             }
             (notice?:message)?.let{Text(it,color=colors.error,style=MaterialTheme.typography.bodySmall)}
-            Button(onClick={if(usable())onSave(rows)},enabled=!busy&&valid,modifier=Modifier.fillMaxWidth().padding(bottom=6.dp).testTag("timing-save"),
+            Button(onClick={if(usable())onSave(rows)},enabled=!busy&&valid,modifier=Modifier.fillMaxWidth().padding(bottom=4.dp).testTag("timing-save"),
                 colors=ButtonDefaults.buttonColors(containerColor=accent,contentColor=colors.onPrimary)){
                 Text(if(busy)"Сохранение…" else "Сохранить синхронизацию")
             }
+        }
         }
         if(closeConfirm)AlertDialog(onDismissRequest={closeConfirm=false},title={Text("Выйти без сохранения?")},
             confirmButton={TextButton(onClick={closeConfirm=false;currentClose()}){Text("Выйти")}},
@@ -297,6 +343,32 @@ internal fun LyricsTimingEditor(player:Player,positionMs:Long,durationMs:Long,in
                     change(rows.take(selected)+listOf(LyricTimingRow(row.text.substring(0,p),row.startMs,status=LyricTimingStatus.DRAFT),
                         LyricTimingRow(row.text.substring(p+1),endMs=row.endMs,status=LyricTimingStatus.DRAFT))+rows.drop(selected+1));splitOpen=false
                 }){Text("Разделить")}},dismissButton={TextButton(onClick={splitOpen=false}){Text("Отмена")}})
+        }
+    }
+}
+
+@Composable
+private fun TimingNudgeButton(delta:Long,modifier:Modifier,enabled:Boolean,accent:androidx.compose.ui.graphics.Color,onNudge:()->Unit){
+    val latest by rememberUpdatedState(onNudge)
+    val scope=rememberCoroutineScope()
+    val label=(if(delta>0)"+" else "−")+(abs(delta)/1000f).toString().replace('.',',')+" с"
+    Surface(modifier.height(40.dp).testTag("timing-nudge-$delta")
+        .then(if(enabled)Modifier.pointerInput(delta){
+            awaitEachGesture {
+                val down=awaitFirstDown(requireUnconsumed=false)
+                down.consume()
+                // Initial step on press, then repeat after a deliberate hold.
+                latest()
+                val repeating=scope.launch{delay(400);while(true){latest();delay(100)}}
+                try{do{val event=awaitPointerEvent();val pressed=event.changes.any{it.pressed};event.changes.forEach{it.consume()}}while(pressed)}
+                finally{repeating.cancel()}
+            }
+        }else Modifier)
+        .semantics{if(enabled)onClick{latest();true}else disabled()},
+        shape=RoundedCornerShape(8.dp),border=BorderStroke(1.dp,accent.copy(alpha=if(enabled).65f else .25f)),
+        color=MaterialTheme.colorScheme.surfaceContainerHigh){
+        Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){
+            Text(label,color=accent.copy(alpha=if(enabled)1f else .4f),style=MaterialTheme.typography.labelMedium,maxLines=1)
         }
     }
 }

@@ -145,9 +145,13 @@ fun AudioWaveformTimeline(
         val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
         val started = com.domenota.medialoader.core.logging.PerformanceLog.begin("editor_waveform")
         try {
-            waveform = withContext(Dispatchers.IO) {
-                readCachedAudioWaveform(context, uri, durationMs)
-                    ?: loadAudioWaveform(context, uri, durationMs, isCancelled = { job?.isActive == false })
+            val cached = withContext(Dispatchers.IO) { readCachedAudioWaveform(context,uri,durationMs) }
+            if(cached!=null)waveform=cached
+            if(cached?.size!=AUDIO_WAVEFORM_BUCKETS){
+                val detail=withContext(Dispatchers.IO){
+                    loadAudioWaveform(context,uri,durationMs,isCancelled={job?.isActive==false})
+                }
+                if(detail.isNotEmpty())waveform=detail
             }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (error: Exception) {
@@ -159,36 +163,10 @@ fun AudioWaveformTimeline(
         }
     }
 
-    // The library's ordinary waveform/cache stays at 1024 buckets. Only this editor
-    // requests bounded high-resolution PCM, once per open track, on demand.
-    var detailRequested by remember(uri, durationMs) { mutableStateOf(false) }
-    var detailFinished by remember(uri, durationMs) { mutableStateOf(false) }
-    var detail by remember(uri, durationMs) { mutableStateOf<List<Float>>(emptyList()) }
-    LaunchedEffect(zoom) { if (zoom > 1) detailRequested = true }
-    LaunchedEffect(uri, durationMs, detailRequested) {
-        if (!detailRequested || durationMs <= 0L) return@LaunchedEffect
-        val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
-        val cancelled = { job?.isActive == false }
-        val started = com.domenota.medialoader.core.logging.PerformanceLog.begin("editor_waveform_detail")
-        try {
-            detail = withContext(Dispatchers.IO) {
-                com.domenota.medialoader.data.playback.WaveformDecodeGate.shared.decode(cancelled) {
-                    decodeAudioWaveform(context, uri, durationMs, AudioEditorViewport.detailBuckets(durationMs), cancelled, detailed = true)
-                }
-            }
-        } catch (cancelledError: CancellationException) { throw cancelledError }
-        catch (error: Exception) {
-            com.domenota.medialoader.core.logging.AppLog.e("AudioWaveform", "Editor detail failed", error)
-        } finally {
-            detailFinished = true
-            com.domenota.medialoader.core.logging.PerformanceLog.end("editor_waveform_detail", started, "buckets=${detail.size}")
-        }
+    val visibleWaveform = remember(waveform, durationMs, viewportStartMs, viewportEndMs) {
+        AudioEditorViewport.visiblePeaks(waveform, durationMs, viewportStartMs, viewportEndMs)
     }
-    val selected = if (zoom > 1) detail else waveform
-    val visibleWaveform = remember(selected, durationMs, viewportStartMs, viewportEndMs) {
-        AudioEditorViewport.visiblePeaks(selected, durationMs, viewportStartMs, viewportEndMs)
-    }
-    val visibleLoading = if (zoom > 1) !detailFinished else loading
+    val visibleLoading = loading
     val barColor = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant
     Box(modifier) {
     Canvas(
@@ -367,11 +345,15 @@ internal fun waveformCacheFileFor(context:Context,source:String,durationMs:Long,
 internal fun readCachedAudioWaveform(
     context: Context, uri: Uri, durationMs: Long,
     bucketCount: Int = AUDIO_WAVEFORM_BUCKETS,
+    allowLegacy: Boolean = true,
 ): List<Float>? {
     val version=readWaveformSourceVersion(context,uri)
-    val cached=waveformDurations(durationMs,version.providerDuration,version.proven).firstNotNullOfOrNull { duration ->
-        readAudioWaveformCacheFile(waveformCacheFileFor(context,uri.toString(),duration,version,bucketCount),bucketCount)
-    }
+    val durations=waveformDurations(durationMs,version.providerDuration,version.proven)
+    val formats=if(allowLegacy && bucketCount==AUDIO_WAVEFORM_BUCKETS)
+        listOf(AUDIO_WAVEFORM_BUCKETS,LEGACY_AUDIO_WAVEFORM_BUCKETS) else listOf(bucketCount)
+    val cached=formats.firstNotNullOfOrNull{count->durations.firstNotNullOfOrNull{duration->
+        readAudioWaveformCacheFile(waveformCacheFileFor(context,uri.toString(),duration,version,count),count)
+    }}
     return cached?.takeIf{readWaveformSourceVersion(context,uri)==version}
 }
 
@@ -415,7 +397,7 @@ internal fun preparePersistedAudioWaveform(
     val selected=durations.first()
     val cache=file(selected)
     val result=com.domenota.medialoader.data.playback.TimelineWaveformDiskCache.prepare(cache,bucketCount,isCancelled,
-        sameVersion=::sameVersion) { decodeAudioWaveform(context,uri,selected,bucketCount,isCancelled) }
+        sameVersion=::sameVersion) { decodeAudioWaveform(context,uri,selected,bucketCount,isCancelled,detailed=true) }
     active()
     if(!sameVersion())return com.domenota.medialoader.data.playback.WaveformPreparation(emptyList(),
         com.domenota.medialoader.data.playback.WaveformOutcome.FAILED,
@@ -472,6 +454,7 @@ private fun decodeAudioWaveform(
         var sampleRate = inputFormat.getIntegerOrNull(MediaFormat.KEY_SAMPLE_RATE) ?: 0
         var channels = inputFormat.getIntegerOrNull(MediaFormat.KEY_CHANNEL_COUNT) ?: 0
 
+        var idleOutputs=0
         while (!outputEnded) {
             if (isCancelled() || Thread.currentThread().isInterrupted)
                 throw java.util.concurrent.CancellationException("Waveform decode stopped")
@@ -512,8 +495,9 @@ private fun decodeAudioWaveform(
                     sampleRate = output.getIntegerOrNull(MediaFormat.KEY_SAMPLE_RATE) ?: sampleRate
                     channels = output.getIntegerOrNull(MediaFormat.KEY_CHANNEL_COUNT) ?: channels
                 }
-                MediaCodec.INFO_TRY_AGAIN_LATER -> Unit
+                MediaCodec.INFO_TRY_AGAIN_LATER -> { if(++idleOutputs>=300)return emptyList() }
                 else -> if (outputIndex >= 0) {
+                    idleOutputs=0
                     if (info.size > 0) {
                         decoder.getOutputBuffer(outputIndex)?.let { buffer ->
                             if (detailed) {
@@ -642,7 +626,8 @@ private fun cacheKey(value: String): String =
         .digest(value.toByteArray()))
 
 private const val VIDEO_TIMELINE_FRAMES = 8
-internal const val AUDIO_WAVEFORM_BUCKETS = 1024
+internal const val LEGACY_AUDIO_WAVEFORM_BUCKETS = 1024
+internal const val AUDIO_WAVEFORM_BUCKETS = 12000
 private const val MAX_VIDEO_TIMELINE_SIDE = 360
 private const val MAX_VIDEO_PREVIEW_SIDE = 720
 private const val SCRUB_FRAME_STEP_MS = 250L

@@ -300,8 +300,8 @@ fun BackgroundAudioPlayer(
                 if (peaks.isNotEmpty()) com.domenota.medialoader.ui.components.waveformColumnPeaks(
                     peaks, 256) else null
             } else {
-                // A malformed provider without duration retains the legacy fallback.
-                loadAudioWaveform(context, currentUri)
+                // Without a trustworthy duration retain the already saved legacy preview.
+                peekAudioWaveform(context,currentUri)
             }
         }
     }

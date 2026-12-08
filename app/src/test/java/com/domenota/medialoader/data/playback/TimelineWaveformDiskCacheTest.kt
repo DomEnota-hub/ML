@@ -49,4 +49,17 @@ class TimelineWaveformDiskCacheTest {
         assertEquals(WaveformOutcome.GENERATED,TimelineWaveformDiskCache.prepare(file,2){listOf(0f,0f)}.outcome)
         assertEquals(listOf(0f,0f),TimelineWaveformDiskCache.read(file,2))
     }
+
+    @Test fun highResolutionBinaryCacheSurvivesReopenAndKeepsLegacyReadable(){
+        val dir=temp.newFolder()
+        val legacy=File(dir,"legacy.wave").apply{writeText("0.1,0.7")}
+        assertEquals(listOf(.1f,.7f),TimelineWaveformDiskCache.read(legacy,2))
+        val detail=File(dir,"detail.wave")
+        val peaks=List(12000){(it%100)/100f}
+        assertEquals(WaveformOutcome.GENERATED,TimelineWaveformDiskCache.prepare(detail,12000){peaks}.outcome)
+        assertEquals(48008L,detail.length())
+        assertEquals(peaks,TimelineWaveformDiskCache.prepare(detail,12000){error("must reuse")}.peaks)
+        assertNull(TimelineWaveformDiskCache.read(detail,1024))
+        assertEquals(listOf(.1f,.7f),TimelineWaveformDiskCache.read(legacy,2))
+    }
 }

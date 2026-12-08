@@ -333,10 +333,7 @@ class MediaRepository private constructor(context: Context) {
                     // Completion metadata is required by MusicLibraryTrackRow. Do not
                     // couple it to optional recognition mode or UI scroll/recomposition.
                     runCatching { persistDuration(task.id, result.savedUri) }
-                    waveformGate.withPermit {
-                        BackgroundMediaWork.awaitIdle()
-                        loadAudioWaveform(appContext, Uri.parse(result.savedUri))
-                    }
+                    com.domenota.medialoader.data.playback.AudioWaveformPrecompute.request(appContext)
                 }
             }
             if (task.item.providerId == "muzmo") {
@@ -409,18 +406,8 @@ class MediaRepository private constructor(context: Context) {
                 }
             }
 
-            // Prepare every retained audio track once. The player can then paint its waveform
-            // immediately, including the first time a previously downloaded track is opened.
-            rows.filter {
-                !it.isPrivate && it.state == DownloadState.COMPLETED &&
-                    it.mediaType == MediaType.AUDIO &&
-                    !it.savedUri.isNullOrBlank()
-            }.forEach { entry ->
-                waveformGate.withPermit {
-                    BackgroundMediaWork.awaitIdle()
-                    loadAudioWaveform(appContext, Uri.parse(requireNotNull(entry.savedUri)))
-                }
-            }
+            // The configured background worker owns the persistent waveform inventory.
+            // Do not decode every retained track at startup, particularly in manual mode.
             } catch (_: Exception) {
                 // An inaccessible old file must not prevent normal downloads from starting.
             }

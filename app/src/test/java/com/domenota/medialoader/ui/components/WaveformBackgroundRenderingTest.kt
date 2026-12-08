@@ -63,4 +63,15 @@ class WaveformBackgroundRenderingTest {
         assertNotEquals(base, waveformCacheIdentity("content://media/audio/42", 180000L, 1001L, 100L, 1024))
         assertNotEquals(base, waveformCacheIdentity("content://media/audio/42", 180000L, 1000L, 100L, 120))
     }
+
+    @Test fun highResolutionCacheHasOneCanonicalBucketCountAndViewportKeepsDynamics(){
+        assertEquals(12000,AUDIO_WAVEFORM_BUCKETS)
+        assertEquals(1024,LEGACY_AUDIO_WAVEFORM_BUCKETS)
+        val data=List(AUDIO_WAVEFORM_BUCKETS){if(it%4==0)1f else .1f}
+        val visible=AudioEditorViewport.visiblePeaks(data,160000,20000,30000)
+        assertEquals(750,visible.size)
+        val drawn=waveformColumnPeaks(visible,150)
+        assertEquals(150,drawn.size)
+        assertTrue(drawn.maxOrNull()!!<.9f)
+    }
 }

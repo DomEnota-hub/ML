@@ -234,6 +234,14 @@ class MusicPlayerControlsTest {
             }}
             compose.onNodeWithTag("timing-selected-text").assertTextEquals("Вторая настоящая строка")
             compose.onNodeWithTag("timing-rows").assertExists()
+            compose.onNodeWithTag("timing-nudges").assertIsDisplayed()
+            compose.onNodeWithTag("timing-seek").assertIsDisplayed()
+            val wave=compose.onNodeWithTag("timing-wave").fetchSemanticsNode().boundsInRoot
+            val nudges=compose.onNodeWithTag("timing-nudges").fetchSemanticsNode().boundsInRoot
+            assertTrue(nudges.top>=wave.bottom)
+            repeat(4){compose.onNodeWithTag("timing-zoom").performClick()}
+            compose.onNodeWithText("16×").assertIsDisplayed()
+            compose.onNodeWithTag("timing-nudge--100").assertHasClickAction().assertIsDisplayed()
             compose.onNodeWithText("Подтвердить").assertIsDisplayed().performClick()
             compose.onNodeWithTag("timing-save").assertIsDisplayed().performClick()
             compose.runOnIdle{

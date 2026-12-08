@@ -147,7 +147,7 @@ class AudioWaveformPrecomputeWorker(
             checkPolicy()
             val version=versions[source]?:readWaveformSourceVersion(app,Uri.parse(source))
             val declared=knownDuration.takeIf{it>0L}?:version.providerDuration
-            val key=WaveformSweep.fingerprint(listOf(source,declared.toString(),version.size.toString(),
+            val key=WaveformSweep.fingerprint(listOf("detail-12000-v1",source,declared.toString(),version.size.toString(),
                 version.modified.toString(),version.providerDuration.toString()))
             val hint=if(version.proven&&declared<=0L) WaveformDurationReceipt.read(key,prior) else null
             val hintedFiles=hint?.let{filesFor(source,it,version)}.orEmpty()

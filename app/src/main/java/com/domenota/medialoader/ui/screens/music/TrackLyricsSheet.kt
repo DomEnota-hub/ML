@@ -486,7 +486,7 @@ internal fun TrackLyricsSheet(
             allowed={alive.get()&&currentMedia()!=null&&key===latestKey&&verifiedAccess!=null&&
                 com.domenota.medialoader.data.archive.SimpleArchiveStore.revisionCurrent(editorArchiveRevision)&&
                 runCatching{verifiedAccess.requireCurrent(context)}.isSuccess},
-            loadWave={ 
+            loadWave={ publish ->
                 val verified=authorize();val job=currentCoroutineContext()[Job]
                 withContext(Dispatchers.IO){
                     val allowed={alive.get()&&job?.isActive!=false&&runCatching{verified.requireCurrent(context)}.isSuccess}
@@ -495,12 +495,18 @@ internal fun TrackLyricsSheet(
                     val uri=requireNotNull(verified.ref.item.savedUri)
                     if(!allowed()||!gate.allowsLyricsRef(context,verified.ref)||store.versionKey(verified,allowed)!=version)floatArrayOf()
                     else {
-                        // A fine editor needs more than the ordinary 256-bin preview. Keep the fine wave in RAM only.
-                        val count=(durationMs/50).toInt().coerceIn(256,12000)
-                        val peaks=com.domenota.medialoader.data.playback.WaveformDecodeGate.shared.decode {
-                            com.domenota.medialoader.ui.components.decodeAudioPeaks(context,android.net.Uri.parse(uri),count)
+                        val parsed=android.net.Uri.parse(uri)
+                        val cancelled={ !allowed() || !gate.currentFast(context,repo,uri) }
+                        suspend fun current()=!cancelled()&&gate.current(context,repo)&&store.versionKey(verified,allowed)==version
+                        val cached=com.domenota.medialoader.ui.components.readCachedAudioWaveform(context,parsed,durationMs)
+                        if(!current())return@withContext floatArrayOf()
+                        if(cached!=null){
+                            withContext(Dispatchers.Main){if(allowed())publish(cached.toFloatArray())}
+                            if(cached.size==com.domenota.medialoader.ui.components.AUDIO_WAVEFORM_BUCKETS)
+                                return@withContext cached.toFloatArray()
                         }
-                        if(allowed()&&gate.current(context,repo)&&gate.currentFast(context,repo,uri)&&store.versionKey(verified,allowed)==version)peaks else floatArrayOf()
+                        val detail=com.domenota.medialoader.ui.components.loadAudioWaveform(context,parsed,durationMs,isCancelled=cancelled)
+                        if(current())(detail.takeIf{it.isNotEmpty()}?:cached.orEmpty()).toFloatArray() else floatArrayOf()
                     }
                 }
             },

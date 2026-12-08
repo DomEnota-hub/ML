@@ -6770,6 +6770,10 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.data.playback.TimelineWaveformDiskCacheTest#highResolutionBinaryCacheSurvivesReopenAndKeepsLegacyReadable": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.data.playback.TimelineWaveformDiskCacheTest#malformedExtraColumnsAreNotAValidCacheAndSilenceIsValid": {
     "skipped": false,
     "failed": false
@@ -9263,6 +9267,10 @@
     "failed": false
   },
   "com.domenota.medialoader.ui.components.WaveformBackgroundRenderingTest#drawingMoreColumnsKeepsDistinctSoundDynamics": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.components.WaveformBackgroundRenderingTest#highResolutionCacheHasOneCanonicalBucketCountAndViewportKeepsDynamics": {
     "skipped": false,
     "failed": false
   },
