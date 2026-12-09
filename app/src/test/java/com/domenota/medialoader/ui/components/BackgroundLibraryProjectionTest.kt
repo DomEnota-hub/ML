@@ -242,16 +242,27 @@ class BackgroundLibraryProjectionTest {
         compose.waitForIdle()
         assertSame(warm,published);assertFalse(ready);assertEquals(priorBuilds,builds.get())
         compose.runOnIdle {complete=true}
-        compose.waitUntil(15000){ready&&builds.get()>priorBuilds}
+        // Flush the newly scheduled recomposition before polling plain
+        // SideEffect observations, as in the other generation transitions.
+        compose.waitForIdle()
+        try {
+            compose.waitUntil(15_000) { ready && builds.get()>priorBuilds }
+        } catch (failure: androidx.compose.ui.test.ComposeTimeoutException) {
+            throw AssertionError("Complete generation did not settle: generation=$generation " +
+                "builds=${builds.get()} prior=$priorBuilds ready=$ready " +
+                "published=${published.ids} frames=${frames.takeLast(8)}",failure)
+        }
+        compose.runOnIdle { assertSame(warm,published) }
         // An initial cold first frame may be empty. Only re-emitted
         // generations AFTER the first validated grid must never blank it.
         val firstWarmFrame=frames.indexOfFirst { it.first=="permission-epoch-1" && it.second.size==2 }
         assertTrue(firstWarmFrame>=0)
         repeat(5) { index ->
+            val previousBuilds=builds.get()
             compose.runOnIdle { generation++ }
             compose.waitForIdle() // flush the newly scheduled Compose generation
             try {
-                compose.waitUntil(15_000) { ready && builds.get()>=index+2 }
+                compose.waitUntil(15_000) { ready && builds.get()>previousBuilds }
             } catch (failure: androidx.compose.ui.test.ComposeTimeoutException) {
                 throw AssertionError(
                     "Gallery projection did not settle: iteration=$index " +
