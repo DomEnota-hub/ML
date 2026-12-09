@@ -34,7 +34,7 @@ internal class PhoneLibraryCache(context: Context) {
                 // Match the existing streaming writer: do not materialize
                 // the complete JSON text, JSONObject tree and DownloadEntities
                 // at once for a 12k-row library.
-                file(mode).openRead().bufferedReader(64*1024).use { input ->
+                file(mode).openRead().bufferedReader(charset = Charsets.UTF_8, bufferSize = 64*1024).use { input ->
                     JsonReader(input).use { json ->
                         var schema: Int? = null
                         var savedAccess: String? = null
