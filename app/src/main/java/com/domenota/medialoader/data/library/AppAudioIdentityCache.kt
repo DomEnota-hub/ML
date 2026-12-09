@@ -6,6 +6,8 @@ import com.domenota.medialoader.core.model.DownloadState
 import com.domenota.medialoader.core.model.MediaType
 import com.domenota.medialoader.data.playback.PublicMediaIdentity
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -36,6 +38,31 @@ internal class AppAudioIdentityCache(context:Context, private val visual:Boolean
         report:(String)->Unit={}):Map<String,Set<String>> {
         val tag=guard(stamp,privacy)?:run{report("STAMP_UNAVAILABLE");return emptyMap()}
         val value=cache.read(slot,tag,report)?:return emptyMap()
+        return readRows(value, rows, blocked, report)
+    }
+
+    // A generation change does not erase every receipt. These rows are ONLY
+    // candidates, under the same database version and privacy fence. They may
+    // be used only when a live exact provider lookup and current stat agree.
+    private fun rowGuard(stamp: PhoneStoreStamp, privacy: String): String? =
+        if (!visual || stamp.versions == null || stamp.generation == null) null
+        else PersistentProjectionCache.digest(JSONArray(listOf("visual-rows-v1",stamp.versions,privacy)).toString())
+
+    suspend fun readVisualCandidates(rows: List<DownloadEntity>, stamp: PhoneStoreStamp,
+        privacy: String, blocked: Set<String>, report: (String) -> Unit = {}): Map<String,Set<String>> =
+        readVisualCandidateSnapshot(rows,stamp,privacy,blocked,report).aliases
+
+    suspend fun readVisualCandidateSnapshot(rows: List<DownloadEntity>, stamp: PhoneStoreStamp,
+        privacy: String, blocked: Set<String>, report: (String) -> Unit = {}): VisualCandidateSnapshot {
+        val empty=VisualCandidateSnapshot(null,emptyMap())
+        val tag=rowGuard(stamp,privacy)?:run { report("STAMP_UNAVAILABLE");return empty }
+        val value=cache.read("visual-rows",tag,report)?:return empty
+        return VisualCandidateSnapshot(value.optString("verifiedGeneration").takeIf { it.isNotBlank() },
+            readRows(value,rows,blocked,report))
+    }
+
+    private fun readRows(value: JSONObject, rows: List<DownloadEntity>, blocked: Set<String>,
+        report: (String) -> Unit): Map<String,Set<String>> {
         return try { buildMap {
             for(row in rows) if(eligible(row)&&row.id !in blocked){
                 val uri=requireNotNull(row.savedUri);val aliases=value.optJSONArray(key(row))?:continue
@@ -47,10 +74,20 @@ internal class AppAudioIdentityCache(context:Context, private val visual:Boolean
     }
     suspend fun write(refs:List<LibraryMediaRef>,stamp:PhoneStoreStamp,privacy:String,blocked:Set<String>,valid:()->Boolean={true}) {
         val tag=guard(stamp,privacy)?:return
+        writeRows(slot,tag,refs,blocked,valid)
+    }
+    suspend fun writeVisualCandidates(refs: List<LibraryMediaRef>, stamp: PhoneStoreStamp,
+        privacy: String, blocked: Set<String>, valid: () -> Boolean = {true}) {
+        val tag=rowGuard(stamp,privacy)?:return
+        writeRows("visual-rows",tag,refs,blocked,valid,stamp.generation)
+    }
+    private suspend fun writeRows(target: String, tag: String, refs: List<LibraryMediaRef>,
+        blocked: Set<String>, valid: () -> Boolean, generation: String? = null) {
         val value=JSONObject()
+        if(generation!=null)value.put("verifiedGeneration",generation)
         for(ref in refs) if(eligible(ref.item)&&!collectionRefBlocked(ref,blocked)&&ref.aliases.any{it.startsWith("file-stat:")})
             value.put(key(ref.item),JSONArray(ref.aliases.filter{it!=ref.key}.sorted()))
-        cache.write(slot,tag,value,valid)
+        cache.write(target,tag,value,valid)
     }
 }
 
@@ -70,7 +107,9 @@ internal data class VerifiedVisualIdentitySnapshot(
             accessEpoch==epoch && privacyTag==privacy
     fun matchingAliases(rows:List<DownloadEntity>,blocked:Set<String>,
         pathKeys:(String)->Set<String> = PublicMediaIdentity::pathKeys):Map<String,Set<String>> {
-        val byUri=snapshot.items.groupBy { it.savedUri }
+        val requested=rows.mapNotNullTo(HashSet()) { it.savedUri }
+        // Do not allocate a list for every unrelated phone image.
+        val byUri=snapshot.items.filter { it.savedUri in requested }.groupBy { it.savedUri }
         return buildMap {
             for(row in rows) {
                 val uri=row.savedUri?:continue
@@ -124,4 +163,64 @@ internal fun verifiedBatchPathAliases(target:VisualIdentityTarget,providerSize:L
     if(stat.split(':').getOrNull(3)?.toLongOrNull()!=target.size)return null
     val keys=PublicMediaIdentity.uriKeys(target.uri)+physical
     return keys.takeIf{it.none(blocked::contains)}
+}
+
+/** A receipt never introduces an alias: only exact equality with the current
+ * provider's verified alias set permits reusing its immutable set. */
+internal fun rebindVisualCandidates(candidates: Map<String,Set<String>>,
+    verified: Map<String,Set<String>>): Pair<Map<String,Set<String>>,Int> {
+    var hits=0
+    val current=verified.mapValues { (uri, keys) ->
+        candidates[uri]?.takeIf { it==keys }?.also { hits++ } ?: keys
+    }
+    return current to hits
+}
+
+/** Retry a generation race once with a fresh provider receipt, never publish
+ * candidates from the failed attempt. Privacy/access failure is terminal. */
+internal suspend fun <T> verifiedVisualGeneration(
+    initial: PhoneStoreStamp?, readStamp: suspend () -> PhoneStoreStamp?,
+    valid: () -> Boolean, prepare: suspend (PhoneStoreStamp) -> T,
+): Pair<PhoneStoreStamp,T>? {
+    var stamp=initial
+    repeat(2) {
+        val current=stamp?.takeIf { it.versions!=null && it.generation!=null } ?: return null
+        if (!valid()) return null
+        val value=prepare(current)
+        if (!valid()) return null
+        val after=readStamp()
+        if (!valid()) return null
+        if (after==current) return current to value
+        // A recreated database is not an unrelated generation change.
+        if (after?.versions!=current.versions) return null
+        stamp=after
+    }
+    return null
+}
+
+internal data class VisualCandidateSnapshot(val generation: String?, val aliases: Map<String,Set<String>>) {
+    /** Fast exact-generation route: the provider stamp proves the row
+     * address is current; the current stat must still prove the physical
+     * path. On a changed generation this route is NOT available. */
+    suspend fun exactAliases(rows: List<DownloadEntity>, stamp: PhoneStoreStamp, blocked: Set<String>,
+        pathKeys: (String)->Set<String> = PublicMediaIdentity::pathKeys): Map<String,Set<String>> {
+        if(generation==null||stamp.generation!=generation||stamp.versions==null)return emptyMap()
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val result=HashMap<String,Set<String>>()
+            val targets=rows.filter{it.id !in blocked}.mapNotNull(::visualIdentityTarget)
+                .groupBy{it.uri}.values.mapNotNull{it.distinct().singleOrNull()}
+            for(batch in targets.chunked(4)) {
+                val verified=kotlinx.coroutines.coroutineScope {
+                    batch.map { target -> async {
+                        val cached=aliases[target.uri]
+                        val path=cached?.filter{it.startsWith("file:")}?.singleOrNull()?.removePrefix("file:")
+                        val live=verifiedBatchPathAliases(target,target.size,path,blocked,pathKeys)
+                        target.uri to cached?.takeIf{it==live}
+                    } }.awaitAll()
+                }
+                for((uri,keys) in verified)if(keys!=null)result[uri]=keys
+            }
+            result
+        }
+    }
 }

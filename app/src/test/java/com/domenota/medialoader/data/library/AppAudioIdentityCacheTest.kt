@@ -187,4 +187,86 @@ class AppAudioIdentityCacheTest {
             assertEquals(1,hidden.albums.single { it.key=="device:camera" }.count)
         } finally { PersistentProjectionCache.clearAll(context) }
     }
+
+    @Test fun visualCandidatesAcrossGenerationNeverSupplyAnUnverifiedAlias() = runBlocking {
+        val context=RuntimeEnvironment.getApplication()
+        val a=DownloadEntity("a","local","a.jpg",MediaType.PHOTO,DownloadState.COMPLETED,
+            "content://media/external/images/media/9",123L,456L)
+        val b=a.copy(id="b",savedUri="content://media/external/images/media/10")
+        val au=requireNotNull(a.savedUri);val bu=requireNotNull(b.savedUri)
+        fun aliases(uri:String,inode:Int)=PublicMediaIdentity.uriKeys(uri)+
+            setOf("file:/storage/${uri.substringAfterLast('/')}.jpg","file-stat:1:$inode:123:4")
+        val aa=aliases(au,9);val bb=aliases(bu,10)
+        val first=PhoneStoreStamp("database","generation1")
+        val next=first.copy(generation="generation2")
+        val cache=AppAudioIdentityCache(context,visual=true)
+        PersistentProjectionCache.clearAll(context)
+        try {
+            cache.writeVisualCandidates(listOf(LibraryMediaRef(a.id,aa+a.id,a,a.id),
+                LibraryMediaRef(b.id,bb+b.id,b,b.id)),first,"privacy",emptySet())
+            val receipt=cache.readVisualCandidateSnapshot(listOf(a,b),next,"privacy",emptySet())
+            val candidates=receipt.aliases
+            assertEquals(mapOf(au to aa,bu to bb),candidates)
+            val fakeStat:(String)->Set<String> = { path ->
+                val inode=path.substringAfterLast('/').substringBefore('.')
+                setOf("file:$path","file-stat:1:$inode:123:4")
+            }
+            assertEquals(first.generation,receipt.generation)
+            assertTrue(receipt.exactAliases(listOf(a,b),next,emptySet(),fakeStat).isEmpty())
+            assertEquals(candidates,receipt.exactAliases(listOf(a,b),first,emptySet(),fakeStat))
+            assertEquals(setOf(au),receipt.exactAliases(listOf(a,b),first,emptySet()){ path ->
+                if(path.endsWith("/10.jpg"))setOf("file:$path","file-stat:1:11:123:4")else fakeStat(path)
+            }.keys)
+            assertEquals(setOf(bu),receipt.exactAliases(listOf(a,b),first,setOf("file-stat:1:9:123:4"),fakeStat).keys)
+            assertTrue(receipt.exactAliases(listOf(a,b),first,emptySet()){emptySet()}.isEmpty())
+            val changed=aliases(bu,11)
+            val (rebound,hits)=rebindVisualCandidates(candidates,mapOf(au to aa.toSet(),bu to changed))
+            assertEquals(1,hits)
+            assertSame(candidates[au],rebound[au])
+            assertEquals(changed,rebound[bu])
+            assertFalse(rebound.getValue(bu).contains("file-stat:1:10:123:4"))
+            assertTrue(rebindVisualCandidates(candidates,emptyMap()).first.isEmpty())
+            assertEquals(setOf(au),rebindVisualCandidates(candidates,mapOf(au to aa)).first.keys)
+            assertTrue(cache.readVisualCandidates(listOf(a,b),next.copy(versions="new"),"privacy",emptySet()).isEmpty())
+            assertTrue(cache.readVisualCandidates(listOf(a,b),next.copy(generation=null),"privacy",emptySet()).isEmpty())
+            assertTrue(cache.readVisualCandidates(listOf(a,b),next,"private",emptySet()).isEmpty())
+            assertTrue(cache.readVisualCandidates(listOf(a.copy(hidden=true),b.copy(isPrivate=true)),next,"privacy",emptySet()).isEmpty())
+            assertTrue(cache.readVisualCandidates(listOf(a.copy(sizeBytes=124)),next,"privacy",emptySet()).isEmpty())
+            assertTrue(cache.readVisualCandidates(listOf(a),next,"privacy",setOf("file-stat:1:9:123:4")).isEmpty())
+            PersistentProjectionCache.clearAll(context)
+            cache.writeVisualCandidates(listOf(LibraryMediaRef(a.id,aa+a.id,a,a.id)),first,"privacy",emptySet()){false}
+            assertTrue(cache.readVisualCandidates(listOf(a),next,"privacy",emptySet()).isEmpty())
+        } finally { PersistentProjectionCache.clearAll(context) }
+    }
+
+    @Test fun visualGenerationRetriesOnlySameDatabaseAndNeverAdmitsFailedAttempt() = runBlocking {
+        val first=PhoneStoreStamp("db","g1")
+        val next=first.copy(generation="g2")
+        val third=first.copy(generation="g3")
+        var count=0
+        val stable=verifiedVisualGeneration(first,{next},{true}) { stamp ->count++;stamp.generation }
+        assertEquals(next to "g2",stable)
+        assertEquals(2,count)
+        count=0
+        val unstable=verifiedVisualGeneration(first,{if(count==1)next else third},{true}){count++;it.generation}
+        assertNull(unstable);assertEquals(2,count)
+        count=0
+        assertNull(verifiedVisualGeneration(first,{next.copy(versions="other")},{true}){count++;it.generation})
+        assertEquals(1,count)
+        var allowed=true
+        assertNull(verifiedVisualGeneration(first,{first},{allowed}){allowed=false;it.generation})
+        allowed=true
+        assertNull(verifiedVisualGeneration(first,{allowed=false;first},{allowed}){it.generation})
+        assertNull(verifiedVisualGeneration(first.copy(generation=null),{first},{true}){error("unverified stamp")})
+    }
+
+    @Test fun projectionDigestRemainsByteCompatibleWithLegacyCacheKeys() {
+        val bytes=ByteArray(256){it.toByte()}
+        assertEquals(bytes.joinToString(""){"%02x".format(it)},PersistentProjectionCache.hex(bytes))
+        for(value in listOf("","photo","Фотография","a\\b\u0000c","📷")) {
+            val old=java.security.MessageDigest.getInstance("SHA-256")
+                .digest(value.toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it)}
+            assertEquals(old,PersistentProjectionCache.digest(value))
+        }
+    }
 }

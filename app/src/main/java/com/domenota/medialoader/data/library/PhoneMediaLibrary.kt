@@ -13,6 +13,9 @@ import com.domenota.medialoader.core.database.DownloadEntity
 import com.domenota.medialoader.core.model.DownloadState
 import com.domenota.medialoader.core.model.MediaType
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.coroutineContext
@@ -183,7 +186,7 @@ class PhoneMediaLibrary(context: Context) {
                     coroutineContext.ensureActive()
                     if(accessLevel(MediaType.PHOTO)!=2||accessLevel(MediaType.VIDEO)!=2)return@withContext emptyMap()
                     val byId=batch.associateBy{it.id}
-                    val admitted=mutableMapOf<Long,Set<String>?>()
+                    val providerRows=mutableMapOf<Long,Pair<Long?,String?>?>()
                     try {
                         context.contentResolver.query(Uri.parse(collection),arrayOf("_id","_size","_data"),
                             "_id IN (${batch.joinToString(","){"?"}})",batch.map{it.id.toString()}.toTypedArray(),null)?.use{cursor->
@@ -191,14 +194,27 @@ class PhoneMediaLibrary(context: Context) {
                             while(cursor.moveToNext()) {
                                 coroutineContext.ensureActive()
                                 val id=columns.number("_id")?:continue
-                                val target=byId[id]?:continue
-                                if(admitted.containsKey(id))admitted[id]=null
-                                else admitted[id]=verifiedBatchPathAliases(target,columns.number("_size"),columns.raw("_data"),blocked)
+                                if(id !in byId)continue
+                                if(providerRows.containsKey(id))providerRows[id]=null
+                                else providerRows[id]=columns.number("_size") to columns.raw("_data")
                             }
                         }
                     }catch(e:kotlinx.coroutines.CancellationException){throw e}
                     catch(_:Exception){continue}
-                    for((id,keys) in admitted)if(keys!=null)result[byId.getValue(id).uri]=keys
+                    // Close the provider cursor before issuing raw-path stats.
+                    // Bounded parallelism: no thousand-coroutine fan-out or
+                    // serial FUSE round trips while holding the cursor.
+                    for (groupRows in providerRows.entries.chunked(4)) {
+                        val checked=coroutineScope {
+                            groupRows.map { (id, fields) -> async {
+                                val target=byId.getValue(id)
+                                target.uri to fields?.let {
+                                    verifiedBatchPathAliases(target,it.first,it.second,blocked)
+                                }
+                            } }.awaitAll()
+                        }
+                        for((uri,keys) in checked)if(keys!=null)result[uri]=keys
+                    }
                 }
             }
             if(accessLevel(MediaType.PHOTO)!=2||accessLevel(MediaType.VIDEO)!=2)emptyMap()else result

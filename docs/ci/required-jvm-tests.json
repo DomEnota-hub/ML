@@ -4810,6 +4810,18 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.data.library.AppAudioIdentityCacheTest#visualCandidatesAcrossGenerationNeverSupplyAnUnverifiedAlias": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.library.AppAudioIdentityCacheTest#visualGenerationRetriesOnlySameDatabaseAndNeverAdmitsFailedAttempt": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.library.AppAudioIdentityCacheTest#projectionDigestRemainsByteCompatibleWithLegacyCacheKeys": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.data.library.AppAudioIdentityCacheTest#exactGenerationAndCurrentRowAreRequiredAndStaleWritersCannotRestoreRevokedCache": {
     "skipped": false,
     "failed": false
@@ -5619,6 +5631,10 @@
     "failed": false
   },
   "com.domenota.medialoader.data.library.PhoneLibraryCacheTest#partialCheckpointCannotBecomeCompleteAudioHistory": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.library.PhoneLibraryCacheTest#streamingReaderAcceptsLegacyFieldOrderAndRejectsDuplicateOrTruncatedEntries": {
     "skipped": false,
     "failed": false
   },

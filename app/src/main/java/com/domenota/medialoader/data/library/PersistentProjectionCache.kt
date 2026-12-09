@@ -58,7 +58,17 @@ internal class PersistentProjectionCache(context: Context, namespace: String) {
         suspend fun clearAll(context: Context) = withContext(Dispatchers.IO) {
             mutex.withLock { check(File(context.noBackupFilesDir,"projections-v1").deleteRecursively()) { "Unable to revoke derived projection cache" } }
         }
-        fun digest(value: String): String = MessageDigest.getInstance("SHA-256")
-            .digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+        fun digest(value: String): String = hex(MessageDigest.getInstance("SHA-256")
+            .digest(value.toByteArray(Charsets.UTF_8)))
+
+        /** Exactly the former lowercase %02x encoding, without a Formatter,
+         * locale, and temporary string per byte of every row digest. */
+        fun hex(bytes: ByteArray): String {
+            val alphabet = "0123456789abcdef"
+            return String(CharArray(bytes.size * 2) { index ->
+                val value = bytes[index / 2].toInt() and 0xff
+                alphabet[if (index % 2 == 0) value ushr 4 else value and 15]
+            })
+        }
     }
 }

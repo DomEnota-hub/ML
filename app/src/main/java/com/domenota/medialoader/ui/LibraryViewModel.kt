@@ -631,9 +631,12 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                 deviceAlbumId = if (isApp) null else row.bulkMediaKey ?: row.groupId,
                 deviceAlbumName = if (isApp) null else row.groupId)
         }
-        if (isApp) rows.chunked(8).flatMap { batch -> coroutineScope {
-            batch.map { row -> async { reference(row) } }.awaitAll()
-        } } else rows.map { reference(it) }
+        if (isApp) rows.chunked(8).flatMap { batch ->
+            // Already verified rows need no independent asynchronous task.
+            if (batch.all { it.savedUri == null || it.savedUri in scannedIdentities })
+                batch.map { reference(it) }
+            else coroutineScope { batch.map { row -> async { reference(row) } }.awaitAll() }
+        } else rows.map { reference(it) }
     }
     // Partition the existing app scan, rather than adding another full scan. Each row is
     // captured once, and a large audio import cannot cancel the visual pass (or vice versa).
@@ -683,106 +686,138 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
         var before=if(cacheTag!=null)CollectionLookupBudget.run(1500){phone.storeStamp()} else null
         val initialStamp=before
         var persistentReadReason="NOT_ATTEMPTED"
-        val cached=if(initialStamp!=null && cacheTag!=null && cacheBlocked!=null)withContext(Dispatchers.IO){
-            cache.read(rows,initialStamp,cacheTag,cacheBlocked){persistentReadReason=it}
-        } else emptyMap()
-        // A full store change may be only one screenshot. Instead of reopening
-        // every app download, wait briefly for the current per-file verified
-        // provider snapshot. This also handles a cold missing app cache.
-        val stillSameStore=cached.isNotEmpty()&&before==CollectionLookupBudget.run(1500){phone.storeStamp()}
-        var identities=if(stillSameStore&&cacheValid())cached else emptyMap()
+        var cacheReason="PERSISTENT_MISS"
+        var cacheHits=0
         var providerHits=0
         var batchHits=0
-        var cacheReason=when {
-            rows.isEmpty()->"EMPTY"
-            cachePrivacy==null->"PRIVACY_UNKNOWN"
-            !fullAccess()->"FULL_ACCESS_REQUIRED"
-            cacheVisibility==null&&!audio->"VISIBILITY_NOT_READY"
-            cacheTag==null->"GUARD_UNSTABLE"
-            initialStamp?.versions==null||initialStamp?.generation==null->"STORE_STAMP_UNAVAILABLE"
-            cached.isEmpty()->"PERSISTENT_MISS"
-            !stillSameStore->"STORE_CHANGED"
-            identities.isEmpty()->"GUARD_CHANGED"
-            else->"PERSISTENT_HIT"
-        }
-        if(!audio&&rows.isNotEmpty()&&identities.size<rows.size&&cachePrivacy!=null&&cacheBlocked!=null&&cacheValid()) {
-            val phonePrivacy=PhoneLibraryCache.privacyTag(cachePrivacy)
-            val wantedStamp=CollectionLookupBudget.run(1500){phone.storeStamp()}
-            if(wantedStamp?.generation!=null&&wantedStamp.versions!=null&&cacheValid()) {
-                // Use a current phone snapshot if already available. Otherwise
-                // batch exact provider queries immediately; never delay Gallery
-                // on a scan that may not be requested in APP-only mode.
-                val verified=verifiedVisualIdentity.value?.takeIf {
-                    it.matchesGeneration(wantedStamp,galleryAccessEpochState.value,phonePrivacy)
-                }
-                val matched=if(verified!=null)withContext(Dispatchers.IO){verified.matchingAliases(rows,cacheBlocked)}else emptyMap()
-                val persistent=if(before==wantedStamp)identities else emptyMap()
-                val missing=rows.filter{it.savedUri !in persistent && it.savedUri !in matched}
-                val batched=if(missing.isNotEmpty())withTimeoutOrNull(3000L){
-                    phone.batchVisualAppAliases(missing,cacheBlocked)
-                }.orEmpty()else emptyMap()
-                if(cacheValid()&&wantedStamp==CollectionLookupBudget.run(1500){phone.storeStamp()}) {
-                    identities=persistent+matched+batched
-                    before=wantedStamp
-                    providerHits=matched.size
-                    batchHits=batched.size
-                    cacheReason=when{
-                        matched.isNotEmpty()||batched.isNotEmpty()->"PROVIDER_VERIFIED"
-                        persistent.isNotEmpty()->"PERSISTENT_HIT"
-                        else->"NO_EXACT_PROVIDER_MATCH"
+        var persistentRowHits=0
+        var identityPrepareMs=0L
+        var captureMs=0L
+        if (rows.isEmpty()) {
+            emit(AppReferenceBatch(emptyList(),true))
+            publication.completed()
+            confirmed=true
+            cacheReason="EMPTY"
+        } else if (!audio) {
+            // Complete visual generations are the only useful cold milestone
+            // for the gallery. Never publish 15 growing intermediate lists
+            // during a stamp race, none could admit the complete gallery.
+            data class PreparedVisual(val refs: List<LibraryMediaRef>, val matched: Int,
+                val batched: Int, val exact: Int, val reused: Int)
+            val preparedStart=android.os.SystemClock.elapsedRealtime()
+            val candidates=if(initialStamp!=null&&cacheTag!=null&&cacheBlocked!=null&&cacheValid())
+                withContext(Dispatchers.IO) {
+                    cache.readVisualCandidateSnapshot(rows,initialStamp,cacheTag,cacheBlocked){persistentReadReason=it}
+                } else VisualCandidateSnapshot(null,emptyMap())
+            val prepared=if(cachePrivacy!=null&&cacheBlocked!=null&&cacheTag!=null&&cacheValid())
+                verifiedVisualGeneration(initialStamp,
+                    readStamp={CollectionLookupBudget.run(1500){phone.storeStamp()}},valid=::cacheValid) { wantedStamp ->
+                    val exact=candidates.exactAliases(rows,wantedStamp,cacheBlocked)
+                    val pending=rows.filter{it.savedUri !in exact}
+                    val phonePrivacy=PhoneLibraryCache.privacyTag(cachePrivacy)
+                    val epoch=galleryAccessEpochState.value
+                    val verified=if(pending.isEmpty())null else verifiedVisualIdentity.value?.takeIf {
+                        it.matchesGeneration(wantedStamp,epoch,phonePrivacy)
+                    } ?: if(galleryScanInProgressState.value) withTimeoutOrNull(250L) {
+                        verifiedVisualIdentity.filterNotNull().first {
+                            it.matchesGeneration(wantedStamp,epoch,phonePrivacy)
+                        }
+                    } else null
+                    val matched=if(verified!=null)withContext(Dispatchers.IO){
+                        verified.matchingAliases(pending,cacheBlocked)
+                    }else emptyMap()
+                    val missing=pending.filter{it.savedUri !in matched}
+                    val batched=if(missing.isNotEmpty())withTimeoutOrNull(3000L){
+                        phone.batchVisualAppAliases(missing,cacheBlocked)
+                    }.orEmpty()else emptyMap()
+                    val (aliases,reused)=rebindVisualCandidates(candidates.aliases,exact+matched+batched)
+                    val captureStart=android.os.SystemClock.elapsedRealtime()
+                    val refs=references(rows,true,aliases,freshTypedIdentity=true)
+                    captureMs+=android.os.SystemClock.elapsedRealtime()-captureStart
+                    PreparedVisual(refs,matched.size,batched.size,exact.size,reused)
+                } else null
+            if(prepared!=null) {
+                before=prepared.first
+                val result=prepared.second
+                resolved+=result.refs
+                providerHits=result.matched
+                batchHits=result.batched
+                persistentRowHits=result.reused
+                cacheHits=providerHits+batchHits+result.exact
+                cacheReason=if(cacheHits>0)"PROVIDER_VERIFIED" else "NO_EXACT_PROVIDER_MATCH"
+                if(candidates.aliases.isNotEmpty())persistentReadReason=if(persistentRowHits>0)"HIT" else "NO_MATCHING_ROWS"
+            } else {
+                // Failed candidate attempts cannot escape. Fresh capture is
+                // the existing conservative fallback, published atomically.
+                before=null
+                val captureStart=android.os.SystemClock.elapsedRealtime()
+                resolved+=references(rows,true,freshTypedIdentity=true)
+                captureMs+=android.os.SystemClock.elapsedRealtime()-captureStart
+                cacheReason=if(cacheTag==null)"GUARD_UNSTABLE" else "PROVIDER_GUARD_OR_STAMP_CHANGED"
+                if(candidates.aliases.isNotEmpty())persistentReadReason="NO_MATCHING_ROWS"
+            }
+            identityPrepareMs=android.os.SystemClock.elapsedRealtime()-preparedStart
+            emit(AppReferenceBatch(resolved.toList(),true))
+            publication.completed()
+            confirmed=true
+        } else {
+            // Preserve the established audio exact-generation cache and
+            // progressive first-load policy.
+            val cached=if(initialStamp!=null&&cacheTag!=null&&cacheBlocked!=null)withContext(Dispatchers.IO){
+                cache.read(rows,initialStamp,cacheTag,cacheBlocked){persistentReadReason=it}
+            } else emptyMap()
+            val stillSameStore=cached.isNotEmpty()&&before==CollectionLookupBudget.run(1500){phone.storeStamp()}
+            val identities=if(stillSameStore&&cacheValid())cached else emptyMap()
+            cacheHits=identities.size
+            cacheReason=when {
+                cachePrivacy==null->"PRIVACY_UNKNOWN"
+                !fullAccess()->"FULL_ACCESS_REQUIRED"
+                cacheTag==null->"GUARD_UNSTABLE"
+                initialStamp?.versions==null||initialStamp.generation==null->"STORE_STAMP_UNAVAILABLE"
+                cached.isEmpty()->"PERSISTENT_MISS"
+                !stillSameStore->"STORE_CHANGED"
+                identities.isEmpty()->"GUARD_CHANGED"
+                else->"PERSISTENT_HIT"
+            }
+            var publishedAt=android.os.SystemClock.elapsedRealtime()
+            for(batch in rows.chunked(16)) {
+                resolved+=references(batch,true,identities,freshTypedIdentity=before?.generation!=null)
+                if(identities.isNotEmpty()) {
+                    if(resolved.size!=rows.size)continue
+                    if(before!=CollectionLookupBudget.run(1500){phone.storeStamp()}||!cacheValid()) {
+                        resolved.clear()
+                        for(freshBatch in rows.chunked(16))resolved+=references(freshBatch,true,freshTypedIdentity=true)
+                        cacheHits=0
+                        cacheReason="PUBLICATION_REVALIDATION_FAILED"
                     }
-                } else cacheReason="PROVIDER_GUARD_OR_STAMP_CHANGED"
-            }else cacheReason="PROVIDER_STAMP_UNAVAILABLE"
+                }
+                val now=android.os.SystemClock.elapsedRealtime()
+                if(publication.shouldPublish(resolved.size,rows.size,resolved.size==batch.size,now-publishedAt)) {
+                    val complete=resolved.size==rows.size
+                    if(!afterTransfer||complete)emit(AppReferenceBatch(resolved.toList(),complete))
+                    if(complete){publication.completed();confirmed=true}
+                    publishedAt=now
+                }
+            }
         }
         val writeStamp=before
-        if(identities.isNotEmpty())com.domenota.medialoader.core.logging.LibraryWorkCounters.increment(
+        if(cacheHits>0)com.domenota.medialoader.core.logging.LibraryWorkCounters.increment(
             if(audio)com.domenota.medialoader.core.logging.LibraryWork.APP_AUDIO_IDENTITY_CACHE_HIT
             else com.domenota.medialoader.core.logging.LibraryWork.APP_VISUAL_IDENTITY_CACHE_HIT)
-        if (rows.isEmpty()) {
-            emit(AppReferenceBatch(emptyList(), true))
-            publication.completed()
-            confirmed = true
-        }
-        var publishedAt = android.os.SystemClock.elapsedRealtime()
-        var cacheHits=identities.size
-        for (batch in rows.chunked(16)) {
-            resolved += references(batch, true, identities,freshTypedIdentity=!audio||before?.generation!=null)
-            // A cache-backed generation is admitted as one complete snapshot.
-            // Revalidate the provider stamp and guards before any cached alias
-            // escapes; if they changed, rebuild with fresh typed identities.
-            if(identities.isNotEmpty()) {
-                if(resolved.size!=rows.size)continue
-                if(before!=CollectionLookupBudget.run(1500){phone.storeStamp()}||!cacheValid()) {
-                    resolved.clear()
-                    for(freshBatch in rows.chunked(16))resolved+=references(freshBatch,true,freshTypedIdentity=true)
-                    cacheHits=0
-                    providerHits=0
-                    batchHits=0
-                    cacheReason="PUBLICATION_REVALIDATION_FAILED"
-                }
-            }
-            val now = android.os.SystemClock.elapsedRealtime()
-            if (publication.shouldPublish(resolved.size, rows.size, resolved.size == batch.size, now - publishedAt)) {
-                val complete = resolved.size == rows.size
-                // After a move, build new aliases atomically: a partial rebound
-                // app batch must not replace 747 already-confirmed identities.
-                if (!afterTransfer || complete) emit(AppReferenceBatch(resolved.toList(), complete))
-                if (complete) { publication.completed(); confirmed = true }
-                publishedAt = now
-            }
-        }
+        val admittedAt=android.os.SystemClock.elapsedRealtime()
         var writeReason="GUARD_OR_STAMP_UNAVAILABLE"
         if(cacheTag!=null&&cacheBlocked!=null&&writeStamp?.generation!=null&&cacheValid()) {
             val after=CollectionLookupBudget.run(1500){phone.storeStamp()}
-            if(writeStamp==after)try {withContext(Dispatchers.IO){
+            if(writeStamp==after||(!audio&&after?.versions==writeStamp.versions&&after?.generation!=null))try {withContext(Dispatchers.IO){
                 val admitted=if(cacheVisibility==null)resolved else resolved.filterNot(cacheVisibility::excluded)
-                cache.write(admitted,writeStamp,cacheTag,cacheBlocked,::cacheValid)
+                if(audio)cache.write(admitted,writeStamp,cacheTag,cacheBlocked,::cacheValid)
+                else cache.writeVisualCandidates(admitted,writeStamp,cacheTag,cacheBlocked,::cacheValid)
                 writeReason="ATTEMPTED"
             }}
             catch(e:CancellationException){throw e}catch(_:Exception){writeReason="IO_ERROR"}
             else writeReason="STORE_CHANGED"
         }
-        com.domenota.medialoader.core.logging.AppLog.i("Library", "App identity index ready · count=${resolved.size} · kind=${if(audio)"audio" else "visual"} · cacheHits=$cacheHits · providerHits=$providerHits · batchHits=$batchHits · cacheReason=$cacheReason · persistentRead=$persistentReadReason · cacheWrite=$writeReason · ms=${android.os.SystemClock.elapsedRealtime()-startedAt}")
+        com.domenota.medialoader.core.logging.AppLog.i("Library", "App identity index ready · count=${resolved.size} · kind=${if(audio)"audio" else "visual"} · cacheHits=$cacheHits · providerHits=$providerHits · batchHits=$batchHits · cacheReason=$cacheReason · persistentRead=$persistentReadReason · cacheWrite=$writeReason · persistentRowHits=$persistentRowHits · prepareMs=$identityPrepareMs · captureMs=$captureMs · admittedMs=${admittedAt-startedAt} · writeMs=${android.os.SystemClock.elapsedRealtime()-admittedAt} · ms=${android.os.SystemClock.elapsedRealtime()-startedAt}")
     }.runningFold<AppReferenceBatch?, AppReferenceBatch?>(null) { previous, update ->
         // The recovery signal temporarily suspends reference writes. Keep the
         // last *complete* snapshot and re-check its privacy/visibility under

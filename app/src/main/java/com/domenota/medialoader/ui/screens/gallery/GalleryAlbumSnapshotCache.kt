@@ -202,7 +202,7 @@ internal class GalleryAlbumSnapshotCache(context: Context) {
             int(assignments.size); assignments.forEach {
                 field(it.downloadId); field(it.folderId); int(if (it.isFavorite) 1 else 0)
             }
-            return digest.digest().joinToString("") { "%02x".format(it) }
+            return PersistentProjectionCache.hex(digest.digest())
         }
     }
 }
