@@ -56,6 +56,15 @@ class GalleryBrowseInventoryTest {
         assertNull(other.cachedGrid(key));assertTrue(other.prepareGrid(key).queue.isEmpty())
         val excluded=browse.prepareGrid(key.copy(excluded=setOf("device:camera")))
         assertTrue(excluded.queue.isEmpty())
+        val albumKey=key.copy(tab=1)
+        val overview=browse.prepareGrid(albumKey)
+        assertEquals(listOf("a"),overview.allVisible.map { it.id })
+        assertTrue(overview.queue.isEmpty())
+        assertTrue(overview.sections.isEmpty())
+        assertTrue(overview.visible.isEmpty())
+        assertNull(overview.dateRange)
+        assertEquals(browse.prepareGrid(albumKey.copy(excluded=setOf("device:camera"))),
+            overview.retainAllowed(albumKey) { false })
     }
     @Test fun hideFiltersOnlyAffectedRowsAndCarriesWarmGridWithMatchingCountsAndCover() {
         val moving=row("moving");val safe=row("safe")

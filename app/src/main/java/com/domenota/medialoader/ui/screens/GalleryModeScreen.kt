@@ -325,7 +325,10 @@ internal fun GalleryModeScreen(
     val orderedDisplayed=grid?.ordered.orEmpty()
     val queue=grid?.queue.orEmpty()
     val queueSet=grid?.queueSet.orEmpty()
-    LaunchedEffect(queue,gridReady) { if(gridReady)selectedIds=ArrayList(selectedIds.filter{it in queueSet}) }
+    LaunchedEffect(queue,gridReady,canPrepare) {
+        if(!canPrepare)selectedIds=arrayListOf()
+        else if(gridReady)selectedIds=ArrayList(selectedIds.filter{it in queueSet})
+    }
     val selectedSet = remember(selectedIds) { selectedIds.toHashSet() }
     val mediaGridState = rememberLazyGridState()
     val albumGridState = rememberLazyGridState()
@@ -507,6 +510,32 @@ internal fun GalleryModeScreen(
         }
         }
         Box(Modifier.weight(1f)) {
+        // A cold or revoked catalogue has no authorized rows to render. Keep
+        // navigation outside the lazy grid during this phase; never fabricate
+        // album counts or expose an unverified cached cover.
+        val awaitingGrid = !canPrepare || (!gridReady &&
+            (tab == 0 || albumSettings.excludedFromMedia.isNotEmpty()))
+        if (awaitingGrid) {
+            Column(Modifier.fillMaxSize().testTag("gallery-catalog-pending")) {
+                if (!detailOpen) header() else Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(::closeAlbum) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Все альбомы") }
+                    Text(selectionTitle, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Box(Modifier.fillMaxSize().padding(horizontal = 24.dp), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (message == null && settingsError == null && error == null) {
+                            GalleryScanProgress(Modifier.widthIn(max = 240.dp))
+                            Text("Подготовка галереи", style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        } else LibraryStatus(false, message, settingsError ?: error, false, "Нет фото и видео")
+                    }
+                }
+            }
+        } else {
         LazyVerticalGrid(columns = GridCells.Fixed(if (tab == 1) 6 else 4), state = if (tab == 1) albumGridState else mediaGridState,
             modifier = Modifier.fillMaxSize().testTag("gallery-library")
                 .onSizeChanged { albumViewport = it }
@@ -830,7 +859,8 @@ internal fun GalleryModeScreen(
                     }
             }
         }
-        if (tab == 0 && dragSelectionAnchor == null) {
+        }
+        if (!awaitingGrid && tab == 0 && dragSelectionAnchor == null) {
             GalleryFastScroll(mediaGridState, galleryScrollLabels,
                 Modifier.align(Alignment.CenterEnd)
                     .padding(bottom = with(density) { galleryOverlayHeightPx.toDp() })

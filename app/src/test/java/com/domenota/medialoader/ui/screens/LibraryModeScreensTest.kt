@@ -116,6 +116,38 @@ class LibraryModeScreensTest {
         compose.onNodeWithContentDescription("Beach private.jpg").assertDoesNotExist()
     }
 
+    @Test fun galleryColdCatalogueShowsHeaderAndNoFalseAlbumCounts() {
+        val media = listOf(file("a", "Camera.jpg").copy(groupId="Camera"))
+        val browse = com.domenota.medialoader.ui.screens.gallery.GalleryBrowseInventory.build(
+            media, emptyList(), emptyList(), LibrarySource.PHONE, emptyMap(), emptySet())
+        var admitted by mutableStateOf(false)
+        var denied by mutableStateOf(false)
+        compose.setContent { MaterialTheme {
+            GalleryModeScreen(media, LibrarySource.PHONE, !admitted && !denied,
+                if(denied) "Разреши доступ к фото и видео телефона" else null,
+                emptyList(), emptyList(), { androidx.compose.material3.Text("Галерея") },
+                { _, _ -> }, {}, { _, _ -> }, { _, _ -> }, { "folder" }, {}, {}, { _, _ -> }, {},
+                tabOverride=1,
+                preparedBrowse=com.domenota.medialoader.ui.components.BackgroundLibraryValue(browse,admitted),
+                albumCatalogComplete=admitted)
+        } }
+        compose.onNodeWithText("Галерея").assertIsDisplayed()
+        compose.onNodeWithTag("gallery-catalog-pending").assertIsDisplayed()
+        compose.onNodeWithText("Подготовка галереи").assertIsDisplayed()
+        compose.onNodeWithText("Все файлы").assertDoesNotExist()
+        compose.onNodeWithText("Камера").assertDoesNotExist()
+        compose.runOnIdle { admitted=true }
+        compose.waitForIdle()
+        compose.onNodeWithText("Все файлы").assertExists()
+        compose.onNodeWithTag("gallery-catalog-pending").assertDoesNotExist()
+        compose.runOnIdle { admitted=false; denied=true }
+        compose.waitForIdle()
+        compose.onNodeWithText("Разреши доступ к фото и видео телефона").assertIsDisplayed()
+        compose.onNodeWithText("Камера").assertDoesNotExist()
+        compose.onNodeWithText("Все файлы").assertDoesNotExist()
+        compose.onNodeWithTag("gallery-scan-motion").assertDoesNotExist()
+    }
+
     @Test fun phoneGalleryOffersOnlySafeActionsAndAlbumQueue() {
         val media = listOf(file("a", "Camera.jpg").copy(groupId = "Camera"), file("b", "Screen.jpg").copy(groupId = "Screenshots"))
         var opened: Pair<String, List<String>>? = null

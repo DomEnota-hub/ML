@@ -32,6 +32,7 @@ internal data class GalleryGridInventory(val allVisible:List<DownloadEntity> = e
     fun retainAllowed(key: GalleryGridKey, allowed: (DownloadEntity) -> Boolean): GalleryGridInventory {
         // No list allocation when the retained addresses are all still allowed.
         if (ordered.all(allowed) && allVisible.all(allowed)) return this
+        if (key.tab == 1) return copy(allVisible = allVisible.filter(allowed))
         val kept = ordered.filter(allowed)
         val ids = kept.map { it.id }
         val remainingVisible = visible.filter(allowed)
@@ -51,6 +52,9 @@ internal data class GalleryGridInventory(val allVisible:List<DownloadEntity> = e
             val all=if(key.excluded.isEmpty())browse.media else browse.media.filter{row->
                 visibleInGalleryMedia(row,browse.catalog[row.id],browse.buckets[row.id],key.excluded)
             }
+            // Album overview needs only the exclusion-adjusted all-files count
+            // and cover. No 11k-row viewer queue/date/label construction.
+            if (key.tab == 1) return GalleryGridInventory(allVisible = all)
             val selected=browse.select(key.selection,key.search,key.noteMatches)
             val visible=if(key.tab==0&&key.selection=="all"&&key.excluded.isNotEmpty()) {
                 if(key.search.isBlank())all else selected.filter{row->visibleInGalleryMedia(row,browse.catalog[row.id],browse.buckets[row.id],key.excluded)}
