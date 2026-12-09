@@ -107,7 +107,8 @@ internal data class LibraryIndex(val ready: Boolean = false, val refs: List<Libr
     val privacyKeys: Set<String>? = null,
     val appUris: Set<Pair<String, String?>> = emptySet(),
     val visibility: FolderVisibilityLibraryGuard? = null, val hiddenRefs: List<LibraryMediaRef> = emptyList(),
-    val galleryAccessEpoch: Long = 0, val musicAccessEpoch: Long = 0) {
+    val galleryAccessEpoch: Long = 0, val musicAccessEpoch: Long = 0,
+    val visualAppComplete: Boolean = appComplete) {
     // Index construction runs on IO. Derived fields are deliberately outside data-class
     // equality: equal inventory generations must still conflate in StateFlow.
     val display = LibraryDisplayInventory.build(refs, visibility?.external.orEmpty())
@@ -144,6 +145,14 @@ internal fun guardedRetainedIndexRefs(
             !visibility.excluded(ref)
     }
 }
+
+/** Browseable first pages are not proof that an absent album does not exist.
+ * Audio readiness must not enter this gallery-only completeness decision. */
+internal fun galleryAlbumCatalogComplete(index:LibraryIndex, gallery:PhoneLibraryState, phoneSource:Boolean,
+    browseReady:Boolean, assignmentsReady:Boolean):Boolean =
+    index.ready && index.visualAppComplete && browseReady && assignmentsReady &&
+        (!phoneSource || (gallery.loaded && gallery.complete && !gallery.loading &&
+            index.galleryRevision==gallery.revision && index.galleryAccessEpoch==gallery.accessEpoch))
 
 /** Successful byte transfer precedes an independent, async MediaStore/index
  * reconciliation. Never report the second phase as complete from 46/46 alone. */
@@ -186,7 +195,8 @@ internal data class CollectionHistorySnapshot(val rows: Map<String, DownloadEnti
         }
     }
 }
-private data class AppReferenceBatch(val refs: List<LibraryMediaRef>, val complete: Boolean)
+private data class AppReferenceBatch(val refs: List<LibraryMediaRef>, val complete: Boolean,
+    val visualComplete:Boolean=complete)
 internal data class AudioCatalogGuard(val privacy: Set<String>, val accessEpoch: Long,
     val visibility: FolderVisibilityLibraryGuard? = null)
 internal data class AudioCatalogSnapshot(val guard: AudioCatalogGuard, val refs: List<LibraryMediaRef>, val phoneRevision:Long?=null)
@@ -440,6 +450,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
     private val phone = PhoneMediaLibrary(application)
     private val phoneCache = PhoneLibraryCache(application)
     private val appAudioIdentityCache=AppAudioIdentityCache(application)
+    private val appVisualIdentityCache=AppAudioIdentityCache(application,visual=true)
     internal suspend fun addressCollectionPhone(uri: String): AddressedFile {
         val guard = visibilityGuard.value ?: return AddressedFile(null,com.domenota.medialoader.data.storage.SavedFileStatus.UNCHECKED)
         val result = phone.lookupCollectionAddress(uri)
@@ -591,11 +602,11 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
         }
     }
     private suspend fun references(rows: List<DownloadEntity>, isApp: Boolean,
-        scannedIdentities: Map<String, Set<String>> = emptyMap(), freshTypedAudio:Boolean=false): List<LibraryMediaRef> = withContext(Dispatchers.IO) {
+        scannedIdentities: Map<String, Set<String>> = emptyMap(), freshTypedIdentity:Boolean=false): List<LibraryMediaRef> = withContext(Dispatchers.IO) {
         suspend fun reference(row: DownloadEntity): LibraryMediaRef {
             coroutineContext.ensureActive()
             val uri = row.savedUri
-            val fresh=freshTypedAudio && uri!=null && CollectionAddressResolver.isTypedPhoneAddress(uri) && uri.contains("/audio/media/")
+            val fresh=freshTypedIdentity && AppAudioIdentityCache.isTypedAddress(row)
             val identities = if (uri == null) emptySet() else scannedIdentities[uri] ?: (if(fresh)null else identityCache[uri])
                 ?: identityGate.withPermit {
                     (if(fresh)null else identityCache[uri]) ?: PublicMediaIdentity.capture(getApplication(), uri).also { identityCache[uri] = it }
@@ -629,22 +640,36 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
         // Phone revisions must not restart this work. Keep cold first-page progress,
         // but do not feed every warm identity batch into a full catalog rebuild.
         val resolved = mutableListOf<LibraryMediaRef>()
-        // The audio metadata projection can survive a process restart without
-        // reopening every ML download. Only exact, fully authorized MediaStore
-        // locators with the same version/generation are eligible.
-        val cachePrivacy=if(audio&&rows.isNotEmpty())privateKeys.filterNotNull().first() else null
+        // Separate persistent identity caches: gallery startup must not reopen
+        // every ML image/video on an unchanged, fully authorized store.
+        val startedAt=android.os.SystemClock.elapsedRealtime()
+        val cache=if(audio)appAudioIdentityCache else appVisualIdentityCache
+        val cachePrivacy=if(rows.isNotEmpty())privateKeys.filterNotNull().first() else null
+        val cacheVisibility=if(!audio&&rows.isNotEmpty())visibilityGuard.filterNotNull().first() else null
+        val cacheBlocked=cachePrivacy?.plus(cacheVisibility?.blockedKeys().orEmpty())
         val privacyGeneration=DuplicatePrivacyGuard.generation(getApplication())
-        fun fullAudioAccess()=PhoneMediaLibrary.canReadMissingMetadata(com.domenota.medialoader.core.model.MediaType.AUDIO,android.os.Build.VERSION.SDK_INT){
-            ContextCompat.checkSelfPermission(getApplication(),it)==PackageManager.PERMISSION_GRANTED
+        fun fullAccess():Boolean {
+            val kinds=if(audio)listOf(com.domenota.medialoader.core.model.MediaType.AUDIO)
+                else listOf(com.domenota.medialoader.core.model.MediaType.PHOTO,com.domenota.medialoader.core.model.MediaType.VIDEO)
+            return kinds.all { kind -> PhoneMediaLibrary.canReadMissingMetadata(kind,android.os.Build.VERSION.SDK_INT) {
+                ContextCompat.checkSelfPermission(getApplication(),it)==PackageManager.PERMISSION_GRANTED
+            } }
         }
-        val cacheTag=cachePrivacy?.takeIf{fullAudioAccess()}?.let{PhoneLibraryCache.privacyTag(it+"privacy-epoch:$privacyGeneration")}
+        fun cacheValid()=cachePrivacy!=null&&cachePrivacy==privateKeys.value&&
+            privacyGeneration==DuplicatePrivacyGuard.generation(getApplication())&&fullAccess()&&
+            !HistoricalRecoverySignals.isRunning.value&&
+            (audio||(cacheVisibility!=null&&!cacheVisibility.policy.unknownPending&&cacheVisibility==visibilityGuard.value))
+        val cacheTag=cacheBlocked?.takeIf{cacheValid()}?.let{PhoneLibraryCache.privacyTag(it+"privacy-epoch:$privacyGeneration")}
         val before=if(cacheTag!=null)CollectionLookupBudget.run(1500){phone.storeStamp()} else null
-        val cached=if(before!=null && cacheTag!=null && cachePrivacy!=null)withContext(Dispatchers.IO){
-            appAudioIdentityCache.read(rows,before,cacheTag,cachePrivacy)
+        val cached=if(before!=null && cacheTag!=null && cacheBlocked!=null)withContext(Dispatchers.IO){
+            cache.read(rows,before,cacheTag,cacheBlocked)
         } else emptyMap()
-        val reusable=cachePrivacy==privateKeys.value&&privacyGeneration==DuplicatePrivacyGuard.generation(getApplication())&&fullAudioAccess()
-        val identities=if(reusable)cached else emptyMap()
-        if(identities.isNotEmpty())com.domenota.medialoader.core.logging.LibraryWorkCounters.increment(com.domenota.medialoader.core.logging.LibraryWork.APP_AUDIO_IDENTITY_CACHE_HIT)
+        // The read can overlap a provider mutation or privacy/access revocation.
+        val stillSameStore=cached.isNotEmpty()&&before==CollectionLookupBudget.run(1500){phone.storeStamp()}
+        val identities=if(stillSameStore&&cacheValid())cached else emptyMap()
+        if(identities.isNotEmpty())com.domenota.medialoader.core.logging.LibraryWorkCounters.increment(
+            if(audio)com.domenota.medialoader.core.logging.LibraryWork.APP_AUDIO_IDENTITY_CACHE_HIT
+            else com.domenota.medialoader.core.logging.LibraryWork.APP_VISUAL_IDENTITY_CACHE_HIT)
         if (rows.isEmpty()) {
             emit(AppReferenceBatch(emptyList(), true))
             publication.completed()
@@ -652,7 +677,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
         }
         var publishedAt = android.os.SystemClock.elapsedRealtime()
         for (batch in rows.chunked(16)) {
-            resolved += references(batch, true, identities,freshTypedAudio=audio&&before?.generation!=null)
+            resolved += references(batch, true, identities,freshTypedIdentity=before?.generation!=null)
             val now = android.os.SystemClock.elapsedRealtime()
             if (publication.shouldPublish(resolved.size, rows.size, resolved.size == batch.size, now - publishedAt)) {
                 val complete = resolved.size == rows.size
@@ -663,13 +688,15 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                 publishedAt = now
             }
         }
-        if(cacheTag!=null&&cachePrivacy!=null&&before?.generation!=null&&cachePrivacy==privateKeys.value&&
-            privacyGeneration==DuplicatePrivacyGuard.generation(getApplication())&&fullAudioAccess()) {
+        if(cacheTag!=null&&cacheBlocked!=null&&before?.generation!=null&&cacheValid()) {
             val after=CollectionLookupBudget.run(1500){phone.storeStamp()}
-            if(before==after)try {withContext(Dispatchers.IO){appAudioIdentityCache.write(resolved,before,cacheTag,cachePrivacy){cachePrivacy==privateKeys.value&&privacyGeneration==DuplicatePrivacyGuard.generation(getApplication())&&fullAudioAccess()&&!HistoricalRecoverySignals.isRunning.value}}}
+            if(before==after)try {withContext(Dispatchers.IO){
+                val admitted=if(cacheVisibility==null)resolved else resolved.filterNot(cacheVisibility::excluded)
+                cache.write(admitted,before,cacheTag,cacheBlocked,::cacheValid)
+            }}
             catch(e:CancellationException){throw e}catch(_:Exception){/* derived snapshot can be rebuilt */}
         }
-        com.domenota.medialoader.core.logging.AppLog.i("Library", "App identity index ready · count=${resolved.size}")
+        com.domenota.medialoader.core.logging.AppLog.i("Library", "App identity index ready · count=${resolved.size} · kind=${if(audio)"audio" else "visual"} · cacheHits=${identities.size} · ms=${android.os.SystemClock.elapsedRealtime()-startedAt}")
     }.runningFold<AppReferenceBatch?, AppReferenceBatch?>(null) { previous, update ->
         // The recovery signal temporarily suspends reference writes. Keep the
         // last *complete* snapshot and re-check its privacy/visibility under
@@ -685,7 +712,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
     }.distinctUntilChanged().flowOn(Dispatchers.Default))
     private val appReferences = combine(appAudioReferences, appVisualReferences) { audio, visual ->
         if (audio == null && visual == null) null else AppReferenceBatch(audio?.refs.orEmpty() + visual?.refs.orEmpty(),
-            audio?.complete == true && visual?.complete == true)
+            audio?.complete == true && visual?.complete == true,visualComplete=visual?.complete==true)
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     // Receipt/progress changes need fresh visibility checks, not a second allocation of
@@ -759,7 +786,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
             val complete = app?.complete == true
             LibraryIndex(true, merged, pictures.revision, audio.revision, complete, private,
                 if (complete) app?.refs.orEmpty().filterNot(visibility::excluded).mapTo(mutableSetOf()) { it.key to it.item.savedUri } else emptySet(),
-                visibility,hidden,pictures.accessEpoch,audio.accessEpoch)
+                visibility,hidden,pictures.accessEpoch,audio.accessEpoch,visualAppComplete=app?.visualComplete==true)
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, LibraryIndex())
 

@@ -33,5 +33,21 @@ class AppAudioIdentityCacheTest {
         PersistentProjectionCache.clearAll(context)
         cache.write(listOf(ref),stamp,"public",emptySet()){false}
         assertTrue(cache.read(listOf(row),stamp,"public",emptySet()).isEmpty())
+        val photo=row.copy(id="photo",mediaType=MediaType.PHOTO,savedUri="content://media/external/images/media/9")
+        val video=row.copy(id="video",mediaType=MediaType.VIDEO,savedUri="content://media/external/video/media/10")
+        val wrong=photo.copy(id="wrong",savedUri=row.savedUri)
+        fun visualRef(r:DownloadEntity)=LibraryMediaRef(r.id,PublicMediaIdentity.uriKeys(requireNotNull(r.savedUri))+
+            setOf(r.id,"file-stat:1:2:123:4"),r,r.id)
+        val visuals=AppAudioIdentityCache(context,visual=true)
+        visuals.write(listOf(photo,video,row,wrong).map(::visualRef),stamp,"public",emptySet())
+        val read=AppAudioIdentityCache(context,visual=true).read(listOf(photo,video,row,wrong),stamp,"public",emptySet())
+        assertEquals(setOf(photo.savedUri,video.savedUri),read.keys)
+        assertTrue(cache.read(listOf(photo,video),stamp,"public",emptySet()).isEmpty())
+        assertTrue(visuals.read(listOf(photo,video),stamp.copy(generation="g2"),"public",emptySet()).isEmpty())
+        assertTrue(visuals.read(listOf(photo.copy(isPrivate=true),video.copy(hidden=true)),stamp,"public",emptySet()).isEmpty())
+        assertTrue(visuals.read(listOf(photo,video),stamp,"public",setOf("file-stat:1:2:123:4")).isEmpty())
+        PersistentProjectionCache.clearAll(context)
+        visuals.write(listOf(visualRef(photo)),stamp,"public",emptySet()){false}
+        assertTrue(visuals.read(listOf(photo),stamp,"public",emptySet()).isEmpty())
     }
 }
