@@ -150,4 +150,41 @@ class AppAudioIdentityCacheTest {
             miss()
         } finally { PersistentProjectionCache.clearAll(context) }
     }
+
+    @Test fun warmAlbumDeltaPublishesCurrentCoverAndRoundTripsNewCompleteGeneration() = runBlocking {
+        val context=RuntimeEnvironment.getApplication()
+        val a=DownloadEntity("a","local","a.jpg",MediaType.PHOTO,DownloadState.COMPLETED,
+            "content://media/external/images/media/1",123L,456L)
+        val b=a.copy(id="b",savedUri="content://media/external/images/media/2")
+        val c=a.copy(id="c",savedUri="content://media/external/images/media/3")
+        val rows=listOf(a,b,c)
+        val folders=listOf(CatalogFolderEntity("f","Folder","f",0))
+        val assignments=listOf(CatalogAssignmentEntity("a","f",true))
+        val buckets=mapOf("a" to DeviceAlbum("camera","Camera"),"b" to DeviceAlbum("camera","Camera"),
+            "c" to DeviceAlbum("other","Other"))
+        val cache=GalleryAlbumSnapshotCache(context)
+        val privacy=emptySet<String>()
+        val source=LibrarySource.PHONE
+        PersistentProjectionCache.clearAll(context)
+        try {
+            val first=GalleryBrowseInventory.buildCached(rows,folders,assignments,source,buckets,emptySet(),privacy,cache,"grant1")
+            val nextRows=listOf(b,c)
+            val next=GalleryBrowseInventory.buildCached(nextRows,folders,emptyList(),source,buckets,emptySet(),privacy,cache,"grant1")
+            assertEquals(GalleryBrowseInventory.build(nextRows,folders,emptyList(),source,buckets,emptySet()).albums,next.albums)
+            assertSame(first.albums.single { it.key=="device:other" },next.albums.single { it.key=="device:other" })
+            assertSame(b,next.albums.single { it.key=="device:camera" }.cover)
+            assertEquals(1,next.albums.single { it.key=="device:camera" }.count)
+            assertEquals(0,next.albums.single { it.key=="folder:f" }.count)
+            assertEquals(listOf("b","c"),next.media.map { it.id })
+            cache.persist(requireNotNull(next.albumCacheReceipt),next,folders){true}
+            val restored=GalleryAlbumSnapshotCache(context).restore(nextRows,folders,emptyList(),source,buckets,emptySet(),privacy,"grant1")
+            assertEquals(next.albums,restored.albums)
+            // Scoped content bypasses disk AND the warm public delta.
+            val hidden=GalleryBrowseInventory.buildCached(rows,folders,assignments,source,buckets,setOf("f"),privacy,cache,"grant2")
+            assertNull(hidden.albumCacheReceipt)
+            assertNull(hidden.albums.single { it.key=="folder:f" }.cover)
+            assertEquals(listOf("b","c"),hidden.media.map { it.id })
+            assertEquals(1,hidden.albums.single { it.key=="device:camera" }.count)
+        } finally { PersistentProjectionCache.clearAll(context) }
+    }
 }

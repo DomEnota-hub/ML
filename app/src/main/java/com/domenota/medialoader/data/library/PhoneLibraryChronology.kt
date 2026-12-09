@@ -15,7 +15,12 @@ import com.domenota.medialoader.core.model.DownloadState
  */
 internal object PhoneLibraryChronology {
     fun reconcile(phone: List<DownloadEntity>, app: List<DownloadEntity>): List<DownloadEntity> {
-        val exactMatches = app.asSequence()
+        val matches = exactMatches(app)
+        return reconcileExact(phone, matches, matches.isNotEmpty())
+    }
+
+    /** Ambiguity is decided across ALL app kinds before partitioning. */
+    internal fun exactMatches(app: List<DownloadEntity>): Map<String, DownloadEntity> = app.asSequence()
             .filter { it.state == DownloadState.COMPLETED && !it.hidden && !it.isPrivate &&
                 !it.savedUri.isNullOrBlank() && it.createdAtEpochMillis > 0L }
             .groupBy { it.savedUri!! }
@@ -24,7 +29,10 @@ internal object PhoneLibraryChronology {
             }
             .toMap()
 
-        if (exactMatches.isEmpty()) return phone
+    /** Sort within a kind iff the original mixed reconciliation would sort. */
+    internal fun reconcileExact(phone: List<DownloadEntity>, exactMatches: Map<String, DownloadEntity>,
+        sort: Boolean): List<DownloadEntity> {
+        if (!sort) return phone
 
         return phone.map { row ->
             val appRow = row.savedUri?.let(exactMatches::get)

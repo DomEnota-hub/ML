@@ -30,6 +30,14 @@ internal class GalleryAlbumSnapshotCache(context: Context) {
     private val app = context.applicationContext
     private val storage = PersistentProjectionCache(app, "gallery-albums-v1")
     @Volatile private var lastReadTag: String? = null
+    private val delta = GalleryAlbumDeltaIndex()
+
+    private data class WarmFence(val source: LibrarySource, val privacy: Set<String>,
+        val epoch: Long, val blocked: Set<String>, val admission: Any?)
+    private fun fence(receipt: Receipt, privacy: Set<String>, admission: Any?) =
+        WarmFence(receipt.source, privacy, receipt.privacyEpoch, receipt.inFlightBlocked, admission)
+    private fun count(work: com.domenota.medialoader.core.logging.LibraryWork) =
+        com.domenota.medialoader.core.logging.LibraryWorkCounters.increment(work)
 
     internal data class Receipt(
         val source: LibrarySource, val tag: String, val privacyEpoch: Long,
@@ -45,27 +53,55 @@ internal class GalleryAlbumSnapshotCache(context: Context) {
         items: List<DownloadEntity>, folders: List<CatalogFolderEntity>,
         assignments: List<CatalogAssignmentEntity>, source: LibrarySource,
         buckets: Map<String, DeviceAlbum>, hiddenFolders: Set<String>, privacy: Set<String>,
+        admission: Any? = null,
     ): Restored = withContext(Dispatchers.IO) {
         if (hiddenFolders.isNotEmpty() || items.isEmpty() ||
             items.any { !publicVisual(it) || it.id in privacy || "app:${it.id}" in privacy ||
                 it.savedUri in privacy || "uri:${it.savedUri}" in privacy } ||
             items.mapTo(HashSet()) { it.id }.size != items.size ||
             folders.mapTo(HashSet()) { it.id }.size != folders.size
-        ) return@withContext Restored(null, null)
+        ) {
+            delta.clear()
+            return@withContext Restored(null, null)
+        }
         val epoch = DuplicatePrivacyGuard.generation(app)
         val inFlight = DuplicatePrivacyGuard.currentBlockedKeys()
         // A durable acknowledged exclusion may remain in the process-wide
         // blocked set. Only an unacknowledged in-flight change prevents a seed.
-        if (!privacy.containsAll(inFlight)) return@withContext Restored(null, null)
+        if (!privacy.containsAll(inFlight)) {
+            delta.clear()
+            return@withContext Restored(null, null)
+        }
         val receipt = Receipt(source, fingerprint(items, folders, assignments, source, buckets, privacy, epoch),
             epoch, inFlight)
+        val warm = delta.update(fence(receipt, privacy, admission), items, folders, assignments, buckets)
+        if (warm != null) {
+            if (!stillValid(receipt)) { delta.clear(); return@withContext Restored(null, null) }
+            count(if (warm.affectedAlbums == 0) com.domenota.medialoader.core.logging.LibraryWork.GALLERY_ALBUM_REUSE
+                else com.domenota.medialoader.core.logging.LibraryWork.GALLERY_ALBUM_DELTA)
+            return@withContext Restored(receipt, warm.albums)
+        }
         val payload = withTimeoutOrNull(120L) {
             storage.read(source.name.lowercase(), receipt.tag)
         }
         val albums = payload?.let { decode(it, items, folders, assignments, buckets) }
             ?.takeIf { stillValid(receipt) }
         lastReadTag = receipt.tag.takeIf { albums != null }
+        if (albums != null) {
+            delta.seed(fence(receipt, privacy, admission), items, folders, assignments, buckets, albums)
+            count(com.domenota.medialoader.core.logging.LibraryWork.GALLERY_ALBUM_REUSE)
+        }
         Restored(receipt.takeIf(::stillValid), albums)
+    }
+
+    /** A cold miss builds from current live data; seed only that exact admitted
+     * generation, never a partial or explicit-hidden inventory. */
+    fun rememberFull(receipt: Receipt?, inventory: GalleryBrowseInventory,
+        folders: List<CatalogFolderEntity>, privacy: Set<String>, admission: Any?) {
+        count(com.domenota.medialoader.core.logging.LibraryWork.GALLERY_ALBUM_FULL)
+        if (receipt == null || !stillValid(receipt)) { delta.clear(); return }
+        delta.seed(fence(receipt, privacy, admission), inventory.items, folders,
+            inventory.assignments, inventory.buckets, inventory.albums)
     }
 
     /** Called only after a complete generation has already been published.

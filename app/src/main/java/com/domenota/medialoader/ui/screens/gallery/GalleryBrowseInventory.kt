@@ -117,10 +117,13 @@ internal class GalleryBrowseInventory private constructor(
         suspend fun buildCached(items: List<DownloadEntity>, folders: List<CatalogFolderEntity>,
             assignments: List<CatalogAssignmentEntity>, source: LibrarySource,
             deviceAlbums: Map<String, DeviceAlbum>, hiddenFolders: Set<String>,
-            privacy: Set<String>, cache: GalleryAlbumSnapshotCache): GalleryBrowseInventory {
+            privacy: Set<String>, cache: GalleryAlbumSnapshotCache,
+            admission: Any? = null): GalleryBrowseInventory {
             val buckets = bucketsFor(items, source, deviceAlbums)
-            val restored = cache.restore(items, folders, assignments, source, buckets, hiddenFolders, privacy)
-            return assemble(items, folders, assignments, buckets, hiddenFolders, restored)
+            val restored = cache.restore(items, folders, assignments, source, buckets, hiddenFolders, privacy, admission)
+            val inventory = assemble(items, folders, assignments, buckets, hiddenFolders, restored)
+            if (restored.albums == null) cache.rememberFull(restored.receipt, inventory, folders, privacy, admission)
+            return inventory
         }
 
         private fun assemble(items: List<DownloadEntity>, folders: List<CatalogFolderEntity>,

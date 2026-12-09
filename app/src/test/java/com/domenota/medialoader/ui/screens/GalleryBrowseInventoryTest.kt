@@ -157,4 +157,68 @@ class GalleryBrowseInventoryTest {
             mapOf("scoped" to (scoped.savedUri to "different-folder")))
         assertTrue(replaced.items.isEmpty())
     }
+
+    @Test fun incrementalAlbumsMatchFreshCountsCoversMembershipAndStableOrder() {
+        val delta=GalleryAlbumDeltaIndex()
+        val folders=listOf(CatalogFolderEntity("f","Folder","f",0),CatalogFolderEntity("empty","Empty","empty",0))
+        val camera=listOf(row("camera-a"),row("camera-b"))
+        val other=listOf(row("other-a"),row("other-b"))
+        var rows=camera+other
+        var assignments=listOf(CatalogAssignmentEntity("camera-a","f",true))
+        var buckets=rows.associate { it.id to DeviceAlbum(it.id.substringBefore("-"),"Same") }
+        fun full()=GalleryLibraryState.albums(rows,folders,assignments,buckets)
+        fun check(fence:String="access1"):GalleryAlbumDeltaIndex.Update {
+            val next=requireNotNull(delta.update(fence,rows,folders,assignments,buckets))
+            assertEquals(full(),next.albums)
+            return next
+        }
+        val initial=full()
+        delta.seed("access1",rows,folders,assignments,buckets,initial)
+        rows=rows.filterNot { it.id=="camera-a" }
+        val deleted=check()
+        assertEquals(2,deleted.affectedAlbums)
+        assertEquals("camera-b",deleted.albums.single { it.key=="device:camera" }.cover?.id)
+        assertEquals(0,deleted.albums.single { it.key=="folder:f" }.count)
+        assertSame(initial.single { it.key=="device:other" },deleted.albums.single { it.key=="device:other" })
+        val added=row("new")
+        rows=listOf(added)+rows
+        buckets=buckets+(added.id to DeviceAlbum("other","Same"))
+        assignments=listOf(CatalogAssignmentEntity(added.id,"f",false))
+        val inserted=check()
+        assertEquals(listOf("device:other","device:camera"),inserted.albums.filter { it.key.startsWith("device:") }.map { it.key })
+        assertSame(added,inserted.albums.single { it.key=="device:other" }.cover)
+        val renamed=added.copy(originalName="renamed.jpg")
+        rows=rows.map { if(it.id==renamed.id)renamed else it }
+        buckets=buckets+(renamed.id to DeviceAlbum("new-bucket","New"))
+        val moved=check()
+        assertEquals(3,moved.affectedAlbums)
+        assertEquals(1,moved.albums.single { it.key=="device:new-bucket" }.count)
+        assertSame(renamed,moved.albums.single { it.key=="folder:f" }.cover)
+        assignments=assignments.map { it.copy(isFavorite=true) }
+        assertEquals(0,check().affectedAlbums)
+        rows=rows.reversed()
+        assertNull(delta.update("access1",rows,folders,assignments,buckets))
+        delta.seed("access1",rows,folders,assignments,buckets,full())
+        assertNull(delta.update("revoked",rows,folders,assignments,buckets))
+        assertNull(delta.update("access1",rows,folders,assignments,buckets))
+
+        val random=kotlin.random.Random(732)
+        rows=(0 until 180).map { row("row-$it") }
+        assignments=rows.filterIndexed { i,_->i%5==0 }.map { CatalogAssignmentEntity(it.id,"f",false) }
+        buckets=rows.associate { it.id to DeviceAlbum("bucket-${it.id.substringAfter("-").toInt()%9}","same") }
+        delta.seed("access1",rows,folders,assignments,buckets,full())
+        repeat(100) { step ->
+            val id="row-${random.nextInt(200)}"
+            val item=rows.firstOrNull { it.id==id }
+            if(item==null) {
+                rows=listOf(row(id))+rows
+                buckets=buckets+(id to DeviceAlbum("bucket-${step%9}","same"))
+            } else when(step%3) {
+                0 -> rows=rows.filterNot { it.id==id }
+                1 -> buckets=buckets+(id to DeviceAlbum("bucket-${step%9}","same"))
+                else -> rows=rows.map { if(it.id==id)it.copy(originalName="renamed-$step")else it }
+            }
+            check()
+        }
+    }
 }

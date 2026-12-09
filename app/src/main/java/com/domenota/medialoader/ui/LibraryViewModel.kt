@@ -221,6 +221,19 @@ private data class PhoneReferenceInput(
 )
 private data class AudioIndexInput(val app: AppReferenceBatch?, val phone: PhoneLibraryState,
     val privacy: Set<String>?, val recovering: Boolean, val accessEpoch: Long)
+private data class KindPhoneInput(
+    val rows: List<DownloadEntity>, val identities: Map<String, Set<String>>,
+    val matches: Map<String, DownloadEntity>, val sorted: Boolean,
+    val privacy: Set<String>, val epoch: Long,
+)
+private data class KindIndexInput(
+    val app: List<LibraryMediaRef>, val phone: List<LibraryMediaRef>,
+    val privacy: Set<String>, val visibility: FolderVisibilityLibraryGuard, val epoch: Long,
+)
+private data class KindTaskInput(
+    val app: List<LibraryMediaRef>, val phone: KindPhoneInput,
+    val visibility: FolderVisibilityLibraryGuard,
+)
 private data class LibraryIndexInput(val app: AppReferenceBatch?, val gallery: PhoneLibraryState,
     val music: PhoneLibraryState, val privateKeys: Set<String>?, val recovering: Boolean)
 
@@ -803,6 +816,83 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
         }
     }
 
+    // Each kind owns its references and connected-component index. Audio-only
+    // updates must not resolve or union thousands of unchanged visual rows.
+    private val visualKindPhone = LatestProjectionCache<KindPhoneInput, List<LibraryMediaRef>>()
+    private val audioKindPhone = LatestProjectionCache<KindPhoneInput, List<LibraryMediaRef>>()
+    private val visualKindProjection = LatestProjectionCache<KindIndexInput, IncrementalMediaIndex.Result>()
+    private val audioKindProjection = LatestProjectionCache<KindIndexInput, IncrementalMediaIndex.Result>()
+    private val visualKindIndex = IncrementalMediaIndex()
+    private val audioKindIndex = IncrementalMediaIndex()
+    private val visualKindWorker = LatestKindTask<KindTaskInput, IncrementalMediaIndex.Result>(viewModelScope)
+    private val audioKindWorker = LatestKindTask<KindTaskInput, IncrementalMediaIndex.Result>(viewModelScope)
+
+    private suspend fun prepareKindIndex(app: List<LibraryMediaRef>, phone: PhoneLibraryState,
+        matches: Map<String, DownloadEntity>, sorted: Boolean, privacy: Set<String>,
+        visibility: FolderVisibilityLibraryGuard, visual: Boolean): IncrementalMediaIndex.Result {
+        val phoneCache = if (visual) visualKindPhone else audioKindPhone
+        val projection = if (visual) visualKindProjection else audioKindProjection
+        val componentIndex = if (visual) visualKindIndex else audioKindIndex
+        val phoneInput = KindPhoneInput(phone.items, phone.identities, matches, sorted, privacy, phone.accessEpoch)
+        val worker = if (visual) visualKindWorker else audioKindWorker
+        return worker.get(KindTaskInput(app, phoneInput, visibility), onReuse = {
+            com.domenota.medialoader.core.logging.LibraryWorkCounters.increment(
+                if (visual) com.domenota.medialoader.core.logging.LibraryWork.VISUAL_INDEX_REUSE
+                else com.domenota.medialoader.core.logging.LibraryWork.AUDIO_INDEX_REUSE)
+        }) {
+            val refs = phoneCache.get(phoneInput) {
+                references(PhoneLibraryChronology.reconcileExact(phoneInput.rows, phoneInput.matches,
+                    phoneInput.sorted), false, phoneInput.identities)
+            }
+            val input = KindIndexInput(app, refs, privacy, visibility, phone.accessEpoch)
+            projection.get(input) {
+                val admitted = input.app.filterNot(visibility::excluded) +
+                    input.phone.filterNot(visibility::excluded).map(visibility::normalizePublic)
+                val result = componentIndex.update(admitted, privacy, Triple(privacy, visibility, phone.accessEpoch))
+                val work = if (visual) when (result.work) {
+                    IncrementalMediaIndex.Work.FULL -> com.domenota.medialoader.core.logging.LibraryWork.VISUAL_INDEX_FULL
+                    IncrementalMediaIndex.Work.DELTA -> com.domenota.medialoader.core.logging.LibraryWork.VISUAL_INDEX_DELTA
+                    IncrementalMediaIndex.Work.UNCHANGED -> com.domenota.medialoader.core.logging.LibraryWork.VISUAL_INDEX_REUSE
+                } else when (result.work) {
+                    IncrementalMediaIndex.Work.FULL -> com.domenota.medialoader.core.logging.LibraryWork.AUDIO_INDEX_FULL
+                    IncrementalMediaIndex.Work.DELTA -> com.domenota.medialoader.core.logging.LibraryWork.AUDIO_INDEX_DELTA
+                    IncrementalMediaIndex.Work.UNCHANGED -> com.domenota.medialoader.core.logging.LibraryWork.AUDIO_INDEX_REUSE
+                }
+                com.domenota.medialoader.core.logging.LibraryWorkCounters.increment(work)
+                result
+            }
+        }
+    }
+
+    private suspend fun mergeKindIndexes(app: List<LibraryMediaRef>, pictures: PhoneLibraryState,
+        audio: PhoneLibraryState, privacy: Set<String>, visibility: FolderVisibilityLibraryGuard): List<LibraryMediaRef> {
+        // Chronology must still reject an ambiguous URI across app kinds.
+        val matches = PhoneLibraryChronology.exactMatches(app.map { it.item })
+        fun isVisual(row: DownloadEntity) = row.mediaType != com.domenota.medialoader.core.model.MediaType.AUDIO
+        // A provider collision or unexpected cross-kind address keeps the old
+        // mixed identity semantics, including phone identity map precedence.
+        val crossAddresses = pictures.items.any { it.savedUri in audio.identities } ||
+            audio.items.any { it.savedUri in pictures.identities }
+        if (crossAddresses) { visualKindWorker.clear(); audioKindWorker.clear() }
+        val joined = if (crossAddresses) null else coroutineScope {
+            val visual = async {
+                prepareKindIndex(app.filter { isVisual(it.item) }, pictures,
+                    matches.filterValues(::isVisual), matches.isNotEmpty(), privacy, visibility, true)
+            }
+            val music = async {
+                prepareKindIndex(app.filterNot { isVisual(it.item) }, audio,
+                    matches.filterValues { !isVisual(it) }, matches.isNotEmpty(), privacy, visibility, false)
+            }
+            joinIndependentMediaKinds(visual.await(), music.await())
+        }
+        if (joined != null) return joined
+        com.domenota.medialoader.core.logging.LibraryWorkCounters.increment(
+            com.domenota.medialoader.core.logging.LibraryWork.CROSS_KIND_INDEX_FALLBACK)
+        val phoneRefs = phoneReferences(indexPhoneReferences, pictures, audio, app, privacy)
+        return UnifiedMediaLibrary.merge(app.filterNot(visibility::excluded),
+            phoneRefs.filterNot(visibility::excluded).map(visibility::normalizePublic), privacy)
+    }
+
     // Independent complete audio projection. No photo/video readiness or collection
     // readiness enters this flow. Retention is invalidated by real access/privacy changes.
     val audioCatalog = combine(appAudioReferences, music, privateKeys, HistoricalRecoverySignals.isRunning,
@@ -833,6 +923,10 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
         LibraryIndexInput(app, pictures, audio, private, recovering)
     }.combine(visibilityGuard) { input, visibility -> input to visibility }
     .map { (input, visibility) ->
+        if (input.privateKeys == null || visibility == null || visibility.policy.unknownPending) {
+            visualKindWorker.clear()
+            audioKindWorker.clear()
+        }
         LibraryMaterializationRequest(input to visibility,
             // The raw mixed index is never an access certificate. Current
             // per-kind phone revisions/epochs gate its display consumers; an
@@ -849,9 +943,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
             // Reconcile only identical URI/type pairs, never by name or size.
             com.domenota.medialoader.core.logging.LibraryWorkCounters.increment(
                 com.domenota.medialoader.core.logging.LibraryWork.LIBRARY_INDEX_BUILD)
-            val phoneRefs = phoneReferences(indexPhoneReferences, pictures, audio, app?.refs.orEmpty(), private)
-            val merged = UnifiedMediaLibrary.merge(app?.refs.orEmpty().filterNot(visibility::excluded),
-                phoneRefs.filterNot(visibility::excluded).map(visibility::normalizePublic), private)
+            val merged = mergeKindIndexes(app?.refs.orEmpty(), pictures, audio, private, visibility)
             val hidden = (app?.refs.orEmpty() + visibility.external.map { it.ref }.filter { it.appDownloadId == null })
                 .mapNotNull { verifiedHidden(it,visibility) }.filterNot { ref ->
                     ref.key in private || ref.aliases.any(private::contains)

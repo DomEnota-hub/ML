@@ -4802,6 +4802,10 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.data.library.AppAudioIdentityCacheTest#warmAlbumDeltaPublishesCurrentCoverAndRoundTripsNewCompleteGeneration": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.data.library.AppAudioIdentityCacheTest#galleryAlbumReceiptRestoresOnlyExactPublicGenerationAndRebindsCover": {
     "skipped": false,
     "failed": false
@@ -5630,6 +5634,10 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.data.library.PhoneLibraryChronologyTest#kindReconciliationUsesGlobalAmbiguityAndOriginalRelativeOrdering": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.data.library.PhoneLibraryChronologyTest#alreadyMigratedDownloadsRecoverChronologyInsideMixedPhoneGallery": {
     "skipped": false,
     "failed": false
@@ -5751,6 +5759,14 @@
     "failed": false
   },
   "com.domenota.medialoader.data.library.UnifiedMediaLibraryTest#privateIdentityBlocksEveryAliasEvenAcrossAnIntermediateReference": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.library.UnifiedMediaLibraryTest#incrementalIndexRebuildsConnectedGroupsAndMatchesFullAcrossMutations": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.library.UnifiedMediaLibraryTest#independentKindsReuseVisualAndRejectCrossKindAliasesEvenWhenSuppressed": {
     "skipped": false,
     "failed": false
   },
@@ -8402,6 +8418,10 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.ui.LatestProjectionCacheTest#independentKindTaskSurvivesCombinedCollectorCancellationAndRejectsSupersededKeys": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.ui.LatestProjectionCacheTest#cancelledBuildCannotReplaceLastCompleteSnapshot": {
     "skipped": false,
     "failed": false
@@ -9835,6 +9855,10 @@
     "failed": false
   },
   "com.domenota.medialoader.ui.screens.GalleryBrowseInventoryTest#retainedScopesOnlyRemoveRowsAndNeverPromoteOrRevealMovedMembers": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.screens.GalleryBrowseInventoryTest#incrementalAlbumsMatchFreshCountsCoversMembershipAndStableOrder": {
     "skipped": false,
     "failed": false
   },

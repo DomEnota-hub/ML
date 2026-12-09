@@ -4522,7 +4522,7 @@ private fun rememberGalleryReadModel(
     val galleryRowsComplete = galleryAlbumCatalogComplete(libraryIndex, phoneGallery,
         gallerySource != LibrarySource.APP, true, true)
     val context = LocalContext.current.applicationContext
-    val albumCache = remember(context) { GalleryAlbumSnapshotCache(context) }
+    val albumCache = remember(context, galleryRetentionAccess, galleryAccessEpoch) { GalleryAlbumSnapshotCache(context) }
     val latestCacheGuard by rememberUpdatedState(publicProjectionGuard to galleryBrowseAccess)
     val latestComplete by rememberUpdatedState(galleryRowsComplete)
     val currentPublicRows = remember(galleryPublicItems) {
@@ -4569,7 +4569,8 @@ private fun rememberGalleryReadModel(
         suspendBuild = {
             val (items, assignments) = prepareInputs()
             GalleryBrowseInventory.buildCached(items, catalogFolders, assignments, gallerySource,
-                galleryBuckets, visibilityFolders, requireNotNull(publicProjectionGuard), albumCache)
+                galleryBuckets, visibilityFolders, requireNotNull(publicProjectionGuard), albumCache,
+                admission = galleryRetentionAccess to galleryAccessEpoch)
         },
         kind = LibraryProjectionKind.GALLERY_BROWSE) {
         val (items, assignments) = prepareInputs()
