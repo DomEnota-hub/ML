@@ -19,18 +19,20 @@ internal class PersistentProjectionCache(context: Context, namespace: String) {
     private val directory = File(app.noBackupFilesDir, "projections-v1/$namespace")
     private fun target(key: String) = AtomicFile(File(directory, "${digest(key)}.json"))
 
-    suspend fun read(key: String, guard: String): JSONObject? = withContext(Dispatchers.IO) {
+    suspend fun read(key: String, guard: String, report:(String)->Unit={}): JSONObject? = withContext(Dispatchers.IO) {
         mutex.withLock {
             try {
                 val file = target(key)
                 val root = file.openRead().use { input ->
-                    if (input.channel.size() > MAX_BYTES) return@withLock null
+                    if (input.channel.size() > MAX_BYTES) {report("OVERSIZE");return@withLock null}
                     JSONObject(input.bufferedReader().readText())
                 }
-                if (root.getInt("schema") != 1 || root.getString("guard") != guard) return@withLock null
-                root.getJSONObject("value")
+                if (root.getInt("schema") != 1) {report("SCHEMA_MISMATCH");return@withLock null}
+                if(root.getString("guard") != guard) {report("STAMP_OR_PRIVACY_MISMATCH");return@withLock null}
+                root.getJSONObject("value").also{report("HIT")}
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { null }
+            catch (_: java.io.FileNotFoundException) {report("MISSING");null}
+            catch (_: Exception) {report("READ_ERROR");null}
         }
     }
 

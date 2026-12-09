@@ -49,5 +49,41 @@ class AppAudioIdentityCacheTest {
         PersistentProjectionCache.clearAll(context)
         visuals.write(listOf(visualRef(photo)),stamp,"public",emptySet()){false}
         assertTrue(visuals.read(listOf(photo),stamp,"public",emptySet()).isEmpty())
+
+        // Provider scan already verified these exact per-file fingerprints,
+        // even when an unrelated screenshot invalidated the global app cache.
+        val phonePhoto=photo.copy(id="phone:image:9",providerId="device")
+        val photoUri=requireNotNull(photo.savedUri)
+        val providerKeys=PublicMediaIdentity.uriKeys(photoUri)+setOf("file:/storage/photo.jpg","file-stat:1:2:123:4")
+        val fakeStat:(String)->Set<String> = {path->if(path=="/storage/photo.jpg")setOf("file:$path","file-stat:1:2:123:4")else emptySet()}
+        val current=stamp.copy(generation="g2")
+        val verified=VerifiedVisualIdentitySnapshot(PhoneMediaSnapshot(listOf(phonePhoto),
+            mapOf(photoUri to providerKeys),mapOf(photoUri to "unchanged-row-fingerprint")),current,2,"public")
+        assertTrue(verified.matchesGeneration(current,2,"public"))
+        assertFalse(verified.matchesGeneration(stamp,2,"public"))
+        assertFalse(verified.matchesGeneration(current,3,"public"))
+        assertFalse(verified.matchesGeneration(current,2,"changed"))
+        assertFalse(verified.copy(stamp=current.copy(generation=null)).matchesGeneration(current.copy(generation=null),2,"public"))
+        assertEquals(mapOf(photoUri to providerKeys),verified.matchingAliases(listOf(photo,video,row,wrong),emptySet(),fakeStat))
+        assertTrue(verified.matchingAliases(listOf(photo.copy(sizeBytes=124)),emptySet(),fakeStat).isEmpty())
+        assertTrue(verified.matchingAliases(listOf(photo.copy(isPrivate=true),photo.copy(hidden=true)),emptySet(),fakeStat).isEmpty())
+        assertTrue(verified.matchingAliases(listOf(photo),setOf("file-stat:1:2:123:4"),fakeStat).isEmpty())
+        assertTrue(verified.copy(snapshot=verified.snapshot.copy(fingerprints=emptyMap())).matchingAliases(listOf(photo),emptySet(),fakeStat).isEmpty())
+        assertTrue(verified.copy(snapshot=verified.snapshot.copy(items=listOf(phonePhoto,phonePhoto))).matchingAliases(listOf(photo),emptySet(),fakeStat).isEmpty())
+        assertTrue(verified.copy(snapshot=verified.snapshot.copy(identities=mapOf(photoUri to PublicMediaIdentity.uriKeys(photoUri)))).matchingAliases(listOf(photo),emptySet(),fakeStat).isEmpty())
+        assertTrue(verified.matchingAliases(listOf(photo),emptySet()){setOf("file-stat:1:3:123:4")}.isEmpty())
+        assertTrue(verified.matchingAliases(listOf(photo),emptySet()){emptySet()}.isEmpty())
+        val target=requireNotNull(visualIdentityTarget(photo))
+        assertEquals("content://media/external/images/media",target.collection)
+        assertEquals(9L,target.id)
+        assertNull(visualIdentityTarget(wrong))
+        assertNull(visualIdentityTarget(photo.copy(savedUri="$photoUri?other=1")))
+        assertNull(visualIdentityTarget(photo.copy(isPrivate=true)))
+        assertNull(visualIdentityTarget(photo.copy(sizeBytes=null)))
+        assertEquals(providerKeys,verifiedBatchPathAliases(target,123L,"/storage/photo.jpg",emptySet(),fakeStat))
+        assertNull(verifiedBatchPathAliases(target,124L,"/storage/photo.jpg",emptySet(),fakeStat))
+        assertNull(verifiedBatchPathAliases(target,123L,null,emptySet(),fakeStat))
+        assertNull(verifiedBatchPathAliases(target,123L,"/storage/photo.jpg",setOf("file-stat:1:2:123:4"),fakeStat))
+        assertNull(verifiedBatchPathAliases(target,123L,"/storage/photo.jpg",emptySet()){setOf("file-stat:1:2:124:4")})
     }
 }

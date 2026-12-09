@@ -168,6 +168,42 @@ class PhoneMediaLibrary(context: Context) {
         PhoneMediaSnapshot(validated, identities.filterKeys { it in activeUris }, fingerprints.filterKeys { it in activeUris })
     }
 
+    /** Batch the exact typed app locators when no current per-file phone
+     * snapshot has arrived yet. Same path/stat identity as capture(), without
+     * 1,000 individual provider round-trips. The caller rechecks store stamp,
+     * privacy and access before admitting any aliases; all misses fall back. */
+    internal suspend fun batchVisualAppAliases(rows:List<DownloadEntity>,blocked:Set<String>):Map<String,Set<String>> =
+        withContext(Dispatchers.IO) {
+            if(accessLevel(MediaType.PHOTO)!=2||accessLevel(MediaType.VIDEO)!=2)return@withContext emptyMap()
+            val targets=rows.filter{it.id !in blocked}.mapNotNull(::visualIdentityTarget)
+                .groupBy{it.uri}.values.mapNotNull{same->same.distinct().singleOrNull()}
+            val result=mutableMapOf<String,Set<String>>()
+            for((collection,group) in targets.groupBy{it.collection}) {
+                for(batch in group.chunked(128)) {
+                    coroutineContext.ensureActive()
+                    if(accessLevel(MediaType.PHOTO)!=2||accessLevel(MediaType.VIDEO)!=2)return@withContext emptyMap()
+                    val byId=batch.associateBy{it.id}
+                    val admitted=mutableMapOf<Long,Set<String>?>()
+                    try {
+                        context.contentResolver.query(Uri.parse(collection),arrayOf("_id","_size","_data"),
+                            "_id IN (${batch.joinToString(","){"?"}})",batch.map{it.id.toString()}.toTypedArray(),null)?.use{cursor->
+                            val columns=PhoneMediaColumns(cursor)
+                            while(cursor.moveToNext()) {
+                                coroutineContext.ensureActive()
+                                val id=columns.number("_id")?:continue
+                                val target=byId[id]?:continue
+                                if(admitted.containsKey(id))admitted[id]=null
+                                else admitted[id]=verifiedBatchPathAliases(target,columns.number("_size"),columns.raw("_data"),blocked)
+                            }
+                        }
+                    }catch(e:kotlinx.coroutines.CancellationException){throw e}
+                    catch(_:Exception){continue}
+                    for((id,keys) in admitted)if(keys!=null)result[byId.getValue(id).uri]=keys
+                }
+            }
+            if(accessLevel(MediaType.PHOTO)!=2||accessLevel(MediaType.VIDEO)!=2)emptyMap()else result
+        }
+
     /** A collection member can be opened without enumerating the phone library.
      * Only a concrete MediaStore URI with a matching typed ID is queried. */
     internal suspend fun lookupCollectionAddress(value: String): AddressedFile = withContext(Dispatchers.IO) {

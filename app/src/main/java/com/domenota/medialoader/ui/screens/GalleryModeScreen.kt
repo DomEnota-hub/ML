@@ -670,6 +670,9 @@ internal fun GalleryModeScreen(
                     }
                 }
                 if(collectionContent!=null)item(key="collections",span={GridItemSpan(maxLineSpan)}){collectionContent()}
+                // The root supplies only complete album generations. Do not
+                // fabricate zero-count quick shortcuts on cold/denied access.
+                if(preparedBrowse?.usable != false) {
                 item(key = "quick-title", span = { GridItemSpan(maxLineSpan) }) { GallerySectionTitle("Быстрый доступ") }
                 itemsIndexed(defaultQuickItems, key = { _, shortcut -> "quick:${shortcut.key}" },
                     span = { _, _ -> GridItemSpan(3) }) { index, shortcut ->
@@ -769,6 +772,7 @@ internal fun GalleryModeScreen(
                             )
                         }
                     }
+                }
                 }
             } else {
                 if (detailOpen && !GalleryAlbumFileOrder.groupedByDate(albumFileSort)) {

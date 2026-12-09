@@ -214,6 +214,8 @@ class LibraryValidationGateTest {
         val visualReady=ready.copy(visualAppComplete=true,appComplete=false)
         val full=photos.copy(complete=true,loading=false)
         assertTrue(galleryAlbumCatalogComplete(visualReady,full,true,true,true))
+        assertFalse(galleryAlbumCatalogComplete(visualReady,full.copy(loading=true),true,true,true))
+        assertFalse(galleryAlbumCatalogComplete(visualReady,full.copy(loaded=false),true,true,true))
         assertTrue(galleryAlbumCatalogComplete(visualReady,PhoneLibraryState(),false,true,true))
         assertFalse(galleryAlbumCatalogComplete(visualReady,full.copy(complete=false),true,true,true))
         assertFalse(galleryAlbumCatalogComplete(visualReady,full.copy(accessEpoch=2),true,true,true))

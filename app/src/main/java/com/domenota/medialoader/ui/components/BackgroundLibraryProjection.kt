@@ -20,6 +20,9 @@ private data class PublishedLibraryValue<T>(val inputs: ProjectionInputs, val pr
 @Composable
 internal fun <T> backgroundLibraryProjection(empty: T, privacy: Set<String>?, vararg inputs: Any?,
     accessGuard: Any? = privacy, enabled: Boolean = true,
+    // Partial input is not a new authorized publication. Keep the prior guarded
+    // generation instead of treating progress as a complete catalogue.
+    buildWhen:Boolean = true,
     retentionGuard: Any? = null, revalidateRetained: ((T) -> T)? = null,
     /** Runs on Default, never on the Compose/UI thread. Only for an identical access/privacy epoch. */
     equivalentContent: ((T, T) -> Boolean)? = null,
@@ -27,7 +30,7 @@ internal fun <T> backgroundLibraryProjection(empty: T, privacy: Set<String>?, va
     build: () -> T): BackgroundLibraryValue<T> {
     val key = ProjectionInputs(inputs.toList())
     var published by remember { mutableStateOf<PublishedLibraryValue<T>?>(null, referentialEqualityPolicy()) }
-    LaunchedEffect(key, privacy, accessGuard, enabled, retentionGuard) {
+    LaunchedEffect(key, privacy, accessGuard, enabled, retentionGuard,buildWhen) {
         if (privacy == null || accessGuard == null || !enabled) {
             com.domenota.medialoader.core.logging.AppLog.readModelGuard(kind,
                 if(privacy==null)com.domenota.medialoader.core.logging.ReadModelGuardReason.PRIVACY
@@ -36,6 +39,7 @@ internal fun <T> backgroundLibraryProjection(empty: T, privacy: Set<String>?, va
             published = null
             return@LaunchedEffect
         }
+        if(!buildWhen)return@LaunchedEffect
         val previous = published
         if (com.domenota.medialoader.core.logging.AppLog.isDetailedPerformance() && previous != null &&
             (previous.accessGuard != accessGuard || previous.privacy != privacy || previous.retentionGuard != retentionGuard)){
@@ -91,7 +95,7 @@ internal fun <T> backgroundLibraryProjection(empty: T, privacy: Set<String>?, va
     if (allowed && current != null) {
         // Counts reuse of the published generation, not a new worker invocation.
         SideEffect { com.domenota.medialoader.core.logging.LibraryProjectionCounters.reuse(kind) }
-        return BackgroundLibraryValue(current.value, current.inputs == key, usable = true)
+        return BackgroundLibraryValue(current.value, buildWhen && current.inputs == key, usable = true)
     }
     return BackgroundLibraryValue(empty, false)
 }

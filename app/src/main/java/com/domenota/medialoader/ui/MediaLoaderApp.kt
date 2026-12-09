@@ -1043,10 +1043,40 @@ fun MediaLoaderApp(
     val galleryRowIds = remember(galleryPublicItems,galleryFolderRefs) {
         (galleryPublicItems.map { it.id } + galleryFolderRefs.map { it.item.id }).toHashSet()
     }
-    val filteredGalleryAssignments = remember(libraryCatalogAssignments,galleryRowIds) {
-        libraryCatalogAssignments.filter { it.downloadId in galleryRowIds }
+    // Gallery owns its assignment/read-model generation instead of waiting
+    // for the mixed audio/video assignment worker. Canonical identity/alias
+    // resolution and live privacy checks are intentionally still shared.
+    val galleryPublicRefSlice=remember(publicLibraryRefs,galleryRowIds) {
+        publicLibraryRefs.filter { it.item.id in galleryRowIds && it.item.mediaType != MediaType.AUDIO }
     }
-    val galleryAssignments = remember(filteredGalleryAssignments) { filteredGalleryAssignments }
+    val galleryPublicRefs=remember(galleryPublicRefSlice){galleryPublicRefSlice}
+    val galleryDirectSlice=remember(catalogAssignments,galleryRowIds) {
+        catalogAssignments.filter { it.downloadId in galleryRowIds }
+    }
+    val galleryDirectAssignments=remember(galleryDirectSlice){galleryDirectSlice}
+    // Preserve the canonical alias collision order. The exact URI check in
+    // assignment resolution must not be bypassed by prefiltering candidates.
+    val galleryExternal=remember(externalByAlias){externalByAlias}
+    val galleryRowsComplete=galleryAlbumCatalogComplete(libraryIndex,phoneGallery,
+        gallerySource!=LibrarySource.APP,true,true)
+    val galleryAssignmentProjection=com.domenota.medialoader.ui.components.backgroundLibraryProjection(
+        emptyList<com.domenota.medialoader.core.database.CatalogAssignmentEntity>(),publicProjectionGuard,
+        galleryPublicRefs,galleryFolderRefs,galleryExternal,galleryDirectAssignments,catalogFolders,
+        accessGuard=galleryBrowseAccess,buildWhen=galleryRowsComplete,retentionGuard=galleryRetentionAccess,
+        revalidateRetained={previous->previous.filter{it.downloadId in galleryRowIds}},
+        kind=LibraryProjectionKind.ASSIGNMENTS) {
+        val validFolders=catalogFolders.mapTo(mutableSetOf()){it.id}
+        val byAlias=galleryExternal
+        val externalAssignments=(galleryPublicRefs+galleryFolderRefs).mapNotNull{ref->
+            (visibilityGuard?.externalEntry(ref)?:ref.aliases.firstNotNullOfOrNull{byAlias[it]}
+                ?.takeIf{it.ref.item.savedUri==ref.item.savedUri})?.let{entry->
+                com.domenota.medialoader.core.database.CatalogAssignmentEntity(ref.key,
+                    entry.folderId?.takeIf{it in validFolders},entry.isFavorite)
+            }
+        }
+        (galleryDirectAssignments+externalAssignments).distinctBy{it.downloadId}
+    }
+    val galleryAssignments=galleryAssignmentProjection.value
     val currentGalleryRows = remember(galleryPublicItems, galleryFolderRefs) {
         lazy(LazyThreadSafetyMode.NONE) {
             buildMap<String, String?> {
@@ -1055,10 +1085,12 @@ fun MediaLoaderApp(
             }
         }
     }
+    val galleryInputComplete=galleryRowsComplete&&galleryAssignmentProjection.ready
     val galleryBrowse = com.domenota.medialoader.ui.components.backgroundLibraryProjection(
         GalleryBrowseInventory.EMPTY, publicProjectionGuard, galleryPublicItems, galleryFolderRefs,
         catalogFolders, galleryAssignments, galleryBuckets, visibilityFolders,
-        accessGuard = galleryBrowseAccess, enabled = catalogAssignmentProjection.usable,
+        accessGuard = galleryBrowseAccess, enabled = galleryAssignmentProjection.usable,
+        buildWhen = galleryInputComplete,
         retentionGuard = galleryRetentionAccess,
         revalidateRetained = { previous ->
             val currentRows = currentGalleryRows.value
@@ -1073,8 +1105,7 @@ fun MediaLoaderApp(
         GalleryBrowseInventory.build(items, catalogFolders, galleryAssignments,
             gallerySource, galleryBuckets, visibilityFolders)
     }
-    val galleryCatalogComplete = galleryAlbumCatalogComplete(libraryIndex,phoneGallery,
-        gallerySource!=LibrarySource.APP,galleryBrowse.ready,catalogAssignmentProjection.ready)
+    val galleryCatalogComplete = galleryInputComplete && galleryBrowse.ready
     val galleryForegroundPending = appMode==AppMode.GALLERY && currentRoute==AppDestination.Home.route &&
         !galleryCatalogComplete && (gallerySource==LibrarySource.APP || phoneGallery.message==null)
     // Waveform precomputation yields at its existing per-file gate. Bound the
@@ -2454,7 +2485,7 @@ fun MediaLoaderApp(
                         (librarySource == LibrarySource.PHONE && !phoneGallery.loaded) ||
                         (!galleryReadyReported && galleryForegroundPending),
                     message = if (librarySource == LibrarySource.PHONE) phoneGallery.message else null,
-                    folders = catalogFolders, assignments = libraryCatalogAssignments, header = libraryHeader,
+                    folders = catalogFolders, assignments = galleryAssignments, header = libraryHeader,
                     onOpen = openDownloadWithQueue,
                     albumRequest = galleryAlbumRequest, onAlbumRequestHandled = { galleryAlbumRequest = null },
                     onOpenFromAlbum = { id, queue, album -> openingAlbumKey = album; openDownloadWithQueue(id,queue) },

@@ -494,6 +494,9 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
     }
 
     private val galleryState = MutableStateFlow(PhoneLibraryState())
+    // Separate admission channel: a new provider stamp alone must not emit a
+    // mixed library generation or restart album/assignment projections.
+    private val verifiedVisualIdentity = MutableStateFlow<VerifiedVisualIdentitySnapshot?>(null)
     private val musicState = MutableStateFlow(PhoneLibraryState())
     val gallery = galleryState.asStateFlow()
     // Admission-only status: never invalidate the general library index when an
@@ -661,16 +664,64 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
         }
         fun cacheValid()=cachePrivacy!=null&&cachePrivacy==privateKeys.value&&
             privacyGeneration==DuplicatePrivacyGuard.generation(getApplication())&&fullAccess()&&
-            !HistoricalRecoverySignals.isRunning.value&&
+            !HistoricalRecoverySignals.isRunning.value&&mediaRepository.privateMoveBatchActive.value==0&&
             (audio||(cacheVisibility!=null&&!cacheVisibility.policy.unknownPending&&cacheVisibility==visibilityGuard.value))
         val cacheTag=cacheBlocked?.takeIf{cacheValid()}?.let{PhoneLibraryCache.privacyTag(it+"privacy-epoch:$privacyGeneration")}
-        val before=if(cacheTag!=null)CollectionLookupBudget.run(1500){phone.storeStamp()} else null
-        val cached=if(before!=null && cacheTag!=null && cacheBlocked!=null)withContext(Dispatchers.IO){
-            cache.read(rows,before,cacheTag,cacheBlocked)
+        var before=if(cacheTag!=null)CollectionLookupBudget.run(1500){phone.storeStamp()} else null
+        val initialStamp=before
+        var persistentReadReason="NOT_ATTEMPTED"
+        val cached=if(initialStamp!=null && cacheTag!=null && cacheBlocked!=null)withContext(Dispatchers.IO){
+            cache.read(rows,initialStamp,cacheTag,cacheBlocked){persistentReadReason=it}
         } else emptyMap()
-        // The read can overlap a provider mutation or privacy/access revocation.
+        // A full store change may be only one screenshot. Instead of reopening
+        // every app download, wait briefly for the current per-file verified
+        // provider snapshot. This also handles a cold missing app cache.
         val stillSameStore=cached.isNotEmpty()&&before==CollectionLookupBudget.run(1500){phone.storeStamp()}
-        val identities=if(stillSameStore&&cacheValid())cached else emptyMap()
+        var identities=if(stillSameStore&&cacheValid())cached else emptyMap()
+        var providerHits=0
+        var batchHits=0
+        var cacheReason=when {
+            rows.isEmpty()->"EMPTY"
+            cachePrivacy==null->"PRIVACY_UNKNOWN"
+            !fullAccess()->"FULL_ACCESS_REQUIRED"
+            cacheVisibility==null&&!audio->"VISIBILITY_NOT_READY"
+            cacheTag==null->"GUARD_UNSTABLE"
+            initialStamp?.versions==null||initialStamp?.generation==null->"STORE_STAMP_UNAVAILABLE"
+            cached.isEmpty()->"PERSISTENT_MISS"
+            !stillSameStore->"STORE_CHANGED"
+            identities.isEmpty()->"GUARD_CHANGED"
+            else->"PERSISTENT_HIT"
+        }
+        if(!audio&&rows.isNotEmpty()&&identities.size<rows.size&&cachePrivacy!=null&&cacheBlocked!=null&&cacheValid()) {
+            val phonePrivacy=PhoneLibraryCache.privacyTag(cachePrivacy)
+            val wantedStamp=CollectionLookupBudget.run(1500){phone.storeStamp()}
+            if(wantedStamp?.generation!=null&&wantedStamp.versions!=null&&cacheValid()) {
+                // Use a current phone snapshot if already available. Otherwise
+                // batch exact provider queries immediately; never delay Gallery
+                // on a scan that may not be requested in APP-only mode.
+                val verified=verifiedVisualIdentity.value?.takeIf {
+                    it.matchesGeneration(wantedStamp,galleryAccessEpochState.value,phonePrivacy)
+                }
+                val matched=if(verified!=null)withContext(Dispatchers.IO){verified.matchingAliases(rows,cacheBlocked)}else emptyMap()
+                val persistent=if(before==wantedStamp)identities else emptyMap()
+                val missing=rows.filter{it.savedUri !in persistent && it.savedUri !in matched}
+                val batched=if(missing.isNotEmpty())withTimeoutOrNull(3000L){
+                    phone.batchVisualAppAliases(missing,cacheBlocked)
+                }.orEmpty()else emptyMap()
+                if(cacheValid()&&wantedStamp==CollectionLookupBudget.run(1500){phone.storeStamp()}) {
+                    identities=persistent+matched+batched
+                    before=wantedStamp
+                    providerHits=matched.size
+                    batchHits=batched.size
+                    cacheReason=when{
+                        matched.isNotEmpty()||batched.isNotEmpty()->"PROVIDER_VERIFIED"
+                        persistent.isNotEmpty()->"PERSISTENT_HIT"
+                        else->"NO_EXACT_PROVIDER_MATCH"
+                    }
+                } else cacheReason="PROVIDER_GUARD_OR_STAMP_CHANGED"
+            }else cacheReason="PROVIDER_STAMP_UNAVAILABLE"
+        }
+        val writeStamp=before
         if(identities.isNotEmpty())com.domenota.medialoader.core.logging.LibraryWorkCounters.increment(
             if(audio)com.domenota.medialoader.core.logging.LibraryWork.APP_AUDIO_IDENTITY_CACHE_HIT
             else com.domenota.medialoader.core.logging.LibraryWork.APP_VISUAL_IDENTITY_CACHE_HIT)
@@ -682,7 +733,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
         var publishedAt = android.os.SystemClock.elapsedRealtime()
         var cacheHits=identities.size
         for (batch in rows.chunked(16)) {
-            resolved += references(batch, true, identities,freshTypedIdentity=before?.generation!=null)
+            resolved += references(batch, true, identities,freshTypedIdentity=!audio||before?.generation!=null)
             // A cache-backed generation is admitted as one complete snapshot.
             // Revalidate the provider stamp and guards before any cached alias
             // escapes; if they changed, rebuild with fresh typed identities.
@@ -692,6 +743,9 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                     resolved.clear()
                     for(freshBatch in rows.chunked(16))resolved+=references(freshBatch,true,freshTypedIdentity=true)
                     cacheHits=0
+                    providerHits=0
+                    batchHits=0
+                    cacheReason="PUBLICATION_REVALIDATION_FAILED"
                 }
             }
             val now = android.os.SystemClock.elapsedRealtime()
@@ -704,15 +758,18 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                 publishedAt = now
             }
         }
-        if(cacheTag!=null&&cacheBlocked!=null&&before?.generation!=null&&cacheValid()) {
+        var writeReason="GUARD_OR_STAMP_UNAVAILABLE"
+        if(cacheTag!=null&&cacheBlocked!=null&&writeStamp?.generation!=null&&cacheValid()) {
             val after=CollectionLookupBudget.run(1500){phone.storeStamp()}
-            if(before==after)try {withContext(Dispatchers.IO){
+            if(writeStamp==after)try {withContext(Dispatchers.IO){
                 val admitted=if(cacheVisibility==null)resolved else resolved.filterNot(cacheVisibility::excluded)
-                cache.write(admitted,before,cacheTag,cacheBlocked,::cacheValid)
+                cache.write(admitted,writeStamp,cacheTag,cacheBlocked,::cacheValid)
+                writeReason="ATTEMPTED"
             }}
-            catch(e:CancellationException){throw e}catch(_:Exception){/* derived snapshot can be rebuilt */}
+            catch(e:CancellationException){throw e}catch(_:Exception){writeReason="IO_ERROR"}
+            else writeReason="STORE_CHANGED"
         }
-        com.domenota.medialoader.core.logging.AppLog.i("Library", "App identity index ready · count=${resolved.size} · kind=${if(audio)"audio" else "visual"} · cacheHits=$cacheHits · ms=${android.os.SystemClock.elapsedRealtime()-startedAt}")
+        com.domenota.medialoader.core.logging.AppLog.i("Library", "App identity index ready · count=${resolved.size} · kind=${if(audio)"audio" else "visual"} · cacheHits=$cacheHits · providerHits=$providerHits · batchHits=$batchHits · cacheReason=$cacheReason · persistentRead=$persistentReadReason · cacheWrite=$writeReason · ms=${android.os.SystemClock.elapsedRealtime()-startedAt}")
     }.runningFold<AppReferenceBatch?, AppReferenceBatch?>(null) { previous, update ->
         // The recovery signal temporarily suspends reference writes. Keep the
         // last *complete* snapshot and re-check its privacy/visibility under
@@ -1184,7 +1241,10 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
         if(mode==AppMode.GALLERY){galleryScanToken=scanToken;galleryScanInProgressState.value=signature.any{it}}
         jobs.remove(mode)?.cancel()
         val epoch = if (mode == AppMode.GALLERY) galleryAccessEpochState else musicAccessEpochState
-        if (changedAccess || invalidate || partial) epoch.value++
+        if (changedAccess || invalidate || partial) {
+            epoch.value++
+            if(mode==AppMode.GALLERY)verifiedVisualIdentity.value=null
+        }
         val accessEpoch = epoch.value
         accessSignatures[mode] = signature
         if (signature.none { it }) {
@@ -1242,6 +1302,12 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                             fingerprints = cached.snapshot.fingerprints, loaded = true, loading = false,
                             revision = revision, requiresValidation = false, accessEpoch = accessEpoch, complete = cached.complete)
                         storeStamps[mode] = cached.stamp
+                        if(mode==AppMode.GALLERY&&cached.complete&&cached.stamp==stamp&&stamp.generation!=null&&
+                            listOf(com.domenota.medialoader.core.model.MediaType.PHOTO,com.domenota.medialoader.core.model.MediaType.VIDEO).all { kind ->
+                                PhoneMediaLibrary.canReadMissingMetadata(kind,android.os.Build.VERSION.SDK_INT) {
+                                    ContextCompat.checkSelfPermission(context,it)==PackageManager.PERMISSION_GRANTED
+                                }
+                            } && stillAllowed())verifiedVisualIdentity.value=VerifiedVisualIdentitySnapshot(cached.snapshot,stamp,accessEpoch,privacy)
                     }
                 }
                 val previousStamp = storeStamps[mode]
@@ -1311,6 +1377,12 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                     fingerprints = snapshot.fingerprints, loaded = true, complete = true, revision = revision + 1, requiresValidation = blocking && !bootstrapDuringTransfer &&
                         !mayRetainProgressivePhoneIndex(existing, accessEpoch, partial), accessEpoch = accessEpoch)
                 storeStamps[mode] = stamp
+                if(mode==AppMode.GALLERY&&!partial&&!bootstrapDuringTransfer&&stamp.generation!=null&&
+                    listOf(com.domenota.medialoader.core.model.MediaType.PHOTO,com.domenota.medialoader.core.model.MediaType.VIDEO).all { kind ->
+                        PhoneMediaLibrary.canReadMissingMetadata(kind,android.os.Build.VERSION.SDK_INT) {
+                            ContextCompat.checkSelfPermission(context,it)==PackageManager.PERMISSION_GRANTED
+                        }
+                    }&&stillAllowed())verifiedVisualIdentity.value=VerifiedVisualIdentitySnapshot(snapshot,stamp,accessEpoch,privacy)
                 refreshedAt[mode] = android.os.SystemClock.elapsedRealtime()
                 privateMovePrivacyPending.remove(mode)
                 if (mode==AppMode.MUSIC && !HistoricalRecoverySignals.isRunning.value && (changedAccess || !unchanged))

@@ -216,6 +216,7 @@ class BackgroundLibraryProjectionTest {
     @Test fun identicalGalleryGenerationsKeepPreviousObjectButRevokeOnAccessChange() {
         data class PreparedGrid(val ids:List<String>,val sourceGeneration:Int)
         var generation by mutableIntStateOf(1)
+        var complete by mutableStateOf(true)
         var access by mutableStateOf<String?>("permission-epoch-1")
         val builds=java.util.concurrent.atomic.AtomicInteger()
         var published=PreparedGrid(emptyList(),-1)
@@ -224,7 +225,7 @@ class BackgroundLibraryProjectionTest {
         compose.setContent {
             val projected=backgroundLibraryProjection(
                 PreparedGrid(emptyList(),-1),emptySet(),generation,
-                accessGuard=access, retentionGuard=access,
+                accessGuard=access, retentionGuard=access,buildWhen=complete,
                 equivalentContent={old,next->old.ids==next.ids}) {
                 builds.incrementAndGet()
                 PreparedGrid(listOf("photo-a","photo-b"),generation)
@@ -234,6 +235,14 @@ class BackgroundLibraryProjectionTest {
         }
         compose.waitUntil(5_000) {ready && published.ids.size==2}
         val warm=published
+        // Intermediate progress neither starts a new build nor publishes a false
+        // complete/empty catalogue; access revocation remains synchronous.
+        val priorBuilds=builds.get()
+        compose.runOnIdle {complete=false;generation++}
+        compose.waitForIdle()
+        assertSame(warm,published);assertFalse(ready);assertEquals(priorBuilds,builds.get())
+        compose.runOnIdle {complete=true}
+        compose.waitUntil(15000){ready&&builds.get()>priorBuilds}
         // An initial cold first frame may be empty. Only re-emitted
         // generations AFTER the first validated grid must never blank it.
         val firstWarmFrame=frames.indexOfFirst { it.first=="permission-epoch-1" && it.second.size==2 }
@@ -254,10 +263,13 @@ class BackgroundLibraryProjectionTest {
         assertFalse(frames.drop(firstWarmFrame).any {
             it.first=="permission-epoch-1" && it.second.isEmpty()
         })
-        compose.runOnIdle {access=null}
+        compose.runOnIdle {complete=false;access=null}
         compose.waitForIdle()
-        assertTrue(published.ids.isEmpty()) // fail closed on permission revoke
+        assertTrue(published.ids.isEmpty()) // fail closed even during incomplete progress
         compose.runOnIdle {access="permission-epoch-2"}
+        compose.waitForIdle()
+        assertTrue(published.ids.isEmpty());assertFalse(ready)
+        compose.runOnIdle {complete=true}
         compose.waitForIdle()
         try {
             compose.waitUntil(15_000) { ready && published.ids.size==2 }
