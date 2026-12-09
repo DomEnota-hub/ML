@@ -676,8 +676,12 @@ fun MediaLoaderApp(
     }.toMap() }
     val appLibraryItems = displayInventory.appItems
     val appLibraryAudioItems = displayInventory.appAudio
-    val galleryPublicItems = if (gallerySource == LibrarySource.APP) appLibraryItems
-        else if (!phoneGallery.loaded) emptyList() else libraryItems
+    val gallerySlice = if (gallerySource == LibrarySource.APP) displayInventory.appVisual
+        else if (!phoneGallery.loaded) emptyList() else displayInventory.visual
+    // remember uses structural equality: preserve the same immutable visual
+    // inputs for the referential-key background projection on audio-only updates.
+    val galleryPublicItems = remember(gallerySlice) { gallerySlice }
+    val galleryBuckets = remember(displayInventory.visualDeviceAlbums) { displayInventory.visualDeviceAlbums }
     val playlists by libraryModel.playlistRepository.playlists.collectAsStateWithLifecycle()
     var playlistsReady by remember { mutableStateOf(false) }
     LaunchedEffect(libraryModel) { libraryModel.playlistRepository.awaitLoaded(); playlistsReady = true }
@@ -1034,17 +1038,26 @@ fun MediaLoaderApp(
             gallerySource to FolderVisibilityStorageAccess.granted()) }
     // Only the retention bridge needs this identity map; avoid eagerly rebuilding
     // it on ordinary fresh projections. Keep the original last-wins precedence.
-    val currentGalleryRows = remember(galleryPublicItems, folderRefs) {
+    val filteredGalleryFolderRefs = remember(folderRefs) { folderRefs.filter { it.item.mediaType != MediaType.AUDIO } }
+    val galleryFolderRefs = remember(filteredGalleryFolderRefs) { filteredGalleryFolderRefs }
+    val galleryRowIds = remember(galleryPublicItems,galleryFolderRefs) {
+        (galleryPublicItems.map { it.id } + galleryFolderRefs.map { it.item.id }).toHashSet()
+    }
+    val filteredGalleryAssignments = remember(libraryCatalogAssignments,galleryRowIds) {
+        libraryCatalogAssignments.filter { it.downloadId in galleryRowIds }
+    }
+    val galleryAssignments = remember(filteredGalleryAssignments) { filteredGalleryAssignments }
+    val currentGalleryRows = remember(galleryPublicItems, galleryFolderRefs) {
         lazy(LazyThreadSafetyMode.NONE) {
             buildMap<String, String?> {
                 galleryPublicItems.forEach { put(it.id, it.savedUri) }
-                folderRefs.forEach { put(it.item.id, it.item.savedUri) }
+                galleryFolderRefs.forEach { put(it.item.id, it.item.savedUri) }
             }
         }
     }
     val galleryBrowse = com.domenota.medialoader.ui.components.backgroundLibraryProjection(
-        GalleryBrowseInventory.EMPTY, publicProjectionGuard, galleryPublicItems, folderRefs,
-        catalogFolders, libraryCatalogAssignments, displayInventory.deviceAlbums, visibilityFolders,
+        GalleryBrowseInventory.EMPTY, publicProjectionGuard, galleryPublicItems, galleryFolderRefs,
+        catalogFolders, galleryAssignments, galleryBuckets, visibilityFolders,
         accessGuard = galleryBrowseAccess, enabled = catalogAssignmentProjection.usable,
         retentionGuard = galleryRetentionAccess,
         revalidateRetained = { previous ->
@@ -1055,10 +1068,32 @@ fun MediaLoaderApp(
         },
         equivalentContent = { old, next -> old.equivalentContent(next) },
         kind = LibraryProjectionKind.GALLERY_BROWSE) {
-        val items = GalleryBrowseInventory.withScopedItems(galleryPublicItems, folderRefs,
-            libraryCatalogAssignments, visibilityFolders) { publicProjectionAccess?.explicitFolder(it) }
-        GalleryBrowseInventory.build(items, catalogFolders, libraryCatalogAssignments,
-            gallerySource, displayInventory.deviceAlbums, visibilityFolders)
+        val items = GalleryBrowseInventory.withScopedItems(galleryPublicItems, galleryFolderRefs,
+            galleryAssignments, visibilityFolders) { publicProjectionAccess?.explicitFolder(it) }
+        GalleryBrowseInventory.build(items, catalogFolders, galleryAssignments,
+            gallerySource, galleryBuckets, visibilityFolders)
+    }
+    val galleryCatalogComplete = galleryAlbumCatalogComplete(libraryIndex,phoneGallery,
+        gallerySource!=LibrarySource.APP,galleryBrowse.ready,catalogAssignmentProjection.ready)
+    val galleryForegroundPending = appMode==AppMode.GALLERY && currentRoute==AppDestination.Home.route &&
+        !galleryCatalogComplete && (gallerySource==LibrarySource.APP || phoneGallery.message==null)
+    // Waveform precomputation yields at its existing per-file gate. Bound the
+    // priority window so denied/broken inventory cannot starve background tasks.
+    LaunchedEffect(galleryForegroundPending) {
+        if(galleryForegroundPending) {
+            val owner="gallery-inventory"
+            com.domenota.medialoader.data.playback.BackgroundMediaWork.setBusy(owner,true)
+            try { delay(12_000L) }
+            finally { com.domenota.medialoader.data.playback.BackgroundMediaWork.setBusy(owner,false) }
+        }
+    }
+    val galleryStart = remember(gallerySource,galleryAccessEpoch) { android.os.SystemClock.elapsedRealtime() }
+    var galleryReadyReported by remember(gallerySource,galleryAccessEpoch) { mutableStateOf(false) }
+    LaunchedEffect(galleryCatalogComplete,gallerySource,galleryAccessEpoch) {
+        if(galleryCatalogComplete&&!galleryReadyReported) {
+            galleryReadyReported=true
+            AppLog.i("Library","Gallery albums ready · source=$gallerySource · albums=${galleryBrowse.value.albums.size} · media=${galleryBrowse.value.media.size} · ms=${android.os.SystemClock.elapsedRealtime()-galleryStart}")
+        }
     }
     // Folder metadata is shared between Gallery and Downloads, but external
     // phone media must not appear as missing download-history rows.
@@ -1568,7 +1603,8 @@ fun MediaLoaderApp(
                 phoneGallery.accessEpoch == galleryAccessEpoch && libraryIndex.galleryRevision == phoneGallery.revision)) },
         collectionBlocked,collectionPrivacyGeneration,galleryAccessEpoch,collectionPermissionTag,{ libraryModel.refresh(AppMode.GALLERY) },
         foregroundViewer = currentRoute == MEDIA_VIEWER_ROUTE,
-        galleryScrolling = appMode == AppMode.GALLERY && currentRoute == AppDestination.Home.route && galleryScrolling) { ids ->
+        galleryScrolling = appMode == AppMode.GALLERY && currentRoute == AppDestination.Home.route && galleryScrolling,
+        inventoryBusy = galleryForegroundPending) { ids ->
         validCollectionRefs(ids,queueSave=true)
     }
     val reviewCount=remember(reviewEntries,organizationRefs){val ids=organizationRefs.mapNotNull{it.appDownloadId}.toHashSet();reviewEntries.count{it.downloadId in ids}}
@@ -2405,6 +2441,7 @@ fun MediaLoaderApp(
                     items = galleryBrowse.value.items,
                     preparedBrowse = galleryBrowse,
                     preparedBrowseAccess = galleryRetentionAccess,
+                    albumCatalogComplete = galleryCatalogComplete,
                     hiddenFolderIds = visibilityFolders,
                     pendingVisibilityFolderId = null,
                     onFolderVisibility = toggleFolderVisibility.takeIf { android.os.Build.VERSION.SDK_INT >= 21 },
@@ -2413,7 +2450,9 @@ fun MediaLoaderApp(
                     onArchiveRefresh=::refreshArchiveQa,
                     onArchivePreview=null, // Legacy recovery only; never start a new physical archive.
                     onArchiveRestore=restoreSelectiveArchive,
-                    source = librarySource, loading = !galleryBrowse.usable || !libraryIndex.ready || (librarySource == LibrarySource.PHONE && !phoneGallery.loaded),
+                    source = librarySource, loading = !galleryBrowse.usable || !libraryIndex.ready ||
+                        (librarySource == LibrarySource.PHONE && !phoneGallery.loaded) ||
+                        (!galleryReadyReported && galleryForegroundPending),
                     message = if (librarySource == LibrarySource.PHONE) phoneGallery.message else null,
                     folders = catalogFolders, assignments = libraryCatalogAssignments, header = libraryHeader,
                     onOpen = openDownloadWithQueue,
@@ -2450,7 +2489,7 @@ fun MediaLoaderApp(
                          galleryTab = it
                      },
                     onDetailChange = { galleryDetailOpen = it }, onTrash = { navController.navigate("trash") },
-                    deviceAlbums = displayInventory.deviceAlbums,
+                    deviceAlbums = galleryBuckets,
                     )
                 else MusicModeScreen(
                     onSimpleArchive = { archiveActions.archiveSelection(it, ArchiveEntrySource.MUSIC) },

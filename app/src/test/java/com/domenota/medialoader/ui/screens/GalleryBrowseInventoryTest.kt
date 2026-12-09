@@ -79,6 +79,9 @@ class GalleryBrowseInventoryTest {
             // SHOW cannot recreate an unverified URI out of an older read model.
             assertSame(hidden,hidden.retainAllowed { true })
             assertEquals(listOf("safe"),hidden.items.map { it.id })
+            val emptied=hidden.retainAllowed { false }
+            assertTrue(emptied.albums.none { it.key.startsWith("device:") })
+            assertEquals(0,emptied.albums.single { it.key=="folder:f" }.count)
         }
     }
 

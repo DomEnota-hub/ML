@@ -70,6 +70,7 @@ internal fun rememberGalleryOcr(
     refs: List<LibraryMediaRef>, fingerprints: Map<String,String>, access: Any?,
     blocked: Set<String>, epoch: Long, galleryAccessEpoch: Long, permissionTag:String, ensureCatalog: () -> Unit,
     foregroundViewer: Boolean = false, galleryScrolling: Boolean = false,
+    inventoryBusy:Boolean=false,
     validate: suspend (List<String>) -> List<LibraryMediaRef>,
 ): GalleryOcrController {
     val context = LocalContext.current.applicationContext
@@ -96,6 +97,7 @@ internal fun rememberGalleryOcr(
     val liveValidate by rememberUpdatedState(validate)
     val liveViewer by rememberUpdatedState(foregroundViewer)
     val liveScrolling by rememberUpdatedState(galleryScrolling)
+    val liveInventoryBusy by rememberUpdatedState(inventoryBusy)
     val liveEnsure by rememberUpdatedState(ensureCatalog)
     var catalog by remember(token) { mutableStateOf<GalleryOcrCatalog?>(null) }
     LaunchedEffect(token) {
@@ -194,6 +196,11 @@ internal fun rememberGalleryOcr(
         suspend fun awaitResources(): Boolean {
             while (active()) {
                 currentCoroutineContext().ensureActive()
+                if(liveInventoryBusy) {
+                    publish(GalleryOcrPhase.WAITING_CATALOG)
+                    delay(250L)
+                    continue
+                }
                 val chargeOnly = controller.chargeOnly
                 val reason = withContext(Dispatchers.IO) {
                     TaskHistoryStore.waitReason(context, chargeOnly) ?: if (GalleryOcrResourcePolicy.memoryPressure(context)) TaskWait.RESOURCE else null
@@ -211,6 +218,13 @@ internal fun rememberGalleryOcr(
         }
         try {
             if (!controller.enabled && !store.exists()) { publish(GalleryOcrPhase.PAUSED); return@LaunchedEffect }
+            // Do not start a full database reconciliation while the foreground
+            // gallery is still preparing its catalog; keep the durable checkpoints.
+            while(controller.enabled&&liveInventoryBusy&&active()) {
+                publish(GalleryOcrPhase.WAITING_CATALOG)
+                delay(250L)
+            }
+            if(!active())return@LaunchedEffect
             ready.addAll(store.reconcile(current,epoch,::active))
             if (!active()) return@LaunchedEffect
             ready.forEach(retryBudget::clear)

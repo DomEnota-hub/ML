@@ -645,7 +645,11 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
         val startedAt=android.os.SystemClock.elapsedRealtime()
         val cache=if(audio)appAudioIdentityCache else appVisualIdentityCache
         val cachePrivacy=if(rows.isNotEmpty())privateKeys.filterNotNull().first() else null
-        val cacheVisibility=if(!audio&&rows.isNotEmpty())visibilityGuard.filterNotNull().first() else null
+        // A cold start may briefly expose an unknown durable privacy checkpoint.
+        // Never read the persistent cache under that checkpoint or wait indefinitely.
+        val cacheVisibility=if(!audio&&rows.isNotEmpty())kotlinx.coroutines.withTimeoutOrNull(1200L) {
+            visibilityGuard.filterNotNull().first { !it.policy.unknownPending }
+        } else null
         val cacheBlocked=cachePrivacy?.plus(cacheVisibility?.blockedKeys().orEmpty())
         val privacyGeneration=DuplicatePrivacyGuard.generation(getApplication())
         fun fullAccess():Boolean {
@@ -676,8 +680,20 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
             confirmed = true
         }
         var publishedAt = android.os.SystemClock.elapsedRealtime()
+        var cacheHits=identities.size
         for (batch in rows.chunked(16)) {
             resolved += references(batch, true, identities,freshTypedIdentity=before?.generation!=null)
+            // A cache-backed generation is admitted as one complete snapshot.
+            // Revalidate the provider stamp and guards before any cached alias
+            // escapes; if they changed, rebuild with fresh typed identities.
+            if(identities.isNotEmpty()) {
+                if(resolved.size!=rows.size)continue
+                if(before!=CollectionLookupBudget.run(1500){phone.storeStamp()}||!cacheValid()) {
+                    resolved.clear()
+                    for(freshBatch in rows.chunked(16))resolved+=references(freshBatch,true,freshTypedIdentity=true)
+                    cacheHits=0
+                }
+            }
             val now = android.os.SystemClock.elapsedRealtime()
             if (publication.shouldPublish(resolved.size, rows.size, resolved.size == batch.size, now - publishedAt)) {
                 val complete = resolved.size == rows.size
@@ -696,7 +712,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
             }}
             catch(e:CancellationException){throw e}catch(_:Exception){/* derived snapshot can be rebuilt */}
         }
-        com.domenota.medialoader.core.logging.AppLog.i("Library", "App identity index ready · count=${resolved.size} · kind=${if(audio)"audio" else "visual"} · cacheHits=${identities.size} · ms=${android.os.SystemClock.elapsedRealtime()-startedAt}")
+        com.domenota.medialoader.core.logging.AppLog.i("Library", "App identity index ready · count=${resolved.size} · kind=${if(audio)"audio" else "visual"} · cacheHits=$cacheHits · ms=${android.os.SystemClock.elapsedRealtime()-startedAt}")
     }.runningFold<AppReferenceBatch?, AppReferenceBatch?>(null) { previous, update ->
         // The recovery signal temporarily suspends reference writes. Keep the
         // last *complete* snapshot and re-check its privacy/visibility under

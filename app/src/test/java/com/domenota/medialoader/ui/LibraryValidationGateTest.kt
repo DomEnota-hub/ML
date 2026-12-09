@@ -211,6 +211,16 @@ class LibraryValidationGateTest {
         assertTrue(visibleLibraryValidationPending(AppMode.MUSIC, ready, photos, audio))
         assertTrue(visibleLibraryValidationPending(AppMode.GALLERY,
             ready, photos.copy(revision = 8), audio))
+        val visualReady=ready.copy(visualAppComplete=true,appComplete=false)
+        val full=photos.copy(complete=true,loading=false)
+        assertTrue(galleryAlbumCatalogComplete(visualReady,full,true,true,true))
+        assertTrue(galleryAlbumCatalogComplete(visualReady,PhoneLibraryState(),false,true,true))
+        assertFalse(galleryAlbumCatalogComplete(visualReady,full.copy(complete=false),true,true,true))
+        assertFalse(galleryAlbumCatalogComplete(visualReady,full.copy(accessEpoch=2),true,true,true))
+        assertFalse(galleryAlbumCatalogComplete(visualReady,full.copy(revision=8),true,true,true))
+        assertFalse(galleryAlbumCatalogComplete(visualReady.copy(visualAppComplete=false),full,true,true,true))
+        assertFalse(galleryAlbumCatalogComplete(visualReady,full,true,false,true))
+        assertFalse(galleryAlbumCatalogComplete(visualReady,full,true,true,false))
     }
 
     @Test fun galleryStillBlocksWhenItsOwnPermissionOrPrivacyIsUnvalidated() {

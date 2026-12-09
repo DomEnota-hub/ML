@@ -108,6 +108,7 @@ internal fun GalleryModeScreen(
     onOpenOcrTask: (() -> Unit)? = null,
     onShareSelected: ((List<String>,String?) -> Unit)? = null,
     onPrivateSelected: ((List<String>) -> Unit)? = null,
+    albumCatalogComplete:Boolean=true,
     onScrollActive: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -213,7 +214,7 @@ internal fun GalleryModeScreen(
     val catalog = browse.catalog
     val buckets = browse.buckets
     val albums = browse.albums
-    val checkingAlbum = loading || preparedBrowse?.ready == false
+    val checkingAlbum = loading || !albumCatalogComplete || preparedBrowse?.ready == false
     LaunchedEffect(albumRequest, browse, checkingAlbum) {
         val request = albumRequest ?: return@LaunchedEffect
         val found = albums.firstOrNull { it.key == request.album.key }
@@ -221,6 +222,7 @@ internal fun GalleryModeScreen(
             search = ""; selection = found.key; selectionTitle = found.name; if (tab != 0) selectTab(0); jumpToMedia = request.itemId
             onAlbumRequestHandled()
         } else if (!checkingAlbum) { AppNotice.post(context, "Альбом недоступен"); onAlbumRequestHandled() }
+        else if(message!=null&&!loading) { AppNotice.post(context,"Не удалось проверить альбом"); onAlbumRequestHandled() }
     }
     val orderedAlbums = remember(albums, albumSettings.order) { orderedGalleryAlbums(albums, albumSettings) }
     val visibleAlbums = remember(orderedAlbums,albumSettings.hiddenAlbums) {

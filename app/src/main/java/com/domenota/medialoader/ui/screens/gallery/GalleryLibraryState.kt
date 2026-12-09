@@ -36,11 +36,12 @@ object GalleryLibraryState {
                query: String, deviceAlbums: Map<String, DeviceAlbum>,
                hiddenFolderIds: Set<String> = emptySet(), noteMatches: Set<String> = emptySet()): List<DownloadEntity> {
         val catalog = assignments.associateBy { it.downloadId }
+        val text = query.trim()
         return items.filter { row ->
             val folder = catalog[row.id]?.folderId
             val visible = folder == null || folder !in hiddenFolderIds || selection == "folder:$folder"
             visible && !row.hidden && !row.isPrivate && row.state == DownloadState.COMPLETED &&
-                row.mediaType in setOf(MediaType.PHOTO, MediaType.VIDEO) && (row.originalName.contains(query.trim(), true) || (row.id in noteMatches && folder !in hiddenFolderIds)) &&
+                (row.mediaType == MediaType.PHOTO || row.mediaType == MediaType.VIDEO) && (row.originalName.contains(text, true) || (row.id in noteMatches && folder !in hiddenFolderIds)) &&
                 when {
                     selection == "favorites" -> catalog[row.id]?.isFavorite == true
                     selection == "videos" -> row.mediaType == MediaType.VIDEO
@@ -54,8 +55,11 @@ object GalleryLibraryState {
                deviceAlbums: Map<String, DeviceAlbum>, hiddenFolderIds: Set<String> = emptySet()): List<GalleryAlbum> {
         // Keep every ordinary folder browsable, but never count its hidden members in a device album.
         val media = filter(items, assignments, "all", "", deviceAlbums)
-        val generalMedia = filter(media, assignments, "all", "", deviceAlbums, hiddenFolderIds)
         val catalog = assignments.associateBy { it.downloadId }
+        val generalMedia = media.filter { row ->
+            val folder=catalog[row.id]?.folderId
+            folder==null || folder !in hiddenFolderIds
+        }
         val byFolder = media.groupBy { catalog[it.id]?.folderId }
         val app = folders.map { folder ->
             val rows = byFolder[folder.id].orEmpty()

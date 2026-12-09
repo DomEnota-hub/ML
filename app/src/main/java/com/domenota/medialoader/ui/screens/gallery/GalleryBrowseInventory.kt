@@ -55,10 +55,13 @@ internal class GalleryBrowseInventory private constructor(
             (it.mediaType == com.domenota.medialoader.core.model.MediaType.PHOTO || it.mediaType == com.domenota.medialoader.core.model.MediaType.VIDEO) }
             .groupBy { catalog[it.id]?.folderId }
         val byDevice = keptMedia.groupBy { buckets[it.id]?.id }
-        val nextAlbums = albums.map { album ->
+        val nextAlbums = albums.mapNotNull { album ->
             val rows = if (album.key.startsWith("folder:")) byFolder[album.key.removePrefix("folder:")].orEmpty()
                 else byDevice[album.key.removePrefix("device:")].orEmpty()
-            album.copy(count = rows.size, cover = rows.firstOrNull().takeIf { album.cover != null })
+            // A physical album without any authorized member no longer exists
+            // in this retained generation. Keep empty user-created folders.
+            if(album.key.startsWith("device:")&&rows.isEmpty())null
+            else album.copy(count = rows.size, cover = rows.firstOrNull().takeIf { album.cover != null })
         }
         val next = GalleryBrowseInventory(kept, assignments.filter { it.downloadId in ids },
             catalog.filterKeys { it in ids }, buckets.filterKeys { it in ids }, keptMedia,
@@ -99,8 +102,8 @@ internal class GalleryBrowseInventory private constructor(
             val media = GalleryLibraryState.filter(items, assignments, "all", "", buckets, hiddenFolders)
             return GalleryBrowseInventory(items, assignments, catalog, buckets, media,
                 GalleryLibraryState.albums(items, folders, assignments, buckets, hiddenFolders),
-                GalleryLibraryState.filter(media, assignments, "videos", "", buckets),
-                GalleryLibraryState.filter(media, assignments, "favorites", "", buckets), hiddenFolders)
+                media.filter { it.mediaType == com.domenota.medialoader.core.model.MediaType.VIDEO },
+                media.filter { catalog[it.id]?.isFavorite == true }, hiddenFolders)
         }
     }
 }
