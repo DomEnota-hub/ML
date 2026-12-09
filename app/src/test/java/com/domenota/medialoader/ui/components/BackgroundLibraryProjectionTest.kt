@@ -292,4 +292,39 @@ class BackgroundLibraryProjectionTest {
         assertNotSame(warm,published)
     }
 
+
+    @Test fun suspendingCatalogueBuildCannotPublishAfterAccessRevoked() {
+        var access by mutableStateOf<String?>("before")
+        var complete by mutableStateOf(false)
+        val started=java.util.concurrent.atomic.AtomicBoolean(false)
+        val release=kotlinx.coroutines.CompletableDeferred<Unit>()
+        var shown="";var ready=false
+        val frames=mutableListOf<Pair<String?,String>>()
+        compose.setContent {
+            val captured=access
+            val result=backgroundLibraryProjection("",emptySet(),captured,
+                accessGuard=captured,buildWhen=complete,
+                suspendBuild={
+                    if(captured=="before"){started.set(true);release.await()}
+                    requireNotNull(captured)
+                }) { error("Unexpected synchronous builder") }
+            SideEffect { shown=result.value;ready=result.ready;frames+=captured to shown }
+            Text(shown)
+        }
+        try {
+            compose.waitForIdle()
+            assertFalse(started.get());assertFalse(ready)
+            compose.runOnIdle {complete=true}
+            compose.waitForIdle()
+            compose.waitUntil(5000){started.get()}
+            compose.runOnIdle {access=null;complete=false}
+            compose.waitForIdle()
+            assertEquals("",shown);assertFalse(ready)
+            release.complete(Unit)
+            compose.runOnIdle {access="after";complete=true}
+            compose.waitForIdle()
+            compose.waitUntil(5000){ready&&shown=="after"}
+            assertFalse(frames.any { it.first!="before"&&it.second=="before" })
+        } finally { release.complete(Unit) }
+    }
 }

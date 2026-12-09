@@ -1,6 +1,9 @@
 package com.domenota.medialoader.data.library
 
 import com.domenota.medialoader.core.database.DownloadEntity
+import com.domenota.medialoader.core.database.CatalogFolderEntity
+import com.domenota.medialoader.core.database.CatalogAssignmentEntity
+import com.domenota.medialoader.ui.screens.gallery.*
 import com.domenota.medialoader.core.model.*
 import com.domenota.medialoader.data.playback.PublicMediaIdentity
 import kotlinx.coroutines.runBlocking
@@ -85,5 +88,66 @@ class AppAudioIdentityCacheTest {
         assertNull(verifiedBatchPathAliases(target,123L,null,emptySet(),fakeStat))
         assertNull(verifiedBatchPathAliases(target,123L,"/storage/photo.jpg",setOf("file-stat:1:2:123:4"),fakeStat))
         assertNull(verifiedBatchPathAliases(target,123L,"/storage/photo.jpg",emptySet()){setOf("file-stat:1:2:124:4")})
+    }
+
+    @Test fun galleryAlbumReceiptRestoresOnlyExactPublicGenerationAndRebindsCover() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val a = DownloadEntity("a","local","a.jpg",MediaType.PHOTO,DownloadState.COMPLETED,
+            "content://media/external/images/media/9",123L,456L)
+        val b = a.copy(id="b", savedUri="content://media/external/images/media/10")
+        val rows = listOf(a,b)
+        val folders = listOf(CatalogFolderEntity("f","Folder","f",0),CatalogFolderEntity("empty","Empty","empty",0))
+        val assignments = listOf(CatalogAssignmentEntity("a","f",true))
+        val buckets = rows.associate { it.id to DeviceAlbum("camera","Camera") }
+        val source = LibrarySource.PHONE
+        val privacy = emptySet<String>()
+        val cache = GalleryAlbumSnapshotCache(context)
+        PersistentProjectionCache.clearAll(context)
+        try {
+            val first = GalleryBrowseInventory.buildCached(rows,folders,assignments,source,buckets,emptySet(),privacy,cache)
+            val receipt = requireNotNull(first.albumCacheReceipt)
+            assertEquals(GalleryBrowseInventory.build(rows,folders,assignments,source,buckets,emptySet()).albums,first.albums)
+            cache.persist(receipt,first,folders){false}
+            assertNull(GalleryAlbumSnapshotCache(context).restore(rows,folders,assignments,source,buckets,emptySet(),privacy).albums)
+            cache.persist(receipt,first,folders){true}
+            val restored = GalleryAlbumSnapshotCache(context).restore(rows,folders,assignments,source,buckets,emptySet(),privacy)
+            assertEquals(first.albums,restored.albums)
+            assertEquals(receipt.tag,restored.receipt?.tag)
+            // Cover is the CURRENT object, not an old serialized URI or name.
+            val renamed = a.copy(originalName="new.jpg")
+            val rebound = requireNotNull(GalleryAlbumSnapshotCache(context).restore(listOf(renamed,b),
+                folders,assignments,source,buckets,emptySet(),privacy).albums)
+            assertSame(renamed,rebound.first().cover)
+            assertSame(renamed,rebound.single { it.key=="device:camera" }.cover)
+            assertEquals(2,rebound.single { it.key=="device:camera" }.count)
+            assertEquals(0,rebound.single { it.key=="folder:empty" }.count)
+            assertNull(rebound.single { it.key=="folder:empty" }.cover)
+            suspend fun miss(current:List<DownloadEntity> = rows,
+                currentAssignments:List<CatalogAssignmentEntity> = assignments,
+                currentBuckets:Map<String,DeviceAlbum> = buckets,
+                guard:Set<String> = privacy, hidden:Set<String> = emptySet(),
+                currentSource:LibrarySource = source, currentFolders:List<CatalogFolderEntity> = folders) {
+                assertNull(GalleryAlbumSnapshotCache(context).restore(current,currentFolders,currentAssignments,
+                    currentSource,currentBuckets,hidden,guard).albums)
+            }
+            miss(current=listOf(b)); miss(current=rows.reversed())
+            miss(current=listOf(a.copy(savedUri="content://media/external/images/media/11"),b))
+            miss(current=listOf(a.copy(sizeBytes=124),b))
+            miss(current=listOf(a.copy(isPrivate=true),b))
+            miss(current=listOf(a.copy(hidden=true),b))
+            miss(currentAssignments=emptyList());miss(currentBuckets=mapOf("a" to DeviceAlbum("other","Other")))
+            miss(guard=setOf("a"));miss(guard=setOf("other-private"))
+            miss(hidden=setOf("f"));miss(currentSource=LibrarySource.APP,currentBuckets=emptyMap())
+            miss(currentFolders=folders.reversed())
+            val stored = requireNotNull(PersistentProjectionCache(context,"gallery-albums-v1").read("phone",receipt.tag))
+            assertFalse(stored.toString().contains("content://"))
+            assertFalse(stored.toString().contains("Camera"))
+            assertFalse(stored.toString().contains("a.jpg"))
+            PersistentProjectionCache(context,"gallery-albums-v1").write("phone",receipt.tag,
+                org.json.JSONObject().put("albums",org.json.JSONArray()).put("checksum","corrupt"))
+            miss()
+            PersistentProjectionCache.clearAll(context)
+            miss()
+        } finally { PersistentProjectionCache.clearAll(context) }
     }
 }

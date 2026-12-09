@@ -26,6 +26,9 @@ internal fun <T> backgroundLibraryProjection(empty: T, privacy: Set<String>?, va
     retentionGuard: Any? = null, revalidateRetained: ((T) -> T)? = null,
     /** Runs on Default, never on the Compose/UI thread. Only for an identical access/privacy epoch. */
     equivalentContent: ((T, T) -> Boolean)? = null,
+    // Optional IO-aware builder over immutable, already guarded inputs.
+    // The usual non-suspending builder still runs inside its Compose snapshot.
+    suspendBuild: (suspend () -> T)? = null,
     kind: com.domenota.medialoader.core.logging.LibraryProjectionKind = com.domenota.medialoader.core.logging.LibraryProjectionKind.OTHER,
     build: () -> T): BackgroundLibraryValue<T> {
     val key = ProjectionInputs(inputs.toList())
@@ -59,7 +62,7 @@ internal fun <T> backgroundLibraryProjection(empty: T, privacy: Set<String>?, va
         val snapshot = androidx.compose.runtime.snapshots.Snapshot.takeSnapshot()
         try {
             val value = withContext(Dispatchers.Default) {
-                val next = snapshot.enter { build() }
+                val next = if (suspendBuild != null) suspendBuild() else snapshot.enter { build() }
                 // Duplicate MediaStore/catalog notifications can produce an
                 // identical 11k-row catalog. Retain its prepared grid/cache.
                 // Never reuse content across an access/privacy change.

@@ -133,4 +133,28 @@ class GalleryBrowseInventoryTest {
             assertEquals(expected.dayIds, actual.dayIds)
         }
     }
+
+    @Test fun retainedScopesOnlyRemoveRowsAndNeverPromoteOrRevealMovedMembers() {
+        val moving=row("moving");val scoped=row("scoped");val safe=row("safe")
+        val folders=listOf(CatalogFolderEntity("f","Hidden","f",0))
+        val assignments=listOf(CatalogAssignmentEntity(scoped.id,"f",true))
+        val buckets=listOf(moving,scoped,safe).associate { it.id to DeviceAlbum("camera","Camera") }
+        val previous=GalleryBrowseInventory.build(listOf(moving,scoped,safe),folders,assignments,
+            LibrarySource.PHONE,buckets,setOf("f"))
+        val bridged=previous.retainCurrentScopes(mapOf("safe" to safe.savedUri),
+            mapOf("moving" to (moving.savedUri to "f"),"scoped" to (scoped.savedUri to "f")))
+        assertEquals(listOf("safe"),bridged.media.map { it.id })
+        assertEquals(listOf("scoped"),bridged.select("folder:f","").map { it.id })
+        assertNull(bridged.albums.single { it.key=="folder:f" }.cover)
+        assertEquals(1,bridged.albums.single { it.key=="device:camera" }.count)
+        // Showing a formerly hidden folder is not proof of a new public locator.
+        val showing=previous.retainCurrentScopes(mapOf("moving" to moving.savedUri,
+            "scoped" to scoped.savedUri,"safe" to safe.savedUri),emptyMap())
+        assertEquals(listOf("moving","safe"),showing.media.map { it.id })
+        assertTrue(showing.select("folder:f","").isEmpty())
+        assertNull(showing.albumCacheReceipt)
+        val replaced=previous.retainCurrentScopes(mapOf("safe" to "content://media/replaced"),
+            mapOf("scoped" to (scoped.savedUri to "different-folder")))
+        assertTrue(replaced.items.isEmpty())
+    }
 }

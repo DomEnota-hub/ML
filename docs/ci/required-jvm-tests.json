@@ -4802,6 +4802,10 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.data.library.AppAudioIdentityCacheTest#galleryAlbumReceiptRestoresOnlyExactPublicGenerationAndRebindsCover": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.data.library.AppAudioIdentityCacheTest#exactGenerationAndCurrentRowAreRequiredAndStaleWritersCannotRestoreRevokedCache": {
     "skipped": false,
     "failed": false
@@ -8650,6 +8654,10 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.ui.components.BackgroundLibraryProjectionTest#suspendingCatalogueBuildCannotPublishAfterAccessRevoked": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.ui.components.BackgroundLibraryProjectionTest#sameBlockedKeysButDifferentAccessMustHideRetainedSnapshot": {
     "skipped": false,
     "failed": false
@@ -9823,6 +9831,10 @@
     "failed": false
   },
   "com.domenota.medialoader.ui.screens.GalleryBrowseInventoryTest#gridCacheReusesExactGenerationAndNeverExpandsExcludedOrScopedRows": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.screens.GalleryBrowseInventoryTest#retainedScopesOnlyRemoveRowsAndNeverPromoteOrRevealMovedMembers": {
     "skipped": false,
     "failed": false
   },

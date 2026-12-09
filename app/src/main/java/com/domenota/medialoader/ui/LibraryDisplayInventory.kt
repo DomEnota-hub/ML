@@ -14,6 +14,7 @@ internal class LibraryDisplayInventory private constructor(
     val appItems: List<DownloadEntity>,
     val appAudio: List<DownloadEntity>,
     val deviceAlbums: Map<String, DeviceAlbum>,
+    val visualRefs: List<LibraryMediaRef>,
 ) {
     // Prepare per-kind lists on the same guarded worker generation. Consumers
     // can keep equal visual slices when only audio metadata changes.
@@ -21,7 +22,7 @@ internal class LibraryDisplayInventory private constructor(
     val appVisual = appItems.filter { it.mediaType != MediaType.AUDIO }
     val visualDeviceAlbums = visual.mapTo(hashSetOf()){it.id}.let { ids -> deviceAlbums.filterKeys { it in ids } }
     companion object {
-        val EMPTY = LibraryDisplayInventory(emptyList(), emptyList(), emptyList(), emptyList(), emptyMap())
+        val EMPTY = LibraryDisplayInventory(emptyList(), emptyList(), emptyList(), emptyList(), emptyMap(), emptyList())
         fun build(refs: List<LibraryMediaRef>, external: List<ExternalMediaEntry>): LibraryDisplayInventory {
             if (refs.isEmpty()) return EMPTY
             val byAlias = buildMap {
@@ -34,7 +35,8 @@ internal class LibraryDisplayInventory private constructor(
                 refs.forEach { ref -> ref.deviceAlbumId?.let { put(ref.key, DeviceAlbum(it, ref.deviceAlbumName ?: "Без альбома")) } }
             }
             return LibraryDisplayInventory(items, items.filter { it.mediaType == MediaType.AUDIO },
-                app, app.filter { it.mediaType == MediaType.AUDIO }, albums)
+                app, app.filter { it.mediaType == MediaType.AUDIO }, albums,
+                refs.filter { it.item.mediaType != MediaType.AUDIO })
         }
     }
 }

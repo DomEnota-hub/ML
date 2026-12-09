@@ -16,6 +16,7 @@ internal class GalleryBrowseInventory private constructor(
     val videos: List<DownloadEntity>,
     val favorites: List<DownloadEntity>,
     private val hiddenFolders: Set<String>,
+    val albumCacheReceipt: GalleryAlbumSnapshotCache.Receipt? = null,
 ) {
     // Index constructed with the browse generation, normally on the projection worker.
     private val allowedRows = items.associate { it.id to it.savedUri }
@@ -71,6 +72,16 @@ internal class GalleryBrowseInventory private constructor(
         }
         return next
     }
+    /** A removal bridge cannot turn a formerly public row into a hidden-folder
+     * member, or promote a scoped row into public media. Only a fresh build can. */
+    fun retainCurrentScopes(publicRows: Map<String, String?>,
+        scopedRows: Map<String, Pair<String?, String>>): GalleryBrowseInventory = retainAllowed { row ->
+        val oldFolder = catalog[row.id]?.folderId
+        if (oldFolder != null && oldFolder in hiddenFolders)
+            scopedRows[row.id] == (row.savedUri to oldFolder)
+        else publicRows.containsKey(row.id) && publicRows[row.id] == row.savedUri
+    }
+
     fun select(selection: String, search: String, noteMatches: Set<String> = emptySet()): List<DownloadEntity> {
         if (search.isBlank()) when (selection) {
             "all" -> return media
@@ -93,17 +104,34 @@ internal class GalleryBrowseInventory private constructor(
             }.map { it.item }
             return if (scoped.isEmpty()) publicItems else publicItems + scoped
         }
+        private fun bucketsFor(items: List<DownloadEntity>, source: LibrarySource,
+            deviceAlbums: Map<String, DeviceAlbum>): Map<String, DeviceAlbum> =
+            if (source == LibrarySource.APP) emptyMap() else if (deviceAlbums.isNotEmpty()) deviceAlbums
+            else items.mapNotNull { row -> row.groupId?.let { row.id to DeviceAlbum(it, it) } }.toMap()
+
         fun build(items: List<DownloadEntity>, folders: List<CatalogFolderEntity>,
             assignments: List<CatalogAssignmentEntity>, source: LibrarySource,
-            deviceAlbums: Map<String, DeviceAlbum>, hiddenFolders: Set<String>): GalleryBrowseInventory {
+            deviceAlbums: Map<String, DeviceAlbum>, hiddenFolders: Set<String>): GalleryBrowseInventory =
+            assemble(items, folders, assignments, bucketsFor(items, source, deviceAlbums), hiddenFolders)
+
+        suspend fun buildCached(items: List<DownloadEntity>, folders: List<CatalogFolderEntity>,
+            assignments: List<CatalogAssignmentEntity>, source: LibrarySource,
+            deviceAlbums: Map<String, DeviceAlbum>, hiddenFolders: Set<String>,
+            privacy: Set<String>, cache: GalleryAlbumSnapshotCache): GalleryBrowseInventory {
+            val buckets = bucketsFor(items, source, deviceAlbums)
+            val restored = cache.restore(items, folders, assignments, source, buckets, hiddenFolders, privacy)
+            return assemble(items, folders, assignments, buckets, hiddenFolders, restored)
+        }
+
+        private fun assemble(items: List<DownloadEntity>, folders: List<CatalogFolderEntity>,
+            assignments: List<CatalogAssignmentEntity>, buckets: Map<String, DeviceAlbum>, hiddenFolders: Set<String>,
+            restored: GalleryAlbumSnapshotCache.Restored? = null): GalleryBrowseInventory {
             val catalog = assignments.associateBy { it.downloadId }
-            val buckets = if (source == LibrarySource.APP) emptyMap() else if (deviceAlbums.isNotEmpty()) deviceAlbums
-                else items.mapNotNull { row -> row.groupId?.let { row.id to DeviceAlbum(it, it) } }.toMap()
             val media = GalleryLibraryState.filter(items, assignments, "all", "", buckets, hiddenFolders)
             return GalleryBrowseInventory(items, assignments, catalog, buckets, media,
-                GalleryLibraryState.albums(items, folders, assignments, buckets, hiddenFolders),
+                restored?.albums ?: GalleryLibraryState.albums(items, folders, assignments, buckets, hiddenFolders),
                 media.filter { it.mediaType == com.domenota.medialoader.core.model.MediaType.VIDEO },
-                media.filter { catalog[it.id]?.isFavorite == true }, hiddenFolders)
+                media.filter { catalog[it.id]?.isFavorite == true }, hiddenFolders, restored?.receipt)
         }
     }
 }

@@ -45,6 +45,7 @@ import com.domenota.medialoader.ui.components.LibraryTheme
 import com.domenota.medialoader.ui.components.LibraryBottomSwitcher
 import com.domenota.medialoader.ui.screens.gallery.DeviceAlbum
 import com.domenota.medialoader.ui.screens.gallery.GalleryBrowseInventory
+import com.domenota.medialoader.ui.screens.gallery.GalleryAlbumSnapshotCache
 import com.domenota.medialoader.ui.screens.gallery.GalleryMediaViewer
 import com.domenota.medialoader.ui.screens.gallery.GalleryViewerState
 import com.domenota.medialoader.ui.screens.gallery.GalleryLibraryState
@@ -1027,8 +1028,8 @@ fun MediaLoaderApp(
     val galleryRead = rememberGalleryReadModel(
         gallerySource, appMode, currentRoute, libraryIndex, phoneGallery, phoneMusic,
         galleryAccessEpoch, libraryPrivateKeys, publicProjectionGuard, publicProjectionAccess,
-        visibilityGuard, visibilityFolders, displayInventory, publicLibraryRefs, folderRefs,
-        catalogAssignments, catalogFolders, externalByAlias)
+        visibilityGuard, visibilityFolders, displayInventory, folderRefs,
+        catalogAssignments, catalogFolders, externalByAlias, libraryModel)
     // Folder metadata is shared between Gallery and Downloads, but external
     // phone media must not appear as missing download-history rows.
     val galleryOnlyFolderIds = remember(libraryCatalogAssignments, catalogAssignments) {
@@ -4492,11 +4493,11 @@ private fun rememberGalleryReadModel(
     visibilityGuard: FolderVisibilityLibraryGuard?,
     visibilityFolders: Set<String>,
     displayInventory: LibraryDisplayInventory,
-    publicLibraryRefs: List<LibraryMediaRef>,
     folderRefs: List<LibraryMediaRef>,
     catalogAssignments: List<com.domenota.medialoader.core.database.CatalogAssignmentEntity>,
     catalogFolders: List<com.domenota.medialoader.core.database.CatalogFolderEntity>,
     externalByAlias: Map<String, ExternalMediaEntry>,
+    libraryModel: LibraryViewModel,
 ): GalleryReadModel {
     val gallerySlice = if (gallerySource == LibrarySource.APP) displayInventory.appVisual
         else if (!phoneGallery.loaded) emptyList() else displayInventory.visual
@@ -4514,72 +4515,82 @@ private fun rememberGalleryReadModel(
     // it on ordinary fresh projections. Keep the original last-wins precedence.
     val filteredGalleryFolderRefs = remember(folderRefs) { folderRefs.filter { it.item.mediaType != MediaType.AUDIO } }
     val galleryFolderRefs = remember(filteredGalleryFolderRefs) { filteredGalleryFolderRefs }
-    val galleryRowIds = remember(galleryPublicItems,galleryFolderRefs) {
-        (galleryPublicItems.map { it.id } + galleryFolderRefs.map { it.item.id }).toHashSet()
+    // The index already prepared the visual references on its worker. Do not
+    // filter the mixed 12k-row canonical list again on every Compose frame.
+    val galleryPublicRefs = remember(displayInventory.visualRefs) { displayInventory.visualRefs }
+    val galleryExternal = remember(externalByAlias) { externalByAlias }
+    val galleryRowsComplete = galleryAlbumCatalogComplete(libraryIndex, phoneGallery,
+        gallerySource != LibrarySource.APP, true, true)
+    val context = LocalContext.current.applicationContext
+    val albumCache = remember(context) { GalleryAlbumSnapshotCache(context) }
+    val latestCacheGuard by rememberUpdatedState(publicProjectionGuard to galleryBrowseAccess)
+    val latestComplete by rememberUpdatedState(galleryRowsComplete)
+    val currentPublicRows = remember(galleryPublicItems) {
+        lazy(LazyThreadSafetyMode.NONE) { galleryPublicItems.associate { it.id to it.savedUri } }
     }
-    // Gallery owns its assignment/read-model generation instead of waiting
-    // for the mixed audio/video assignment worker. Canonical identity/alias
-    // resolution and live privacy checks are intentionally still shared.
-    val galleryPublicRefSlice=remember(publicLibraryRefs,galleryRowIds) {
-        publicLibraryRefs.filter { it.item.id in galleryRowIds && it.item.mediaType != MediaType.AUDIO }
-    }
-    val galleryPublicRefs=remember(galleryPublicRefSlice){galleryPublicRefSlice}
-    val galleryDirectSlice=remember(catalogAssignments,galleryRowIds) {
-        catalogAssignments.filter { it.downloadId in galleryRowIds }
-    }
-    val galleryDirectAssignments=remember(galleryDirectSlice){galleryDirectSlice}
-    // Preserve the canonical alias collision order. The exact URI check in
-    // assignment resolution must not be bypassed by prefiltering candidates.
-    val galleryExternal=remember(externalByAlias){externalByAlias}
-    val galleryRowsComplete=galleryAlbumCatalogComplete(libraryIndex,phoneGallery,
-        gallerySource!=LibrarySource.APP,true,true)
-    val galleryAssignmentProjection=com.domenota.medialoader.ui.components.backgroundLibraryProjection(
-        emptyList<com.domenota.medialoader.core.database.CatalogAssignmentEntity>(),publicProjectionGuard,
-        galleryPublicRefs,galleryFolderRefs,galleryExternal,galleryDirectAssignments,catalogFolders,
-        accessGuard=galleryBrowseAccess,buildWhen=galleryRowsComplete,retentionGuard=galleryRetentionAccess,
-        revalidateRetained={previous->previous.filter{it.downloadId in galleryRowIds}},
-        kind=LibraryProjectionKind.ASSIGNMENTS) {
-        val validFolders=catalogFolders.mapTo(mutableSetOf()){it.id}
-        val byAlias=galleryExternal
-        val externalAssignments=(galleryPublicRefs+galleryFolderRefs).mapNotNull{ref->
-            (visibilityGuard?.externalEntry(ref)?:ref.aliases.firstNotNullOfOrNull{byAlias[it]}
-                ?.takeIf{it.ref.item.savedUri==ref.item.savedUri})?.let{entry->
-                com.domenota.medialoader.core.database.CatalogAssignmentEntity(ref.key,
-                    entry.folderId?.takeIf{it in validFolders},entry.isFavorite)
-            }
-        }
-        (galleryDirectAssignments+externalAssignments).distinctBy{it.downloadId}
-    }
-    val galleryAssignments=galleryAssignmentProjection.value
-    val currentGalleryRows = remember(galleryPublicItems, galleryFolderRefs) {
+    val currentScopedRows = remember(galleryFolderRefs, publicProjectionAccess, visibilityFolders) {
         lazy(LazyThreadSafetyMode.NONE) {
-            buildMap<String, String?> {
-                galleryPublicItems.forEach { put(it.id, it.savedUri) }
-                galleryFolderRefs.forEach { put(it.item.id, it.item.savedUri) }
+            buildMap<String, Pair<String?, String>> {
+                for (ref in galleryFolderRefs) {
+                    val folder = publicProjectionAccess?.explicitFolder(ref)
+                    if (folder != null && folder in visibilityFolders)
+                        put(ref.item.id, ref.item.savedUri to folder)
+                }
             }
         }
     }
-    val galleryInputComplete=galleryRowsComplete&&galleryAssignmentProjection.ready
+    // One worker computes assignments AND the browse catalogue. Intermediate
+    // assignment publications must never trigger a second full browse pass.
+    val prepareInputs = {
+        val rowIds = (galleryPublicItems.map { it.id } + galleryFolderRefs.map { it.item.id }).toHashSet()
+        val validFolders = catalogFolders.mapTo(mutableSetOf()) { it.id }
+        val direct = catalogAssignments.filter { it.downloadId in rowIds }
+        val external = (galleryPublicRefs.filter { it.item.id in rowIds } + galleryFolderRefs).mapNotNull { ref ->
+            (visibilityGuard?.externalEntry(ref) ?: ref.aliases.firstNotNullOfOrNull { galleryExternal[it] }
+                ?.takeIf { it.ref.item.savedUri == ref.item.savedUri })?.let { entry ->
+                com.domenota.medialoader.core.database.CatalogAssignmentEntity(ref.key,
+                    entry.folderId?.takeIf { it in validFolders }, entry.isFavorite)
+            }
+        }
+        val assignments = (direct + external).distinctBy { it.downloadId }
+        val items = GalleryBrowseInventory.withScopedItems(galleryPublicItems, galleryFolderRefs,
+            assignments, visibilityFolders) { publicProjectionAccess?.explicitFolder(it) }
+        items to assignments
+    }
     val galleryBrowse = com.domenota.medialoader.ui.components.backgroundLibraryProjection(
         GalleryBrowseInventory.EMPTY, publicProjectionGuard, galleryPublicItems, galleryFolderRefs,
-        catalogFolders, galleryAssignments, galleryBuckets, visibilityFolders,
-        accessGuard = galleryBrowseAccess, enabled = galleryAssignmentProjection.usable,
-        buildWhen = galleryInputComplete,
+        catalogFolders, catalogAssignments, galleryPublicRefs, galleryExternal, galleryBuckets, visibilityFolders,
+        accessGuard = galleryBrowseAccess, buildWhen = galleryRowsComplete,
         retentionGuard = galleryRetentionAccess,
         revalidateRetained = { previous ->
-            val currentRows = currentGalleryRows.value
-            previous.retainAllowed { row ->
-                currentRows.containsKey(row.id) && currentRows[row.id] == row.savedUri
-            }
+            previous.retainCurrentScopes(currentPublicRows.value, currentScopedRows.value)
         },
         equivalentContent = { old, next -> old.equivalentContent(next) },
+        suspendBuild = {
+            val (items, assignments) = prepareInputs()
+            GalleryBrowseInventory.buildCached(items, catalogFolders, assignments, gallerySource,
+                galleryBuckets, visibilityFolders, requireNotNull(publicProjectionGuard), albumCache)
+        },
         kind = LibraryProjectionKind.GALLERY_BROWSE) {
-        val items = GalleryBrowseInventory.withScopedItems(galleryPublicItems, galleryFolderRefs,
-            galleryAssignments, visibilityFolders) { publicProjectionAccess?.explicitFolder(it) }
-        GalleryBrowseInventory.build(items, catalogFolders, galleryAssignments,
-            gallerySource, galleryBuckets, visibilityFolders)
+        val (items, assignments) = prepareInputs()
+        GalleryBrowseInventory.build(items, catalogFolders, assignments, gallerySource, galleryBuckets, visibilityFolders)
     }
-    val galleryCatalogComplete = galleryInputComplete && galleryBrowse.ready
+    val galleryAssignments = galleryBrowse.value.assignments
+    val galleryCatalogComplete = galleryRowsComplete && galleryBrowse.ready
+    // Persist only AFTER the admitted generation is visible. The exact live
+    // guards still have to match when AtomicFile commits the small receipt.
+    LaunchedEffect(galleryBrowse.value, galleryCatalogComplete, galleryBrowseAccess, publicProjectionGuard) {
+        val inventory = galleryBrowse.value
+        val receipt = inventory.albumCacheReceipt
+        if (galleryCatalogComplete && receipt != null && galleryBrowseAccess != null && publicProjectionGuard != null) {
+            val expected = publicProjectionGuard to galleryBrowseAccess
+            delay(250L)
+            albumCache.persist(receipt, inventory, catalogFolders) {
+                latestComplete && latestCacheGuard == expected &&
+                    galleryCacheStillAllowed(libraryModel, libraryPrivateKeys, visibilityGuard, galleryAccessEpoch)
+            }
+        }
+    }
     val galleryForegroundPending = appMode==AppMode.GALLERY && currentRoute==AppDestination.Home.route &&
         !galleryCatalogComplete && (gallerySource==LibrarySource.APP || phoneGallery.message==null)
     // Waveform precomputation yields at its existing per-file gate. Bound the
@@ -4603,3 +4614,12 @@ private fun rememberGalleryReadModel(
     return GalleryReadModel(galleryBrowse, galleryRetentionAccess, galleryCatalogComplete,
         galleryForegroundPending, galleryReadyReported, galleryAssignments, galleryBuckets)
 }
+
+/** Live check for derived catalogue persistence; never read StateFlow.value in
+ * composition itself. Current media access is still enforced by the main index. */
+private fun galleryCacheStillAllowed(model: LibraryViewModel, privacy: Set<String>?,
+    visibility: FolderVisibilityLibraryGuard?, accessEpoch: Long): Boolean =
+    privacy != null && model.privateKeys.value == privacy &&
+        visibility != null && model.visibilityGuard.value == visibility &&
+        model.galleryAccessEpoch.value == accessEpoch &&
+        !com.domenota.medialoader.data.storage.HistoricalRecoverySignals.isRunning.value
