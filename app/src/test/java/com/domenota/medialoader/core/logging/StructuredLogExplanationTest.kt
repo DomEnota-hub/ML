@@ -116,6 +116,16 @@ class StructuredLogExplanationTest {
         assertFalse(LogDisplay.readable(entry("AudioWaveform", "WAVEFORM_DURATION_MISSING")).contains("Версия источника"))
         assertEquals("Звуковые волны", LogDisplay.groupName(failure))
         assertEquals(LogTone.DEBUG, failure.tone)
+        val item = entry("AudioWaveform", "WAVEFORM_ITEM outcome=GENERATED durationMs=60000 elapsedMs=18 id=private", "DEBUG")
+        val text = LogDisplay.readable(item)
+        assertTrue(text.contains("Волна создана")); assertTrue(text.contains("Длительность аудио: 60000 мс"))
+        assertTrue(text.contains("Время обработки: 18 мс")); assertFalse(text.contains("private"))
+        assertTrue(LogDisplay.readable(entry("AudioWaveform", "WAVEFORM_ITEM outcome=CACHED")).contains("Использован кеш"))
+        assertTrue(LogDisplay.readable(entry("AudioWaveform", "WAVEFORM_ITEM outcome=SKIPPED")).contains("Трек пропущен"))
+        assertTrue(LogDisplay.readable(entry("AudioWaveform", "WAVEFORM_ITEM outcome=FAILED")).contains("Не удалось создать волну"))
+        assertEquals("Подготовка звуковой волны отдельного трека", LogDisplay.readable(entry("AudioWaveform", "WAVEFORM_ITEM outcome=UNKNOWN durationMs=-1 id=private")))
+        assertEquals("Подготовка звуковой волны отдельного трека", LogDisplay.readable(entry("AudioWaveform", "WAVEFORM_ITEM outcome=FAILED outcome=GENERATED")))
+        assertNull(StructuredLogExplanation.readable(entry("AudioWaveform", "WAVEFORM_ITEM_UNKNOWN outcome=GENERATED")))
     }
     @Test fun unknownTagsAndDownloadNamesNeverBecomeFalseSuccess() {
         val unknown = entry("FuturePrivateTag", "MP3 stream verified · name=private")

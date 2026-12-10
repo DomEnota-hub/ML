@@ -5,6 +5,7 @@ import com.domenota.medialoader.core.database.*
 import com.domenota.medialoader.core.model.DownloadState
 import com.domenota.medialoader.core.model.MediaType
 import com.domenota.medialoader.data.library.LibraryMediaRef
+import com.domenota.medialoader.data.storage.HistoricalRecoverySignals
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -61,10 +62,20 @@ class RetiredFolderVisibilityManagerTest {
             val pending=manager.pending()
             assertTrue(pending.pending)
             assertEquals(listOf(member),pending.members)
+            assertTrue(runCatching { HistoricalRecoverySignals.requireIdle() }.isFailure)
         } finally {
-            root.deleteRecursively()
-            original.delete()
-            db.close()
+            try {
+                root.deleteRecursively()
+                original.delete()
+            } finally {
+                // The synthetic journal is gone. Reconcile the process-global gate with
+                // disk, rather than leaking a pending transfer into the next test.
+                // If cleanup failed or another journal exists, remain fail-closed.
+                HistoricalRecoverySignals.markFolderVisibilityPending(FolderVisibilityManager.hasPendingJournal(context))
+                db.close()
+            }
         }
+        assertFalse(FolderVisibilityManager.hasPendingJournal(context))
+        HistoricalRecoverySignals.requireIdle()
     }
 }
