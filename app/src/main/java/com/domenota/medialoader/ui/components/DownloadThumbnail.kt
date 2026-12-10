@@ -73,9 +73,11 @@ private val thumbnailLocks = Array(64) { Mutex() }
 private val audioThumbnailFailures = LocalThumbnailFailures(now = android.os.SystemClock::elapsedRealtime)
 private val lastThumbnailPrune = java.util.concurrent.atomic.AtomicLong(0L)
 private val lastQuickThumbnailPrune = java.util.concurrent.atomic.AtomicLong(0L)
-private fun memoryKey(uri: String, kind: MediaKind, side: Int = MAX_THUMBNAIL_SIDE, identityToken: String? = null, gallerySquare: Boolean = false): String =
+private val lastGalleryDetailPrune = java.util.concurrent.atomic.AtomicLong(0L)
+private fun memoryKey(uri: String, kind: MediaKind, side: Int = MAX_THUMBNAIL_SIDE, identityToken: String? = null,
+    gallerySquare: Boolean = false, galleryEpoch:Long?=com.domenota.medialoader.data.library.GalleryThumbnailDiskFence.generation(identityToken)): String =
     "${if (gallerySquare) "square-v4|" else ""}$side|$kind|$uri|${if (kind == MediaKind.AUDIO) AudioThumbnailInvalidation.revision(uri) else 0L}" +
-        (identityToken?.let { "|identity:$it" } ?: "")
+        (identityToken?.let { "|identity:$it" } ?: "") + (galleryEpoch?.let{"|galleryEpoch:$it"}?:"")
 
 internal suspend fun prepareDownloadThumbnail(context: Context, uri: String, kind: MediaKind, previewUrl: String? = null,
     side: Int = MAX_THUMBNAIL_SIDE, identityToken: String? = null, publishFallback: (Bitmap) -> Unit = {}): Bitmap? =
@@ -89,13 +91,15 @@ internal suspend fun prepareDownloadThumbnail(context: Context, uri: String, kin
 
 private suspend fun prepareFrameThumbnail(context: Context, uri: String, kind: MediaKind, side: Int, identityToken: String? = null,
     gallerySquare: Boolean = false, quick: Boolean = false): Bitmap? {
-    val key = memoryKey(uri, kind, side, identityToken, gallerySquare)
-    thumbnailMemory.get(key)?.let { return it }
+    val galleryEpoch=com.domenota.medialoader.data.library.GalleryThumbnailDiskFence.generation(identityToken)
+    val key = memoryKey(uri, kind, side, identityToken, gallerySquare,galleryEpoch)
+    thumbnailMemory.get(key)?.takeIf{com.domenota.medialoader.data.library.GalleryThumbnailDiskFence.current(galleryEpoch)}?.let { return it }
     return withContext(Dispatchers.IO) {
         thumbnailLocks[(key.hashCode() and Int.MAX_VALUE) % thumbnailLocks.size].withLock {
             thumbnailMemory.get(key) ?: if (kind == MediaKind.AUDIO && audioThumbnailFailures.suppressed(key)) null
             else (if (quick) quickThumbnailGate else thumbnailGate).withPermit {
-                loadCachedOrCreateThumbnail(context, uri, kind, side, identityToken, gallerySquare).also { bitmap ->
+                loadCachedOrCreateThumbnail(context, uri, kind, side, identityToken, gallerySquare,galleryEpoch)
+                    ?.takeIf{com.domenota.medialoader.data.library.GalleryThumbnailDiskFence.current(galleryEpoch)}.also { bitmap ->
                     if (bitmap != null) {
                         thumbnailMemory.put(key, bitmap)
                         if (kind == MediaKind.AUDIO) audioThumbnailFailures.succeeded(key)
@@ -233,10 +237,12 @@ private fun loadCachedOrCreateThumbnail(
     side: Int,
     identityToken: String? = null,
     gallerySquare: Boolean = false,
+    galleryEpoch:Long?=null,
 ): Bitmap? {
     val audioRevision = AudioThumbnailInvalidation.revision(savedUri).takeIf { kind == MediaKind.AUDIO }
     val cacheFile = thumbnailFile(context, savedUri, kind, side, identityToken, gallerySquare)
-    readThumbnailFile(cacheFile, side)?.let { return it }
+    if(!com.domenota.medialoader.data.library.GalleryThumbnailDiskFence.current(galleryEpoch))return null
+    readThumbnailFile(cacheFile, side)?.let { return it.takeIf{com.domenota.medialoader.data.library.GalleryThumbnailDiskFence.current(galleryEpoch)} }
 
     val saved = Uri.parse(savedUri)
     val square = if (gallerySquare && Build.VERSION.SDK_INT >= 28) decodeGallerySquare(context, saved, side) else null
@@ -249,6 +255,7 @@ private fun loadCachedOrCreateThumbnail(
     if (thumb !== source) source.recycle()
     if (gallerySquare && square == null) return thumb
 
+    fun persistThumbnail() {
     runCatching {
         cacheFile.parentFile?.mkdirs()
         val temporary = File(cacheFile.parentFile, "${cacheFile.name}.tmp")
@@ -267,14 +274,20 @@ private fun loadCachedOrCreateThumbnail(
             if (!AudioThumbnailInvalidation.publishIfCurrent(savedUri,audioRevision,::commitThumbnail)) temporary.delete()
         } else commitThumbnail()
         val now = android.os.SystemClock.elapsedRealtime()
-        val quickTier=identityToken!=null&&side==GALLERY_QUICK_SIDE&&kind!=MediaKind.AUDIO
-        val pruneClock=if(quickTier)lastQuickThumbnailPrune else lastThumbnailPrune
+        val quickTier=galleryEpoch!=null&&side==GALLERY_QUICK_SIDE
+        val pruneClock=if(quickTier)lastQuickThumbnailPrune else if(galleryEpoch!=null)lastGalleryDetailPrune else lastThumbnailPrune
         val previous = pruneClock.get()
         if ((previous == 0L || now - previous >= 60_000L) &&
             pruneClock.compareAndSet(previous, now)) pruneLocalThumbnails(cacheFile.parentFile,
-                if(quickTier)32L else 80L,if(quickTier)24L else 64L)
+                if(quickTier)32L else if(galleryEpoch!=null)64L else 80L,
+                if(quickTier)24L else if(galleryEpoch!=null)48L else 64L)
     }
-    return thumb
+    }
+    if(galleryEpoch==null)persistThumbnail()
+    else synchronized(com.domenota.medialoader.data.library.GalleryThumbnailDiskFence.lock){
+        if(com.domenota.medialoader.data.library.GalleryThumbnailDiskFence.current(galleryEpoch))persistThumbnail()
+    }
+    return thumb.takeIf{com.domenota.medialoader.data.library.GalleryThumbnailDiskFence.current(galleryEpoch)}
 }
 
 private fun readThumbnailFile(cacheFile: File, side: Int): Bitmap? {
@@ -296,10 +309,13 @@ private fun readThumbnailFile(cacheFile: File, side: Int): Bitmap? {
 
 private suspend fun cachedFrameThumbnail(context: Context, uri: String, kind: MediaKind, side: Int,
     identity: String, square: Boolean): Bitmap? {
-    val key = memoryKey(uri, kind, side, identity, square)
+    val epoch=com.domenota.medialoader.data.library.GalleryThumbnailDiskFence.generation(identity)
+    val key = memoryKey(uri, kind, side, identity, square,epoch)
+    if(!com.domenota.medialoader.data.library.GalleryThumbnailDiskFence.current(epoch))return null
     thumbnailMemory.get(key)?.let { return it }
     return thumbnailLocks[(key.hashCode() and Int.MAX_VALUE) % thumbnailLocks.size].withLock {
-        thumbnailMemory.get(key) ?: readThumbnailFile(thumbnailFile(context, uri, kind, side, identity, square), side)
+        (thumbnailMemory.get(key) ?: readThumbnailFile(thumbnailFile(context, uri, kind, side, identity, square), side))
+            ?.takeIf{com.domenota.medialoader.data.library.GalleryThumbnailDiskFence.current(epoch)}
             ?.also { thumbnailMemory.put(key, it) }
     }
 }
@@ -431,8 +447,9 @@ private fun thumbnailFile(context: Context, savedUri: String, kind: MediaKind, s
     val digest = com.domenota.medialoader.data.library.PersistentProjectionCache.hex(
         MessageDigest.getInstance("SHA-256")
             .digest("${kind.name}|${if (gallerySquare) "square-v4" else "v3"}|$side|$savedUri$identitySuffix".toByteArray()))
-    val directory = if(identityToken!=null&&side==GALLERY_QUICK_SIDE)
-        File(context.noBackupFilesDir,"gallery-quick-thumbnails-v1") else File(context.filesDir,"thumbnails")
+    val directory = if(identityToken?.startsWith("gallery-v1:")==true)
+        com.domenota.medialoader.data.library.GalleryThumbnailDiskFence.directory(context,side==GALLERY_QUICK_SIDE)
+        else File(context.filesDir,"thumbnails")
     return File(directory, "$digest.${if (gallerySquare) "png" else "jpg"}")
 }
 

@@ -37,7 +37,8 @@ internal data class StartupGallery(
 )
 internal fun galleryThumbnailVersion(row:DownloadEntity, fingerprint:String?, physical:String?):String? =
     (fingerprint ?: physical)?.takeIf { it.isNotBlank() }?.let {
-        "${row.id}|${row.sizeBytes}|${row.createdAtEpochMillis}|$it"
+        "gallery-v1:"+PersistentProjectionCache.digest(
+            org.json.JSONArray(listOf(row.id,row.savedUri,row.sizeBytes,row.createdAtEpochMillis,it)).toString())
     }
 
 internal class GalleryStartupCatalog(context:Context) {
@@ -64,7 +65,7 @@ internal class GalleryStartupCatalog(context:Context) {
     suspend fun write(source:LibrarySource,fence:String,rows:List<StartupMedia>,albums:List<StartupAlbum>,
         valid:()->Boolean):Boolean=withContext(Dispatchers.IO) {
         mutex.withLock {
-            if(fence.isBlank()||rows.size>MAX_ROWS||albums.size>MAX_ROWS||!valid())return@withLock false
+            if(fence.isBlank()||rows.size>MAX_ROWS||albums.size>MAX_ALBUMS||!valid())return@withLock false
             try {
                 require(rows.mapTo(HashSet()){it.id}.size==rows.size && albums.mapTo(HashSet()){it.key}.size==albums.size)
                 require(rows.all{it.id.isNotBlank()&&it.uri.isNotBlank()&&it.type!=MediaType.AUDIO})
@@ -76,9 +77,24 @@ internal class GalleryStartupCatalog(context:Context) {
                     // matches; the final canonical merge may have finished later.
                     db.beginTransaction()
                     try {
-                        db.delete("media","source=?",arrayOf(name))
-                        db.delete("albums","source=?",arrayOf(name))
+                        // Reconcile rather than rebuilding the durable database
+                        // on every MediaStore notification. Only changed rows or
+                        // positions are written, and disappeared IDs are removed.
+                        val incoming=rows.withIndex().associateBy{it.value.id}
+                        val unchanged=HashSet<String>()
+                        val removed=ArrayList<String>()
+                        db.rawQuery("SELECT pos,id,uri,name,kind,bytes,created,folder,bucket,favorite,version,physical FROM media WHERE source=?",arrayOf(name)).use { cursor ->
+                            while(cursor.moveToNext()){
+                                currentCoroutineContext().ensureActive()
+                                val old=requireNotNull(cursor.media(1))
+                                val next=incoming[old.id]
+                                if(next==null)removed.add(old.id)
+                                else if(next.index==cursor.getInt(0)&&next.value==old)unchanged.add(old.id)
+                            }
+                        }
+                        removed.forEach{db.delete("media","source=? AND id=?",arrayOf(name,it))}
                         for((pos,row) in rows.withIndex()) {
+                            if(row.id in unchanged)continue
                             currentCoroutineContext().ensureActive()
                             val values=ContentValues().apply {
                                 put("source",name);put("id",row.id);put("pos",pos);put("uri",row.uri)
@@ -86,14 +102,27 @@ internal class GalleryStartupCatalog(context:Context) {
                                 put("folder",row.folder);put("bucket",row.bucket);put("favorite",if(row.favorite)1 else 0)
                                 put("version",row.version);put("physical",row.physical)
                             }
-                            db.insertOrThrow("media",null,values)
+                            check(db.insertWithOnConflict("media",null,values,SQLiteDatabase.CONFLICT_REPLACE)!=-1L)
                         }
+                        val wantedAlbums=albums.withIndex().associateBy{it.value.key}
+                        val unchangedAlbums=HashSet<String>()
+                        val removedAlbums=ArrayList<String>()
+                        db.rawQuery("SELECT pos,album_key,name,origin,count,cover_id FROM albums WHERE source=?",arrayOf(name)).use { cursor ->
+                            while(cursor.moveToNext()){
+                                val old=StartupAlbum(cursor.getString(1),cursor.getString(2),cursor.getString(3),cursor.getInt(4),cursor.getString(5))
+                                val next=wantedAlbums[old.key]
+                                if(next==null)removedAlbums.add(old.key)
+                                else if(next.index==cursor.getInt(0)&&next.value==old)unchangedAlbums.add(old.key)
+                            }
+                        }
+                        removedAlbums.forEach{db.delete("albums","source=? AND album_key=?",arrayOf(name,it))}
                         for((pos,album) in albums.withIndex()) {
+                            if(album.key in unchangedAlbums)continue
                             currentCoroutineContext().ensureActive()
-                            db.insertOrThrow("albums",null,ContentValues().apply {
+                            check(db.insertWithOnConflict("albums",null,ContentValues().apply {
                                 put("source",name);put("album_key",album.key);put("pos",pos)
                                 put("name",album.name);put("origin",album.origin);put("count",album.count);put("cover_id",album.coverId)
-                            })
+                            },SQLiteDatabase.CONFLICT_REPLACE)!=-1L)
                         }
                         db.insertWithOnConflict("generations",null,ContentValues().apply{
                             put("source",name);put("fence",fence);put("total",rows.size)
@@ -136,7 +165,7 @@ internal class GalleryStartupCatalog(context:Context) {
                     val albums=ArrayList<StartupAlbumView>()
                     db.rawQuery("SELECT a.album_key,a.name,a.origin,a.count,a.cover_id,$columns FROM albums a LEFT JOIN media m ON m.source=a.source AND m.id=a.cover_id WHERE a.source=? ORDER BY a.pos",arrayOf(name)).use{
                         while(it.moveToNext()){
-                            require(albums.size<MAX_ROWS)
+                            require(albums.size<MAX_ALBUMS)
                             val album=StartupAlbum(it.getString(0),it.getString(1),it.getString(2),it.getInt(3),it.getString(4))
                             val cover=it.media(5)
                             require(album.count in 0..total&&(album.coverId==null||album.coverId==cover?.id))
@@ -164,6 +193,7 @@ internal class GalleryStartupCatalog(context:Context) {
 
     companion object {
         private const val MAX_ROWS=100_000
+        private const val MAX_ALBUMS=4096
         private const val PAGE=36
         private val mutex=Mutex()
         internal fun isCameraAlbum(key:String,name:String):Boolean =

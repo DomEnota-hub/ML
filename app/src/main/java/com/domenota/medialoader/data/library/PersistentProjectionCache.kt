@@ -58,6 +58,7 @@ internal class PersistentProjectionCache(context: Context, namespace: String) {
         suspend fun clearAll(context: Context) = withContext(Dispatchers.IO) {
             mutex.withLock { check(File(context.noBackupFilesDir,"projections-v1").deleteRecursively()) { "Unable to revoke derived projection cache" } }
             GalleryStartupCatalog.clear(context)
+            GalleryThumbnailDiskFence.clear(context)
         }
         fun digest(value: String): String = hex(MessageDigest.getInstance("SHA-256")
             .digest(value.toByteArray(Charsets.UTF_8)))
