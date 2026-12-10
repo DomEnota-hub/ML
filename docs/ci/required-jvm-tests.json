@@ -5738,6 +5738,10 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.data.library.PhoneScanCheckpointPolicyTest#visualScanPublishesOnlyTheFirstPageRegardlessOfScanDuration": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.data.library.PlaylistRepositoryTest#concurrentMutationsPreserveAllMemberships": {
     "skipped": false,
     "failed": false

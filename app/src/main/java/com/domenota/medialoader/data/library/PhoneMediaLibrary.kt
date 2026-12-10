@@ -82,7 +82,9 @@ class PhoneMediaLibrary(context: Context) {
         }
         val scannedAccess = mutableMapOf<MediaType, Int>()
         val completedRows = mutableListOf<DownloadEntity>()
-        val progressPolicy = PhoneScanProgressPolicy()
+        // Each visual progress snapshot starts downstream catalog work. The
+        // first page can arrive early, and the next snapshot is the final one.
+        val progressPolicy = PhoneScanProgressPolicy(firstPageOnly = mode == AppMode.GALLERY)
         val items = types.flatMap { type ->
             coroutineContext.ensureActive()
             val access = accessLevel(type)
@@ -173,9 +175,8 @@ class PhoneMediaLibrary(context: Context) {
                             progressPolicy.shouldPublish(completedRows.size + rows.size, now) &&
                             scannedAccess.all { (kind, level) -> accessLevel(kind) >= level }
                         ) {
-                            // First page appears promptly. Later immutable copies of the
-                            // full intermediate catalog are bounded by rows AND elapsed
-                            // time, instead of forcing UI/projections every second.
+                            // First page appears promptly. Audio retains throttled
+                            // intermediate snapshots.
                             flushIdentities()
                             if(!scannedAccess.all { (kind, level) -> accessLevel(kind) >= level })
                                 throw SecurityException("MediaStore access changed during identity validation")

@@ -44,6 +44,14 @@ class PhoneScanCheckpointPolicyTest {
         assertTrue("Keep visible progress during a long scan", emissions >= 12)
     }
 
+    @Test fun visualScanPublishesOnlyTheFirstPageRegardlessOfScanDuration() {
+        val policy = PhoneScanProgressPolicy(firstPageOnly = true)
+        val published = (1..11_917).filter { rows ->
+            policy.shouldPublish(rows, rows.toLong() * 5)
+        }
+        assertEquals(listOf(64), published)
+    }
+
     @Test fun permissionsStayCheckedByCallerAndProgressHasNoHiddenFinalState() {
         val policy = PhoneScanProgressPolicy(firstPageSize = 2, minRowsSincePublication = 3, minIntervalMs = 0)
         assertTrue(policy.shouldPublish(2, 0))

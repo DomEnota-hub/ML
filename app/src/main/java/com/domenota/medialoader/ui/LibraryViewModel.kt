@@ -1560,7 +1560,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                 val scanTiming=com.domenota.medialoader.core.logging.DetailedPerformance.begin()
                 val recoveryTiming=if (scanReason == PhoneScanReason.RECOVERY)
                     com.domenota.medialoader.core.logging.DetailedPerformance.begin() else Long.MIN_VALUE
-                val cacheCheckpoint = PhoneScanCheckpointPolicy()
+                val audioCacheCheckpoint = if (mode == AppMode.MUSIC) PhoneScanCheckpointPolicy() else null
                 com.domenota.medialoader.core.logging.AppLog.i("Library", "Phone scan started · owner=phone · mode=$mode · reason=$scanReason · generation=$scanGeneration · accessEpoch=$accessEpoch · retained=${previous?.items?.size ?: 0}")
                 val progress: (suspend (PhoneMediaSnapshot) -> Unit)? = if (blocking && !partial) { { partialSnapshot ->
                     if (blocking && !partial && stillAllowed() && (!bootstrapDuringTransfer || !state.value.loaded)) {
@@ -1568,11 +1568,9 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                         state.value = PhoneLibraryState(items = partialSnapshot.items, identities = partialSnapshot.identities,
                             fingerprints = partialSnapshot.fingerprints, loaded = true, loading = true,
                             revision = ++revision, requiresValidation = !retainAdmittedIndex, accessEpoch = accessEpoch)
-                        // A large library can publish progress every second; serializing
-                        // 11k+ entries to JSON on *every* update stalls the cursor.
-                        // Keep first-page recovery, then bounded checkpoints; the final
-                        // validated snapshot is persisted after the scan.
-                        if (!bootstrapDuringTransfer && cacheCheckpoint.shouldSave(partialSnapshot.items.size)) {
+                        // Gallery persists the validated snapshot below. Audio
+                        // keeps its existing restart checkpoints.
+                        if (!bootstrapDuringTransfer && audioCacheCheckpoint?.shouldSave(partialSnapshot.items.size) == true) {
                             try { phoneCache.write(mode, accessKey, privacy,
                                 PhoneStoreStamp(stamp.versions, null), partialSnapshot, complete = false) }
                             catch (e: CancellationException) { throw e }

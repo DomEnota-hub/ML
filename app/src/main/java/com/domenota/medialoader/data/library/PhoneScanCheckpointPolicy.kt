@@ -37,6 +37,7 @@ internal class PhoneScanProgressPolicy(
     private val firstPageSize: Int = 64,
     private val minRowsSincePublication: Int = 512,
     private val minIntervalMs: Long = 3_000L,
+    private val firstPageOnly: Boolean = false,
 ) {
     init { require(firstPageSize > 0 && minRowsSincePublication > 0 && minIntervalMs >= 0) }
     private var lastRows = 0
@@ -45,7 +46,7 @@ internal class PhoneScanProgressPolicy(
     fun shouldPublish(rows: Int, nowMs: Long): Boolean {
         if (rows < firstPageSize) return false
         if (lastRows != 0 &&
-            (rows - lastRows < minRowsSincePublication || nowMs - lastAtMs < minIntervalMs)
+            (firstPageOnly || rows - lastRows < minRowsSincePublication || nowMs - lastAtMs < minIntervalMs)
         ) return false
         lastRows = rows
         lastAtMs = nowMs
