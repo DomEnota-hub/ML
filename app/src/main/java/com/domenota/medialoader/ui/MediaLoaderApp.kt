@@ -329,6 +329,9 @@ fun MediaLoaderApp(
     val phoneGallery by libraryModel.gallery.collectAsStateWithLifecycle()
     val phoneMusic by libraryModel.music.collectAsStateWithLifecycle()
     val libraryIndex by libraryModel.index.collectAsStateWithLifecycle()
+    val visualQueries by libraryModel.visualCatalog.collectAsStateWithLifecycle()
+    val visualCatalog = visualQueries.index
+    val libraryPrivateKeys by libraryModel.privateKeys.collectAsStateWithLifecycle()
     val visibilityGuard by libraryModel.visibilityGuard.collectAsStateWithLifecycle()
     val nomediaRegistry = remember(mediaRepository) { mediaRepository.nomediaFolders }
     val nomediaSnapshot by nomediaRegistry.snapshot.collectAsStateWithLifecycle()
@@ -556,15 +559,13 @@ fun MediaLoaderApp(
 
     val visibilityReady = visibilityGuard != null && visibilityGuard?.policy?.unknownPending == false
     val visibilityFolders = visibilityGuard?.policy?.excludedFolders.orEmpty()
-    val folderRefs = if (visibilityReady && libraryIndex.visibility == visibilityGuard && FolderVisibilityStorageAccess.granted())
-        libraryIndex.hiddenRefs else emptyList()
+    val folderRefs = rememberScopedLibraryRefs(visibilityGuard, libraryPrivateKeys, phoneGallery, libraryIndex, visualCatalog)
     val folderRefsById = remember(folderRefs) { folderRefs.associateBy { it.key } }
     val liveFolderRefs by rememberUpdatedState(folderRefs)
     fun canOpenFolderMedia(row: com.domenota.medialoader.core.database.DownloadEntity, folder: String? = null): Boolean =
         row.isPrivate || (!isSimplyArchived(row) && libraryModel.visibilityGuard.value?.canOpen(row,folder,liveFolderRefs) == true)
 
     val libraryAudioState by libraryModel.audioPreview.state.collectAsStateWithLifecycle()
-    val libraryPrivateKeys by libraryModel.privateKeys.collectAsStateWithLifecycle()
     val visibilityBlocked=remember(visibilityGuard){visibilityGuard?.blockedKeys().orEmpty()}
     // The IO-built index may briefly lag a *visibility-only* receipt update.
     // Re-check previously admitted refs against the current fail-closed guard
@@ -578,6 +579,13 @@ fun MediaLoaderApp(
     val publicProjectionGuard=remember(libraryPrivateKeys,visibilityGuard,visibilityBlocked,archiveBlocked,simpleArchiveLoaded) {
         libraryPrivateKeys?.takeIf { visibilityReady && simpleArchiveLoaded }?.plus(visibilityBlocked)?.plus(archiveBlocked)
     }
+    val visualState = rememberGalleryVisualState(visualCatalog, visibilityGuard, libraryPrivateKeys,
+        phoneGallery, archiveSession, publicProjectionGuard)
+    val visualPublicRefs = visualState.refs
+    val visualDisplay = visualState.display
+    val visualAccess = visualState.access
+    val visualGuard = visualState.guard
+    val visualFolderRefs = visualState.scoped
     val publicIndexAllowed = guardedPublicRefs != null
     val publicLibraryRefs = archiveProjection.publicRefs
     val displayInventory = remember(libraryIndex,visibilityGuard,guardedPublicRefs,publicLibraryRefs,simpleArchiveLoaded) {
@@ -628,6 +636,15 @@ fun MediaLoaderApp(
     }
     val libraryRefsByAlias = libraryAliasProjection.value.first
     val liveLibraryRefsByAlias by rememberUpdatedState(libraryRefsByAlias)
+    fun currentVisualRef(id: String, expectedUri: String? = null): LibraryMediaRef? =
+        libraryModel.visualCatalog.value.takeUnless { com.domenota.medialoader.data.storage.HistoricalRecoverySignals.isRunning.value }
+            ?.publicRef(id, libraryModel.privateKeys.value,
+            libraryModel.visibilityGuard.value, libraryModel.gallery.value,
+            libraryModel.galleryAccessEpoch.value, expectedUri)?.takeUnless { isSimplyArchived(it.item) }
+    fun actionRef(id: String): LibraryMediaRef? = currentVisualRef(id) ?: libraryRefsByAlias[id]?.takeIf {
+        it.item.mediaType == MediaType.AUDIO
+    }
+
     val libraryAliases = libraryAliasProjection.value.second
     val organizationReady=visibilityReady&&libraryIndex.visibility==visibilityGuard&&libraryIndex.ready&&libraryPrivateKeys!=null&&libraryAliasProjection.ready
     val organizationUsable=visibilityReady&&libraryIndex.visibility==visibilityGuard&&libraryIndex.ready&&libraryPrivateKeys!=null&&libraryAliasProjection.usable
@@ -655,14 +672,14 @@ fun MediaLoaderApp(
         navController.navigate("collections"){launchSingleTop=true}
     }
     fun addToCollection(ids:List<String>){
-        if(!organizationReady){AppNotice.post(context,"Медиатека ещё загружается");return}
-        val stable=ids.distinct().mapNotNull{libraryRefsByAlias[it]?.key}
+        if(!organizationReady && !ids.all { currentVisualRef(it) != null }){AppNotice.post(context,"Медиатека ещё загружается");return}
+        val stable=ids.distinct().mapNotNull{actionRef(it)?.key}
         if(stable.size!=ids.distinct().size||stable.isEmpty()){AppNotice.post(context,"Часть файлов недоступна");return}
         openCollections(ids=stable)
     }
     fun openPassport(id:String){
-        val ref=libraryRefsByAlias[id]
-        if(!organizationReady||ref==null||ref.item.isPrivate||ref.item.hidden){AppNotice.post(context,"Файл недоступен");return}
+        val ref=actionRef(id)
+        if((!organizationReady && currentVisualRef(id) == null)||ref==null||ref.item.isPrivate||ref.item.hidden){AppNotice.post(context,"Файл недоступен");return}
         navController.navigate("media-passport/"+android.net.Uri.encode(ref.key))
     }
     fun openOrganizationLink(raw:String){
@@ -943,7 +960,9 @@ fun MediaLoaderApp(
                 val restored=restoreBeforeAction(listOf(row.id))
                 val current=restored[row.id]?:row
                 if(restored.isNotEmpty() && current.id.startsWith("phone:")) {
-                    check(withTimeoutOrNull(8000L){libraryModel.index.first { index -> index.refs.any { it.key==current.id && it.item.savedUri==current.savedUri } }}!=null) { "Обновление медиатеки ещё не завершено" }
+                    check(if (current.mediaType != MediaType.AUDIO)
+                        withTimeoutOrNull(8000L){libraryModel.visualCatalog.first { query -> query.index.refs.any { it.key==current.id && it.item.savedUri==current.savedUri } }}!=null
+                    else withTimeoutOrNull(8000L){libraryModel.index.first { index -> index.refs.any { it.key==current.id && it.item.savedUri==current.savedUri } }}!=null) { "Обновление медиатеки ещё не завершено" }
                 }
                 if(!EditorOpenRequestPolicy.canCommit(origin?.id,navController.currentBackStackEntry?.id)){
                     if(isVideo)AppLog.i("VideoEditorNav","EDITOR_OPEN_IGNORED reason=stale_origin operation=$operation")
@@ -1029,27 +1048,6 @@ fun MediaLoaderApp(
         (catalogAssignments + externalAssignments).distinctBy { it.downloadId }
     }
     val libraryCatalogAssignments = catalogAssignmentProjection.value
-    val visualCatalog by libraryModel.visualCatalog.collectAsStateWithLifecycle()
-    val guardedVisualRefs = remember(visualCatalog, visibilityGuard, libraryPrivateKeys, phoneGallery) {
-        guardedRetainedIndexRefs(visualCatalog, visibilityGuard, libraryPrivateKeys,
-            phoneGallery, PhoneLibraryState(), allowUnaffectedKinds = true)
-    }
-    val visualPublicRefs = remember(guardedVisualRefs, archivedRecords, simpleArchiveLoaded) {
-        if (!simpleArchiveLoaded) emptyList() else guardedVisualRefs.orEmpty().filterNot { isSimplyArchived(it.item) }
-    }
-    val visualDisplay = remember(visualCatalog, visualPublicRefs, visibilityGuard, simpleArchiveLoaded) {
-        when {
-            guardedVisualRefs == null || !simpleArchiveLoaded -> LibraryDisplayInventory.EMPTY
-            archivedRecords.isEmpty() && visualCatalog.visibility == visibilityGuard && guardedVisualRefs === visualCatalog.refs -> visualCatalog.display
-            else -> LibraryDisplayInventory.build(visualPublicRefs, visibilityGuard?.external.orEmpty())
-        }
-    }
-    val visualAccess = visibilityGuard.takeIf { guardedVisualRefs != null && simpleArchiveLoaded }
-    val visualGuard = remember(libraryPrivateKeys, visualAccess, publicProjectionGuard) {
-        publicProjectionGuard?.takeIf { visualAccess != null }
-    }
-    val visualFolderRefs = if (visualAccess != null && visualCatalog.visibility == visibilityGuard && FolderVisibilityStorageAccess.granted())
-        visualCatalog.hiddenRefs else emptyList()
     val galleryItems = if (gallerySource == LibrarySource.APP) visualDisplay.appVisual
         else if (phoneGallery.loaded) visualDisplay.visual else emptyList()
     val galleryRead = rememberGalleryReadModel(
@@ -1071,7 +1069,7 @@ fun MediaLoaderApp(
             .toSet()
     }
     val setLibraryFavorite: suspend (String, Boolean) -> Unit = { id, favorite ->
-        val ref = folderRefsById[id] ?: libraryRefsByAlias[id] ?: currentLibraryAudioId?.takeIf { id == libraryAudioState.currentId }?.let(libraryRefsByAlias::get)
+        val ref = folderRefsById[id] ?: actionRef(id) ?: currentLibraryAudioId?.takeIf { id == libraryAudioState.currentId }?.let(libraryRefsByAlias::get)
         requireNotNull(ref) { "Файл недоступен" }
         if (ref.appDownloadId != null) {
             libraryModel.externalCatalog.setExistingFavorite(ref, favorite)
@@ -1084,7 +1082,7 @@ fun MediaLoaderApp(
             !FolderVisibilityManager.hasPendingJournal(context)) {
             "Сначала необходимо завершить или проверить незаконченный перенос папки"
         }
-        val ref = folderRefsById[id] ?: publicLibraryRefs.firstOrNull { it.key == id || id in it.aliases }
+        val ref = folderRefsById[id] ?: actionRef(id)
             ?: mediaRepository.downloadById(id)?.takeIf { canOpenFolderMedia(it) && !it.isPrivate && !it.hidden && it.state==DownloadState.COMPLETED }
                 ?.let { LibraryMediaRef(it.id,emptySet(),it,it.id) }
         requireNotNull(ref) { "Файл недоступен" }
@@ -1837,7 +1835,8 @@ fun MediaLoaderApp(
         // index can still be preparing. Prefer that exact visual history row.
         val directVisual = downloads.firstOrNull { it.id == id && it.mediaType != MediaType.AUDIO && canOpenFolderMedia(it,explicitFolder) }
         val explicitRef = folderRefsById[id]?.takeIf { explicitFolder != null && canOpenFolderMedia(it.item,explicitFolder) }
-        (explicitRef?.item ?: directVisual ?: accessibleDownloads.firstOrNull { it.id == id } ?: libraryRefsByAlias[id]?.item
+        (explicitRef?.item ?: directVisual ?: currentVisualRef(id)?.item ?: accessibleDownloads.firstOrNull { it.id == id && (it.mediaType == MediaType.AUDIO || it.isPrivate) }
+            ?: libraryRefsByAlias[id]?.item?.takeIf { it.mediaType == MediaType.AUDIO }
             ?: currentLibraryAudioId?.takeIf { id == libraryAudioState.currentId }?.let { libraryRefsByAlias[it]?.item })?.takeIf { canOpenFolderMedia(it,explicitFolder) &&
                 (handoff == null || (!it.isPrivate && !it.hidden && it.mediaType == MediaType.VIDEO &&
                     handoff.matches(it.id, it.savedUri))) }?.let { item ->
@@ -1961,7 +1960,7 @@ fun MediaLoaderApp(
     val openDownload: (String) -> Unit = { openDownloadWithQueue(it, emptyList()) }
     fun shareScopedFile(id:String,folder:String?=null) {
         val explicit=folder?.let { scope -> folderRefsById[id]?.takeIf { libraryModel.visibilityGuard.value?.explicitFolder(it)==scope } }
-        val item=explicit?.item ?: publicLibraryRows.firstOrNull { it.id==id && !it.isPrivate }
+        val item=explicit?.item ?: currentVisualRef(id)?.item ?: publicLibraryRows.firstOrNull { it.id==id && !it.isPrivate && it.mediaType == MediaType.AUDIO }
             ?: downloads.firstOrNull { it.id==id && canOpenFolderMedia(it) }
         if(item!=null) fileActionScope.launch {
             if(libraryModel.verifyVisibilityOpen(item,folder)) shareSavedFile(context,item)
@@ -1972,7 +1971,7 @@ fun MediaLoaderApp(
         val folder=origin?.takeIf{it.startsWith("folder:")}?.removePrefix("folder:")
         val unique=ids.distinct()
         val refs=unique.mapNotNull{id->
-            (folderRefsById[id]?.takeIf{folder!=null} ?: libraryRefsByAlias[id])
+            (folderRefsById[id]?.takeIf{folder!=null} ?: actionRef(id))
                 ?.takeIf{!it.item.isPrivate && !it.item.hidden && canOpenFolderMedia(it.item,folder)}
         }
         if(refs.size!=unique.size || refs.isEmpty()) {AppNotice.post(context,"Часть выбранных файлов недоступна");return}
@@ -2028,7 +2027,9 @@ fun MediaLoaderApp(
             pendingTrashOnly = false
             val appById = accessibleDownloads.associateBy { it.id }
             pendingDeleteRecords = ArrayList(ids.distinct().mapNotNull { id ->
-                val row=restored[id] ?: libraryRefsByAlias[id]?.item ?: appById[id]
+                val row=restored[id] ?: actionRef(id)?.item ?: appById[id]?.takeIf { candidate ->
+                    candidate.mediaType == MediaType.AUDIO || downloads.any { it.id == candidate.id && it.savedUri == candidate.savedUri }
+                }
                 row?.takeUnless { it.isPrivate || it.hidden || (restored[id]==null && !canOpenFolderMedia(it)) }
                     ?.let { listOf(id,it.savedUri.orEmpty()) }
             }.flatten())
@@ -2075,10 +2076,10 @@ fun MediaLoaderApp(
             }
             return@request
         }
-        val resolved = ids.distinct().mapNotNull { libraryRefsByAlias[it] }.distinctBy { it.item.savedUri }
+        val resolved = ids.distinct().mapNotNull { currentVisualRef(it) }.distinctBy { it.item.savedUri }
         val expectedAliases = resolved.flatMap { it.aliases + it.key + listOfNotNull(it.appDownloadId) }.toSet()
         val members = albumMemberIds(folderId)
-        if (!libraryIndex.ready || !libraryAliasProjection.ready || libraryPrivateKeys == null ||
+        if (!galleryRead.complete || visualAccess == null || libraryPrivateKeys == null ||
             resolved.isEmpty() || resolved.size != ids.distinct().size || members.isEmpty() ||
             !expectedAliases.containsAll(members) || resolved.any { row ->
                 row.item.savedUri.isNullOrBlank() || row.item.hidden || row.item.isPrivate ||
@@ -2089,9 +2090,9 @@ fun MediaLoaderApp(
         } else albumTrash = com.domenota.medialoader.ui.components.AlbumTrashRequest(folderId,resolved,members)
     }
     val requestDeviceAlbumTrash: (String,List<String>) -> Unit = { bucket, ids ->
-        val resolved = ids.distinct().mapNotNull(libraryRefsByAlias::get).distinctBy { it.item.savedUri }
-        val members = publicLibraryRefs.filter { it.deviceAlbumId == bucket }.map { it.key }.toSet()
-        if (!libraryIndex.ready || !libraryAliasProjection.ready || libraryPrivateKeys == null ||
+        val resolved = ids.distinct().mapNotNull { currentVisualRef(it) }.distinctBy { it.item.savedUri }
+        val members = visualPublicRefs.filter { it.deviceAlbumId == bucket }.map { it.key }.toSet()
+        if (!galleryRead.complete || visualAccess == null || libraryPrivateKeys == null ||
             !com.domenota.medialoader.ui.screens.gallery.PhysicalAlbumPolicy.fullAccess(context) ||
             members.isEmpty() || resolved.map { it.key }.toSet() != members || resolved.size != ids.distinct().size ||
             resolved.any { it.item.savedUri.isNullOrBlank() || it.item.hidden || it.item.isPrivate ||
@@ -2100,10 +2101,17 @@ fun MediaLoaderApp(
         } else albumTrash = com.domenota.medialoader.ui.components.AlbumTrashRequest(bucket,resolved,members,physical = true)
     }
     albumTrash?.let { request ->
+        val currentRefs = remember(request, visualQueries, libraryPrivateKeys, visibilityGuard, phoneGallery, galleryAccessEpoch, archivedRecords) {
+            request.rows.mapNotNull { original ->
+                visualQueries.publicRef(original.key, libraryPrivateKeys, visibilityGuard,
+                    phoneGallery, galleryAccessEpoch, original.item.savedUri)
+                    ?.takeUnless { isSimplyArchived(it.item) }?.let { it.key to it }
+            }.toMap()
+        }
         com.domenota.medialoader.ui.components.AlbumTrashHost(
-            request, refs = libraryRefsByAlias,
+            request, refs = currentRefs,
             currentMembers = {
-                if (request.physical) publicLibraryRefs.filter { it.deviceAlbumId == request.folderId }.map { it.key }.toSet()
+                if (request.physical) visualPublicRefs.filter { it.deviceAlbumId == request.folderId }.map { it.key }.toSet()
                 else viewModel.albumMemberIds(request.folderId) + libraryModel.externalCatalog.albumMemberIds(request.folderId)
             },
             onAppTrash = viewModel::trashVerifiedAlbumMedia,
@@ -2437,7 +2445,8 @@ fun MediaLoaderApp(
                     startup = galleryRead.startup,
                     thumbnailVersion = { row ->
                         val uri = row.savedUri
-                        val ref = libraryRefsByAlias[row.id]?.takeIf { it.item.savedUri == uri }
+                        val ref = visualQueries.publicRef(row.id, libraryPrivateKeys, visibilityGuard,
+                            phoneGallery, galleryAccessEpoch, uri)
                         val fingerprint = uri?.let { phoneGallery.fingerprints[it] }
                         val stat = ref?.aliases?.singleOrNull { it.startsWith("file-stat:") }
                         com.domenota.medialoader.data.library.galleryThumbnailVersion(row, fingerprint, stat)
@@ -2670,7 +2679,10 @@ fun MediaLoaderApp(
                 }
             },
             LibraryRouteContent(FAVORITES_ROUTE) {
-                val ready=publicIndexAllowed && catalogAssignmentProjection.usable &&
+                val favoriteRefs = remember(visualPublicRefs, publicLibraryRefs) {
+                    visualPublicRefs + publicLibraryRefs.filter { it.item.mediaType == MediaType.AUDIO }
+                }
+                val ready=(visualAccess != null || publicIndexAllowed) &&
                     libraryPrivateKeys!=null && visibilityReady && simpleArchiveLoaded
                 val allowedPhoneTypes=MediaType.entries.filter{type->
                     PhoneMediaLibrary.canRead(type,Build.VERSION.SDK_INT){
@@ -2682,32 +2694,37 @@ fun MediaLoaderApp(
                 }
                 val favorites=com.domenota.medialoader.ui.components.addressedLibraryProjection(
                     emptyList<com.domenota.medialoader.core.database.DownloadEntity>(),favoriteGuard,
-                    publicLibraryRefs,libraryCatalogAssignments,organizationHidden,serial=true,
+                    favoriteRefs,catalogAssignments,catalogFolders,externalByAlias,visibilityGuard,organizationHidden,serial=true,
                     revalidateRetained={previous->
                         val safeRefs=previous.mapNotNull{row->
-                            libraryRefsByAlias[row.id]?.takeIf{ref->
-                                ref.item.savedUri==row.savedUri&&retainedPublicRow(row)&&
+                            (if (row.mediaType == MediaType.AUDIO) libraryRefsByAlias[row.id]
+                                else visualQueries.publicRef(row.id, libraryPrivateKeys, visibilityGuard,
+                                    phoneGallery, galleryAccessEpoch, row.savedUri))?.takeIf{ref->
+                                ref.item.savedUri==row.savedUri && !isSimplyArchived(row) &&
+                                    (row.mediaType != MediaType.AUDIO || retainedPublicRow(row)) &&
                                     (ref.appDownloadId!=null||row.mediaType in allowedPhoneTypes)
                             }
                         }
                         // A retained projection may only shrink. In particular
                         // an unfavorite must disappear before the new worker pass.
                         val safeRows=com.domenota.medialoader.ui.navigation.publicFavoriteRows(
-                            safeRefs,libraryCatalogAssignments,collectionBlocked,organizationHidden)
+                            safeRefs,catalogAssignmentsForRefs(safeRefs, catalogAssignments, catalogFolders, externalByAlias, visibilityGuard),
+                            collectionBlocked,organizationHidden)
                         if(safeRows==previous) previous else safeRows
                     }
                 ){
                     com.domenota.medialoader.ui.navigation.publicFavoriteRows(
-                        publicLibraryRefs.filter{it.appDownloadId!=null||it.item.mediaType in allowedPhoneTypes},
-                        libraryCatalogAssignments,collectionBlocked,organizationHidden)
+                        favoriteRefs.filter{it.appDownloadId!=null||it.item.mediaType in allowedPhoneTypes},
+                        catalogAssignmentsForRefs(favoriteRefs, catalogAssignments, catalogFolders, externalByAlias, visibilityGuard),
+                        collectionBlocked,organizationHidden)
                 }
                 val favoriteById=remember(favorites.value){favorites.value.associateBy{it.id}}
                 fun currentFavorite(id:String):LibraryMediaRef?{
                     val row=favoriteById[id]?:return null
-                    val ref=libraryRefsByAlias[id]?.takeIf{it.item.savedUri==row.savedUri}?:return null
+                    val ref=actionRef(id)?.takeIf{it.item.savedUri==row.savedUri}?:return null
                     val keys=libraryModel.privateKeys.value?:return null
                     if(collectionRefBlocked(ref,keys)||collectionRefBlocked(ref,currentBlocked)||
-                        !canOpenFolderMedia(ref.item)||!retainedPublicRow(ref.item)||
+                        !canOpenFolderMedia(ref.item)||(row.mediaType == MediaType.AUDIO && !retainedPublicRow(ref.item))||
                         !DuplicatePrivacyGuard.accepts(context,collectionPrivacyGeneration,ref.appDownloadId?:ref.key,ref.aliases))return null
                     if(ref.appDownloadId==null&&!PhoneMediaLibrary.canRead(row.mediaType,Build.VERSION.SDK_INT){
                         ContextCompat.checkSelfPermission(context,it)==PackageManager.PERMISSION_GRANTED
@@ -2845,24 +2862,30 @@ fun MediaLoaderApp(
                     }},confirmButton={TextButton({playlistTarget=null}){Text("Закрыть")}})}
             },
             LibraryRouteContent("media-passport/{mediaId}"){entry->
-                val ref=entry.arguments?.getString("mediaId")?.let{if(organizationReady)libraryRefsByAlias[it] else null}
+                val ref=entry.arguments?.getString("mediaId")?.let{visualQueries.publicRef(it, libraryPrivateKeys,
+                    visibilityGuard, phoneGallery, galleryAccessEpoch) ?: if(organizationReady)libraryRefsByAlias[it]?.takeIf { it.item.mediaType == MediaType.AUDIO } else null}
                 val ops by remember(ref?.appDownloadId){organization.operations(ref?.appDownloadId.orEmpty())}.collectAsStateWithLifecycle(initialValue=emptyList())
                 val names=ref?.let{r->
                     val ids=r.aliases+r.key
-                    val folders=libraryCatalogAssignments.filter{it.downloadId in ids}.mapNotNull{a->catalogFolders.firstOrNull{it.id==a.folderId}?.name}
+                    val assignments=if(r.item.mediaType == MediaType.AUDIO)libraryCatalogAssignments else visualQueries.assignments
+                    val folders=assignments.filter{it.downloadId in ids}.mapNotNull{a->catalogFolders.firstOrNull{it.id==a.folderId}?.name}
                     (folders+listOfNotNull(r.deviceAlbumName)).distinct()
                 }.orEmpty()
                 val playlistNames=ref?.let{r->playlists.filter{p->p.trackIds.any{it==r.key||it in r.aliases}}.map{it.name}}.orEmpty()
-                MediaPassportScreen(ref?.takeIf{candidate->organizationRefs.any{it.key==candidate.key}},organizationRefs,collections,ops,names,playlistNames,
+                val passportRefs=remember(organizationRefs,ref){
+                    if(ref != null && organizationRefs.none{it.key==ref.key}) organizationRefs + ref else organizationRefs
+                }
+                MediaPassportScreen(ref,passportRefs,collections,ops,names,playlistNames,
                     {navController.popBackStack()},openDownloadWithQueue,::openOrganizationLink,{openCollections(it)},notes=passportNotes)
             },
             LibraryRouteContent("batch-photo-editor") {
                 val coordinator=remember(context){com.domenota.medialoader.data.editor.EditorExportCoordinator.get(context)}
                 val batch by coordinator.batch.collectAsStateWithLifecycle()
-                val rows=batchPhotoIds.mapNotNull{libraryRefsByAlias[it]?.item}.distinctBy{it.savedUri}
+                val rows=batchPhotoIds.mapNotNull{visualQueries.publicRef(it, libraryPrivateKeys, visibilityGuard,
+                    phoneGallery, galleryAccessEpoch)?.item}.distinctBy{it.savedUri}
                     .filter{it.mediaType==MediaType.PHOTO&&!it.isPrivate&&!it.hidden&&it.savedUri!=null}
                 com.domenota.medialoader.ui.screens.BatchPhotoEditorScreen(rows,batch,editorExport.exporting,
-                    ready=libraryIndex.ready && rows.size==batchPhotoIds.size,
+                    ready=visualCatalog.ready && rows.size==batchPhotoIds.size,
                     onBack={navController.popBackStack()},
                     onStart=coordinator::startBatchPhotos,onCancel={coordinator.cancel()})
             },
@@ -3393,7 +3416,7 @@ fun MediaLoaderApp(
                         visibilityGuard?.explicitFolder(it) == visibilityScope && canOpenFolderMedia(it.item,visibilityScope)
                     }
                 }
-                val viewerPublicRefs = if (visibilityScope != null) scopedFolderRefs else if (collectionViewer) scopedCatalog?.refs.orEmpty() else publicLibraryRefs
+                val viewerPublicRefs = if (visibilityScope != null) scopedFolderRefs else if (collectionViewer) scopedCatalog?.refs.orEmpty() else if (visualRoute) visualPublicRefs else publicLibraryRefs
                 // Resolve the exact fresh history row without waiting for a whole-phone index.
                 // A scoped collection must never be expanded into raw public history.
                 val selectedHistoryRow = if (visualRoute && !privateViewer && !collectionViewer)
@@ -3438,9 +3461,9 @@ fun MediaLoaderApp(
                     GalleryViewerState.combinePublicCandidates(seed,expanded.filter(::candidateAvailable),
                         selectedHistoryRow,selectedAppVisual,currentGalleryId,candidateBlocks)
                 }
-                val directCurrent = remember(candidateProjection.ready,ordinaryVisual,publicIndexAllowed,viewerPublicRefs,
+                val directCurrent = remember(candidateProjection.ready,ordinaryVisual,visualAccess,viewerPublicRefs,
                     candidateBlocks,currentGalleryId,expectedGalleryUri,fileStatuses,fileStatusUris) {
-                    if (!candidateProjection.ready && ordinaryVisual && publicIndexAllowed)
+                    if (!candidateProjection.ready && ordinaryVisual && visualAccess != null)
                         GalleryViewerState.exactUnifiedCandidate(viewerPublicRefs,candidateBlocks,currentGalleryId,expectedGalleryUri)
                             ?.takeIf(::candidateAvailable) else null
                 }
@@ -3472,8 +3495,8 @@ fun MediaLoaderApp(
                         }
                     } else if (!privateViewer &&
                         ((!collectionViewer && (if (visualRoute)
-                            phoneVisualResolutionPending(currentGalleryId, phoneGallery, libraryIndex,
-                                indexedLibraryProjection.ready, libraryAliasProjection.ready, visualScanActive)
+                            phoneVisualResolutionPending(currentGalleryId, phoneGallery, visualCatalog,
+                                visualCatalog.ready, visualAccess != null, visualScanActive)
                             else awaitingPhone(downloadId))) || (visualRoute &&
                             ((addressGuard != null && !candidateProjection.ready) || (selectedHistoryRow != null && !addressFinished) || libraryPrivateKeys == null || (collectionViewer && scopedCatalog == null && scopeGuard != null && !scopedProjection.ready))))) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -3555,7 +3578,7 @@ fun MediaLoaderApp(
                         if(videoQueuePending) listOf(item) else gridQueue.ifEmpty{if(item.mediaType==MediaType.PHOTO&&photoQueue.isNotEmpty())photoQueue else listOf(item)}
                             .let{rows->if(rows.any{it.id==item.id&&it.savedUri==item.savedUri})rows else listOf(item)+rows.filter{it.id!=item.id}}
                     }
-                    val galleryFavoriteIds=remember(libraryCatalogAssignments){libraryCatalogAssignments.filter{it.isFavorite}.mapTo(mutableSetOf()){it.downloadId}}
+                    val galleryFavoriteIds=remember(visualQueries){visualQueries.assignments.filter{it.isFavorite}.mapTo(mutableSetOf()){it.downloadId}}
                     val viewerFavorites=remember(libraryCatalogAssignments,publicLibraryRefs,currentLibraryAudioId,libraryAudioState.currentId){
                         libraryCatalogAssignments.filter{it.isFavorite}.mapTo(mutableSetOf()){it.downloadId}.also{favorites->
                             val stableIds=favorites.toSet()
@@ -3619,7 +3642,7 @@ fun MediaLoaderApp(
                         onPassport=if(item.isPrivate)null else { selected->openPassport(selected.id) },
                         notes=passportNotes.takeIf { !privateViewer && visibilityScope == null },
                         noteRef={ selected ->
-                            libraryRefsByAlias[selected.id]?.takeIf { ref ->
+                            currentVisualRef(selected.id, selected.savedUri)?.takeIf { ref ->
                                 !privateViewer && visibilityScope == null && !selected.isPrivate && !selected.hidden &&
                                     !ref.item.isPrivate && !ref.item.hidden && ref.item.savedUri == selected.savedUri &&
                                     ref.item.mediaType == selected.mediaType
@@ -3627,13 +3650,13 @@ fun MediaLoaderApp(
                         },
                         onAddCollection=if(item.isPrivate)null else { selected->addToCollection(listOf(selected.id)) },
                         albumLinks = { selected ->
-                            val ref = libraryRefsByAlias[selected.id]
-                            if (selected.isPrivate || ref == null) emptyList() else GalleryLibraryState.albumLinks(ref.item, catalogFolders, libraryCatalogAssignments,
+                            val ref = currentVisualRef(selected.id, selected.savedUri)
+                            if (selected.isPrivate || ref == null) emptyList() else GalleryLibraryState.albumLinks(ref.item, catalogFolders, visualQueries.assignments,
                                 ref.deviceAlbumId?.let { albumId -> mapOf(ref.key to DeviceAlbum(albumId, ref.deviceAlbumName ?: "Без альбома")) }.orEmpty(),
                                 entry.savedStateHandle.get<String>("gallery_origin_album"))
                         },
                         onOpenAlbum = { album, selected ->
-                            val ref = libraryRefsByAlias[selected.id]
+                            val ref = currentVisualRef(selected.id, selected.savedUri)
                             if (!selected.isPrivate && ref != null && !ref.item.isPrivate && !ref.item.hidden) {
                                 galleryAlbumRequest = GalleryAlbumRequest(album,ref.key)
                                 changeAppMode(AppMode.GALLERY)

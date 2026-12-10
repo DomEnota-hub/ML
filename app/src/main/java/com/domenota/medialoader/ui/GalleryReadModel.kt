@@ -108,16 +108,8 @@ internal fun rememberGalleryReadModel(
     // assignment publications must never trigger a second full browse pass.
     val prepareInputs = {
         val rowIds = (galleryPublicItems.map { it.id } + galleryFolderRefs.map { it.item.id }).toHashSet()
-        val validFolders = catalogFolders.mapTo(mutableSetOf()) { it.id }
-        val direct = catalogAssignments.filter { it.downloadId in rowIds }
-        val external = (galleryPublicRefs.filter { it.item.id in rowIds } + galleryFolderRefs).mapNotNull { ref ->
-            (visibilityGuard?.externalEntry(ref) ?: ref.aliases.firstNotNullOfOrNull { galleryExternal[it] }
-                ?.takeIf { it.ref.item.savedUri == ref.item.savedUri })?.let { entry ->
-                CatalogAssignmentEntity(ref.key,
-                    entry.folderId?.takeIf { it in validFolders }, entry.isFavorite)
-            }
-        }
-        val assignments = (direct + external).distinctBy { it.downloadId }
+        val assignments = catalogAssignmentsForRefs(galleryPublicRefs.filter { it.item.id in rowIds } + galleryFolderRefs,
+            catalogAssignments, catalogFolders, galleryExternal, visibilityGuard)
         val items = GalleryBrowseInventory.withScopedItems(galleryPublicItems, galleryFolderRefs,
             assignments, visibilityFolders) { publicProjectionAccess?.explicitFolder(it) }
         items to assignments
@@ -201,3 +193,19 @@ private fun galleryCacheStillAllowed(model: LibraryViewModel, privacy: Set<Strin
         visibility != null && model.visibilityGuard.value == visibility &&
         model.galleryAccessEpoch.value == accessEpoch &&
         !HistoricalRecoverySignals.isRunning.value
+
+/** One assignment policy for browse and directly queried Favorites. */
+internal fun catalogAssignmentsForRefs(refs: List<LibraryMediaRef>, assignments: List<CatalogAssignmentEntity>,
+    folders: List<CatalogFolderEntity>?, external: Map<String, ExternalMediaEntry>,
+    visibility: FolderVisibilityLibraryGuard?): List<CatalogAssignmentEntity> {
+    val rowIds = refs.mapTo(hashSetOf()) { it.item.id }
+    val validFolders = folders?.mapTo(hashSetOf()) { it.id }
+    val direct = assignments.filter { it.downloadId in rowIds }
+    val attached = refs.mapNotNull { ref ->
+        (visibility?.externalEntry(ref) ?: ref.aliases.firstNotNullOfOrNull { external[it] }
+            ?.takeIf { it.ref.item.savedUri == ref.item.savedUri })?.let { entry ->
+            CatalogAssignmentEntity(ref.key, entry.folderId?.takeIf { validFolders == null || it in validFolders }, entry.isFavorite)
+        }
+    }
+    return (direct + attached).distinctBy { it.downloadId }
+}

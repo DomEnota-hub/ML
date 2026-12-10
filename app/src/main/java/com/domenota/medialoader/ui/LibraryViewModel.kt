@@ -1128,9 +1128,9 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                 input.recovering, visibility?.policy?.pendingFolder != null,
                 input.privateKeys != null && visibility != null && !visibility.policy.unknownPending,
                 input.gallery.takeIf { it.loaded }?.bootstrapPhase())
-        }.materializeLibraryReadModel(LibraryIndex()) { (input, visibility) ->
+        }.materializeLibraryReadModel(VisualCatalogQueries()) { (input, visibility) ->
             val (app, pictures, audio, private, _) = input
-            if (private == null || visibility == null || visibility.policy.unknownPending) LibraryIndex()
+            if (private == null || visibility == null || visibility.policy.unknownPending) VisualCatalogQueries()
             else withContext(Dispatchers.IO) {
                 val appRefs = app?.refs.orEmpty()
                 val matches = PhoneLibraryChronology.exactMatches(appRefs.map { it.item })
@@ -1157,11 +1157,11 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                         ref.key in private || ref.aliases.any(private::contains)
                     }.distinctBy { it.key }
                 val complete = app?.visualComplete == true
-                LibraryIndex(true, refs, pictures.revision, 0, complete, private,
+                VisualCatalogQueries(LibraryIndex(true, refs, pictures.revision, 0, complete, private,
                     visibility = visibility, hiddenRefs = hidden, galleryAccessEpoch = pictures.accessEpoch,
-                    visualAppComplete = complete)
+                    visualAppComplete = complete))
             }
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000, replayExpirationMillis = 0), LibraryIndex())
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000, replayExpirationMillis = 0), VisualCatalogQueries())
 
     val index = combine(appReferences, gallery, music, privateKeys,
         HistoricalRecoverySignals.isRunning) { app, pictures, audio, private, recovering ->

@@ -11769,5 +11769,21 @@
   "com.domenota.medialoader.data.library.VisualProviderCatalogTest#addressedDeltaRequiresExactBaselineAndRollsBackRowsCountsAndStamp": {
     "skipped": false,
     "failed": false
+  },
+  "com.domenota.medialoader.ui.VisualCatalogQueriesTest#resolvesVisualAliasesWithoutMixedCatalogAndRequiresExactLocator": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.VisualCatalogQueriesTest#previewIncompleteRevokedAndStaleGenerationsCannotAuthorizeActions": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.VisualCatalogQueriesTest#appVisualNeedsCompletedHistoryAndLiveGuardButNoPhoneScan": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.VisualCatalogQueriesTest#directFavoriteAssignmentsKeepHistoryPrecedenceAndRejectOtherLocators": {
+    "skipped": false,
+    "failed": false
   }
 }
