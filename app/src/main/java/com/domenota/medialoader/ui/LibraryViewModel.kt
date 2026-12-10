@@ -471,8 +471,8 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
 
     private suspend fun clearProviderCache(mode: AppMode) {
         try {
+            phoneCache.clear(mode)
             if (mode == AppMode.GALLERY) GalleryStartupCatalog.clear(getApplication())
-            else phoneCache.clear(mode)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
