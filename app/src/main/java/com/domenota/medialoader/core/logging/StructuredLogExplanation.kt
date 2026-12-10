@@ -56,6 +56,23 @@ internal object StructuredLogExplanation {
     private val modes = mapOf("GALLERY" to "Галерея", "MUSIC" to "Музыка", "DOWNLOADER" to "Загрузки")
     private val scanReasons = mapOf("REQUEST" to "По запросу", "MEDIASTORE_CHANGE" to "Изменение файлов телефона",
         "ACCESS_CHANGED" to "Изменение доступа", "RECOVERY" to "Восстановление каталога")
+    private val startupReasons = mapOf(
+        "PRIVACY_PENDING" to "Ожидается проверка приватности",
+        "VISIBILITY_PENDING" to "Ожидается проверка видимости",
+        "HISTORY_PENDING" to "Ожидается история загрузок",
+        "ARCHIVE_PENDING" to "Ожидается состав Архива",
+        "PRIVATE_MOVE" to "Выполняется перенос в Личное",
+        "RECOVERY" to "Выполняется восстановление",
+        "VISIBILITY_NOT_ELIGIBLE" to "Требуется основной каталог для текущей видимости",
+        "NO_EXACT_SNAPSHOT_OR_REVOKED" to "Нет точного допустимого снимка",
+        "PROOF_CHANGED" to "Условия проверки изменились",
+        "INCOMPLETE_PUBLIC_PAYLOAD" to "Открытый каталог неполон",
+        "ACCESS_OR_PRIVACY" to "Условия доступа или приватности не подтверждены",
+        "STORE_STAMP_UNAVAILABLE" to "Отметка MediaStore недоступна",
+        "CANONICAL_GENERATION_UNVERIFIED" to "Поколение основного каталога не подтверждено",
+        "DURABLE_METADATA_CHANGED" to "Сохранённые метаданные изменились",
+        "PROOF_ERROR" to "Ошибка проверки актуальности"
+    )
     private val phases = mapOf("RUNNING" to "Выполняется", "CANCELLED" to "Сеанс отменён",
         "COMPLETE" to "Завершено", "COMPLETED" to "Завершено", "FAILED" to "Ошибка",
         "WAITING" to "Ожидание", "START" to "Начато", "CACHE" to "Получены данные кеша",
@@ -109,6 +126,14 @@ internal object StructuredLogExplanation {
                 "Phone snapshot unchanged" -> join("Список файлов телефона не изменился", mode())
                 "Phone scan skipped" -> join("Повторное сканирование пропущено", mode(), f.label("reason", scanReasons), if (f["stamp"] == "unchanged") "Отметка изменений прежняя" else null)
                 "Phone scan cancelled" -> join("Сканирование файлов отменено", mode(), f.label("reason", scanReasons))
+                "Gallery startup cache deferred" -> join("Быстрая загрузка галереи отложена", f.label("reason", startupReasons))
+                "Gallery startup cache miss" -> join("Сохранённый каталог галереи не принят", f.label("reason", startupReasons), ms())
+                "Gallery startup cache write skipped" -> join("Сохранение каталога галереи пропущено", f.label("reason", startupReasons))
+                "Gallery startup cache write" -> join("Результат сохранения каталога галереи",
+                    f.bool("committed", "Запись подтверждена", "Запись не подтверждена"),
+                    metric("albums", "Альбомов"), metric("media", "Медиафайлов"))
+                "Gallery startup proof miss" -> join("Не подтверждена актуальность быстрого каталога",
+                    f.bool("write", "При сохранении", "При чтении"), f.label("reason", startupReasons), ms())
                 "Gallery startup cache ready" -> join("Восстановлен сохранённый каталог галереи",
                     f.label("source", mapOf("APP" to "Файлы приложения", "PHONE" to "Файлы телефона")),
                     metric("albums", "Альбомов"), metric("media", "Медиафайлов"), ms())
@@ -233,6 +258,11 @@ internal object StructuredLogExplanation {
             }
             "VideoPlayer" -> when (key) {
                 "PLAYER_CREATED" -> "Создан экземпляр видеоплеера."
+                "PLAYER_VIEW_CREATED" -> "Создано представление видеоплеера."
+                "PLAYER_VIEW_RELEASED" -> "Освобождено представление видеоплеера."
+                "PLAYER_VIDEO_SIZE" -> join("Получены размеры видеокадра", metric("width", "Ширина", " пикс."), metric("height", "Высота", " пикс."))
+                "PLAYER_POSITION_DISCONTINUITY" -> join("Изменилась позиция воспроизведения скачком",
+                    metric("oldMs", "Прежняя позиция", " мс"), metric("newMs", "Новая позиция", " мс"))
                 "PLAYER_STATE" -> join("Состояние видеоплеера", f.label("state", mapOf("1" to "Неактивен", "2" to "Буферизация", "3" to "Готов", "4" to "Воспроизведение завершено")), f.bool("playing", "Воспроизводится", "Не воспроизводится"), metric("positionMs", "Позиция", " мс"))
                 "PLAYER_TIMELINE" -> join("Обновлена временная шкала видео", metric("confirmedMs", "Подтверждённая длительность", " мс"))
                 "PLAYER_LIFECYCLE" -> join("Изменилось состояние жизненного цикла видеоплеера", f.label("event", mapOf("ON_START" to "Запуск", "ON_RESUME" to "Возврат", "ON_PAUSE" to "Приостановка", "ON_STOP" to "Остановка", "ON_DESTROY" to "Уничтожение компонента")))

@@ -147,6 +147,16 @@ class StructuredLogExplanationTest {
         assertTrue(startup.contains("Восстановлен сохранённый каталог галереи"))
         assertTrue(startup.contains("Альбомов: 62"));assertTrue(startup.contains("Медиафайлов: 11844"))
         assertFalse(LogDisplay.readable(entry("Library","Gallery startup cache ready · source=private")).contains("private"))
+        val deferred=LogDisplay.readable(entry("Library","Gallery startup cache deferred · source=PHONE · reason=PRIVACY_PENDING"))
+        assertTrue(deferred.contains("Ожидается проверка приватности"))
+        val missed=LogDisplay.readable(entry("Library","Gallery startup cache miss · source=PHONE · reason=private · ms=40"))
+        assertTrue(missed.contains("не принят")); assertTrue(missed.contains("40 мс")); assertFalse(missed.contains("private"))
+        val write=LogDisplay.readable(entry("Library","Gallery startup cache write · committed=false · albums=62 · media=11844"))
+        assertTrue(write.contains("Запись не подтверждена"))
+        val position=LogDisplay.readable(entry("VideoPlayer","PLAYER_POSITION_DISCONTINUITY session=secret reason=1 oldMs=2000 newMs=5000"))
+        assertTrue(position.contains("Прежняя позиция: 2000 мс"));assertTrue(position.contains("Новая позиция: 5000 мс"))
+        assertFalse(position.contains("secret"))
+        assertEquals("Создано представление видеоплеера.",LogDisplay.readable(entry("VideoPlayer","PLAYER_VIEW_CREATED session=private view=1")))
     }
     @Test fun unknownTagsAndDownloadNamesNeverBecomeFalseSuccess() {
         val unknown = entry("FuturePrivateTag", "MP3 stream verified · name=private")

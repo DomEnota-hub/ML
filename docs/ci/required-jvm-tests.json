@@ -5702,6 +5702,10 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.data.library.PhoneMediaLibraryTest#failedCollectionCannotPublishACompleteMeasuredGallery": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.data.library.PhoneMediaTrashTest#cannotRestoreUrisNotInCurrentTrashSnapshot": {
     "skipped": false,
     "failed": false
@@ -10650,6 +10654,10 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.ui.screens.VideoPlayerUiPolicyTest#unknownVideoGeometryCannotOverrideConfirmedContentAspect": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.ui.screens.VideoPreviewFitTest#invalidSizeDoesNotCreateHugeOverlay": {
     "skipped": false,
     "failed": false
@@ -10939,6 +10947,10 @@
     "failed": false
   },
   "com.domenota.medialoader.ui.screens.gallery.GalleryStage5ViewerTest#videoBottomUsesSameSmallerGlyphAndAction": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.screens.gallery.GalleryStage5ViewerTest#stableVideoSlotSurvivesQueueChangesButNotSourceOrEngineChanges": {
     "skipped": false,
     "failed": false
   },
