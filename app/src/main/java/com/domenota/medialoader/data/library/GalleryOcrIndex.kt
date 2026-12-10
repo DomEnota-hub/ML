@@ -121,9 +121,9 @@ internal data class GalleryOcrCandidate(
 
 internal enum class OcrFailureReason { VALIDATION, SOURCE_CHANGED, READ, CHECKPOINT }
 
-/** In-memory retry budget scoped to the live access fence and exact source version.
- * A changed source or explicit retry starts a fresh budget. No private text or URI
- * is stored; the durable successful checkpoints remain in GalleryOcrIndex. */
+/** Retry budget scoped to the live access fence and exact source version.
+ * READ counts may be restored from the guarded OCR index after process restart.
+ * A changed source or explicit retry starts a fresh budget. */
 internal class OcrRetryBudget(private val limit: Int = 2) {
     private data class Failure(val version: String, val attempts: Int, val reason: OcrFailureReason)
     private val failures = mutableMapOf<String, Failure>()
@@ -198,8 +198,10 @@ internal class GalleryOcrIndex(context: Context, name: String = FILE) {
                         while (cursor.moveToNext()) {
                             val key = cursor.getString(0)
                             val candidate = catalog.byKey[key]
-                            if (candidate != null && candidate.version == cursor.getString(1) && candidate.admitted(context, epoch))
-                                { ready += key; if(cursor.getInt(2)!=0)legacy += key } else stale += key
+                            if (candidate != null && candidate.version == cursor.getString(1) && candidate.admitted(context, epoch)) {
+                                ready += key
+                                if(cursor.getInt(2)!=0)legacy += key
+                            } else stale += key
                         }
                     }
                     db.beginTransaction()

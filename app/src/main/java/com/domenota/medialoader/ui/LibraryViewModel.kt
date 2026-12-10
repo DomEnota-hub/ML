@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.runningFold
 import kotlinx.coroutines.sync.Semaphore
@@ -823,7 +824,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
         // last *complete* snapshot and re-check its privacy/visibility under
         // the live guards; never retain an unvalidated partial batch.
         update ?: previous?.takeIf { it.complete }
-    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    }.buffer(0).flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, null)
     }
     private val appAudioReferences = referenceBatches(completedDownloads.map { rows ->
         rows.filter { it.mediaType == com.domenota.medialoader.core.model.MediaType.AUDIO }
