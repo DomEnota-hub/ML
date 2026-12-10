@@ -1702,6 +1702,13 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                     }
                     throw java.io.IOException("MediaStore database changed during indexing")
                 }
+                if (mode == AppMode.GALLERY && stamp.generation != null && after.generation != null &&
+                    stamp.versions == after.versions && stamp.generation != after.generation) {
+                    // A change during this query can reach us without a typed
+                    // callback. Reconcile again once this worker releases its slot.
+                    pendingMediaChanges += mode
+                    scheduleMediaChange(null, addModes = false)
+                }
                 // Never label a scan with a newer generation that it may not have observed.
                 stamp = PhoneStoreStamp(stamp.versions, stamp.generation.takeIf { after == stamp })
                 val existing = state.value
