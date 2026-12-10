@@ -109,6 +109,9 @@ internal object StructuredLogExplanation {
                 "Phone snapshot unchanged" -> join("Список файлов телефона не изменился", mode())
                 "Phone scan skipped" -> join("Повторное сканирование пропущено", mode(), f.label("reason", scanReasons), if (f["stamp"] == "unchanged") "Отметка изменений прежняя" else null)
                 "Phone scan cancelled" -> join("Сканирование файлов отменено", mode(), f.label("reason", scanReasons))
+                "Gallery startup cache ready" -> join("Восстановлен сохранённый каталог галереи",
+                    f.label("source", mapOf("APP" to "Файлы приложения", "PHONE" to "Файлы телефона")),
+                    metric("albums", "Альбомов"), metric("media", "Медиафайлов"), ms())
                 "Gallery albums ready" -> join("Подготовлен каталог альбомов галереи",
                     f.label("source", mapOf("APP" to "Файлы приложения", "PHONE" to "Файлы телефона")),
                     metric("albums", "Альбомов"), metric("media", "Медиафайлов"), ms())

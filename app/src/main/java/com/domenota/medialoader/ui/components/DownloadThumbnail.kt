@@ -72,6 +72,7 @@ private val sourceThumbnailGate = Semaphore(2)
 private val thumbnailLocks = Array(64) { Mutex() }
 private val audioThumbnailFailures = LocalThumbnailFailures(now = android.os.SystemClock::elapsedRealtime)
 private val lastThumbnailPrune = java.util.concurrent.atomic.AtomicLong(0L)
+private val lastQuickThumbnailPrune = java.util.concurrent.atomic.AtomicLong(0L)
 private fun memoryKey(uri: String, kind: MediaKind, side: Int = MAX_THUMBNAIL_SIDE, identityToken: String? = null, gallerySquare: Boolean = false): String =
     "${if (gallerySquare) "square-v4|" else ""}$side|$kind|$uri|${if (kind == MediaKind.AUDIO) AudioThumbnailInvalidation.revision(uri) else 0L}" +
         (identityToken?.let { "|identity:$it" } ?: "")
@@ -266,9 +267,12 @@ private fun loadCachedOrCreateThumbnail(
             if (!AudioThumbnailInvalidation.publishIfCurrent(savedUri,audioRevision,::commitThumbnail)) temporary.delete()
         } else commitThumbnail()
         val now = android.os.SystemClock.elapsedRealtime()
-        val previous = lastThumbnailPrune.get()
+        val quickTier=identityToken!=null&&side==GALLERY_QUICK_SIDE&&kind!=MediaKind.AUDIO
+        val pruneClock=if(quickTier)lastQuickThumbnailPrune else lastThumbnailPrune
+        val previous = pruneClock.get()
         if ((previous == 0L || now - previous >= 60_000L) &&
-            lastThumbnailPrune.compareAndSet(previous, now)) pruneLocalThumbnails(cacheFile.parentFile)
+            pruneClock.compareAndSet(previous, now)) pruneLocalThumbnails(cacheFile.parentFile,
+                if(quickTier)32L else 80L,if(quickTier)24L else 64L)
     }
     return thumb
 }
@@ -306,12 +310,12 @@ internal suspend fun prepareGalleryQuickThumbnail(context: Context, uri: String,
     gallerySquare = kind == MediaKind.IMAGE && Build.VERSION.SDK_INT >= 28, quick = true)
 
 /** Keep a bounded local history cache; saved photos and videos are never touched. */
-private fun pruneLocalThumbnails(directory: File?) {
+private fun pruneLocalThumbnails(directory: File?, maxMiB:Long=80L, targetMiB:Long=64L) {
     val entries = directory?.listFiles()?.filter { it.isFile && (it.extension == "jpg" || it.extension == "png") } ?: return
     var total = entries.sumOf { it.length() }
-    if (total <= 80L * 1024 * 1024) return
+    if (total <= maxMiB * 1024 * 1024) return
     for (entry in entries.sortedBy { it.lastModified() }) {
-        if (total <= 64L * 1024 * 1024) break
+        if (total <= targetMiB * 1024 * 1024) break
         total -= entry.length()
         entry.delete()
     }
@@ -427,7 +431,9 @@ private fun thumbnailFile(context: Context, savedUri: String, kind: MediaKind, s
     val digest = com.domenota.medialoader.data.library.PersistentProjectionCache.hex(
         MessageDigest.getInstance("SHA-256")
             .digest("${kind.name}|${if (gallerySquare) "square-v4" else "v3"}|$side|$savedUri$identitySuffix".toByteArray()))
-    return File(File(context.filesDir, "thumbnails"), "$digest.${if (gallerySquare) "png" else "jpg"}")
+    val directory = if(identityToken!=null&&side==GALLERY_QUICK_SIDE)
+        File(context.noBackupFilesDir,"gallery-quick-thumbnails-v1") else File(context.filesDir,"thumbnails")
+    return File(directory, "$digest.${if (gallerySquare) "png" else "jpg"}")
 }
 
 private const val MAX_DECODE_SIDE = 1024

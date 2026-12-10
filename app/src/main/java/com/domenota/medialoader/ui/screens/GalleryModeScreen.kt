@@ -111,6 +111,7 @@ internal fun GalleryModeScreen(
     albumCatalogComplete:Boolean=true,
     onScrollActive: (Boolean) -> Unit = {},
     thumbnailVersion: (DownloadEntity) -> String? = { null },
+    startup: com.domenota.medialoader.ui.GalleryStartupDisplay? = null,
 ) {
     val context = LocalContext.current
     val albumStore = remember(context) { GalleryAlbumSettingsStore(context) }
@@ -538,7 +539,15 @@ internal fun GalleryModeScreen(
                     IconButton(::closeAlbum) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Все альбомы") }
                     Text(selectionTitle, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Box(Modifier.fillMaxSize().padding(horizontal = 24.dp), contentAlignment = Alignment.Center) {
+                val preview = startup?.takeIf { it.valid() && search.isBlank() && searchVisible!=true &&
+                    !selecting && !archiveOpen && albumSettings.excludedFromMedia.isEmpty() &&
+                    message==null && settingsError==null && error==null &&
+                    (tab==1 || (!detailOpen && selection=="all") ||
+                        (selection==it.snapshot.cameraKey && albumFileSort==GalleryAlbumFileSort.DATE_NEW)) }
+                if(preview!=null) GalleryStartupPreview(preview,tab,selection,albumSettings,
+                    if(tab==1)albumGridState else mediaGridState,::openAlbum,
+                    Modifier.weight(1f),bottomPadding=with(density){galleryOverlayHeightPx.toDp()})
+                else Box(Modifier.fillMaxSize().padding(horizontal = 24.dp), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         if (message == null && settingsError == null && error == null) {

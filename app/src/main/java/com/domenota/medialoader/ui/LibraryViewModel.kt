@@ -585,6 +585,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
             mediaRepository.privateMoveBatchActive.value==0 &&
             !HistoricalRecoverySignals.isRunning.value &&
             DuplicatePrivacyGuard.changes.value==basis.privacyGeneration &&
+            basis.privacy.containsAll(DuplicatePrivacyGuard.currentBlockedKeys()) &&
             com.domenota.medialoader.data.archive.SimpleArchiveStore.revisionCurrent(basis.archiveRevision) &&
             listOf(com.domenota.medialoader.core.model.MediaType.PHOTO,com.domenota.medialoader.core.model.MediaType.VIDEO).all { kind ->
                 PhoneMediaLibrary.canReadMissingMetadata(kind,android.os.Build.VERSION.SDK_INT) {
@@ -597,6 +598,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
         withContext(Dispatchers.IO) {
             try {
                 val context=getApplication<Application>()
+                HistoricalRecoverySignals.requireIdle()
                 val privacyEpoch=DuplicatePrivacyGuard.generation(context)
                 if(privacyEpoch!=basis.privacyGeneration || !galleryStartupStillAllowed(basis) ||
                     HistoricalRecoverySignals.hasPendingJournal(context) ||
