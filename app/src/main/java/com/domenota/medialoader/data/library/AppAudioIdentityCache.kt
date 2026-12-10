@@ -8,6 +8,7 @@ import com.domenota.medialoader.data.playback.PublicMediaIdentity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.ensureActive
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -105,11 +106,27 @@ internal data class VerifiedVisualIdentitySnapshot(
     fun matchesGeneration(current:PhoneStoreStamp,epoch:Long,privacy:String):Boolean =
         stamp.versions!=null && stamp.generation!=null && stamp==current &&
             accessEpoch==epoch && privacyTag==privacy
-    fun matchingAliases(rows:List<DownloadEntity>,blocked:Set<String>,
-        pathKeys:(String)->Set<String> = PublicMediaIdentity::pathKeys):Map<String,Set<String>> {
+    private fun requestedRows(rows:List<DownloadEntity>):Map<String?,List<DownloadEntity>> {
         val requested=rows.mapNotNullTo(HashSet()) { it.savedUri }
-        // Do not allocate a list for every unrelated phone image.
-        val byUri=snapshot.items.filter { it.savedUri in requested }.groupBy { it.savedUri }
+        return snapshot.items.filter { it.savedUri in requested }.groupBy { it.savedUri }
+    }
+    fun matchingAliases(rows:List<DownloadEntity>,blocked:Set<String>,
+        pathKeys:(String)->Set<String> = PublicMediaIdentity::pathKeys):Map<String,Set<String>> =
+        matchingIndexedAliases(rows,requestedRows(rows),blocked,pathKeys)
+
+    suspend fun matchingAliasesParallel(rows:List<DownloadEntity>,blocked:Set<String>,
+        pathKeys:(String)->Set<String> = PublicMediaIdentity::pathKeys):Map<String,Set<String>> =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val byUri=requestedRows(rows)
+            val chunks=rows.chunked(((rows.size+3)/4).coerceAtLeast(1))
+            kotlinx.coroutines.coroutineScope {
+                chunks.map { chunk -> async { matchingIndexedAliases(chunk,byUri,blocked,pathKeys) } }
+                    .awaitAll().fold(linkedMapOf<String,Set<String>>()) { result, part -> result.apply { putAll(part) } }
+            }
+        }
+
+    private fun matchingIndexedAliases(rows:List<DownloadEntity>,byUri:Map<String?,List<DownloadEntity>>,
+        blocked:Set<String>,pathKeys:(String)->Set<String>):Map<String,Set<String>> {
         return buildMap {
             for(row in rows) {
                 val uri=row.savedUri?:continue
@@ -209,17 +226,21 @@ internal data class VisualCandidateSnapshot(val generation: String?, val aliases
             val result=HashMap<String,Set<String>>()
             val targets=rows.filter{it.id !in blocked}.mapNotNull(::visualIdentityTarget)
                 .groupBy{it.uri}.values.mapNotNull{it.distinct().singleOrNull()}
-            for(batch in targets.chunked(4)) {
-                val verified=kotlinx.coroutines.coroutineScope {
-                    batch.map { target -> async {
-                        val cached=aliases[target.uri]
-                        val path=cached?.filter{it.startsWith("file:")}?.singleOrNull()?.removePrefix("file:")
-                        val live=verifiedBatchPathAliases(target,target.size,path,blocked,pathKeys)
-                        target.uri to cached?.takeIf{it==live}
-                    } }.awaitAll()
-                }
-                for((uri,keys) in verified)if(keys!=null)result[uri]=keys
+            val chunks=targets.chunked(((targets.size+3)/4).coerceAtLeast(1))
+            val verified=kotlinx.coroutines.coroutineScope {
+                chunks.map { chunk -> async {
+                    buildMap<String,Set<String>> {
+                        for(target in chunk){
+                            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                            val cached=aliases[target.uri]
+                            val path=cached?.filter{it.startsWith("file:")}?.singleOrNull()?.removePrefix("file:")
+                            val live=verifiedBatchPathAliases(target,target.size,path,blocked,pathKeys)
+                            if(cached!=null && cached==live)put(target.uri,cached)
+                        }
+                    }
+                } }.awaitAll()
             }
+            verified.forEach(result::putAll)
             result
         }
     }

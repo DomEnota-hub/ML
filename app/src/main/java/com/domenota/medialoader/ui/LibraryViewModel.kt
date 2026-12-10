@@ -642,13 +642,13 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
     // captured once, and a large audio import cannot cancel the visual pass (or vice versa).
     private fun referenceBatches(rowsFlow: Flow<List<DownloadEntity>>,audio:Boolean=false): kotlinx.coroutines.flow.StateFlow<AppReferenceBatch?> {
         val publication = AppReferencePublicationPolicy()
-        var confirmed = false
+        val confirmed = java.util.concurrent.atomic.AtomicBoolean(false)
         var coldTransferRows: List<DownloadEntity>? = null
         return combine(rowsFlow, HistoricalRecoverySignals.isRunning,
         HistoricalRecoverySignals.version, visibilityGuard) { rows, running, version, visibility ->
             val admitted = when {
                 !running -> rows.also { coldTransferRows = null }
-                confirmed -> null
+                confirmed.get() -> null
                 visibility == null || visibility.policy.unknownPending || visibility.policy.pendingFolder == null -> null
                 else -> coldTransferRows ?: rows.filterNot(visibility::appExcluded).also { coldTransferRows = it }
             }
@@ -696,7 +696,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
         if (rows.isEmpty()) {
             emit(AppReferenceBatch(emptyList(),true))
             publication.completed()
-            confirmed=true
+            confirmed.set(true)
             cacheReason="EMPTY"
         } else if (!audio) {
             // Complete visual generations are the only useful cold milestone
@@ -724,7 +724,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                         }.first { it.first != null || !it.second }.first
                     } else null
                     val matched=if(verified!=null)withContext(Dispatchers.IO){
-                        verified.matchingAliases(pending,cacheBlocked)
+                        verified.matchingAliasesParallel(pending,cacheBlocked)
                     }else emptyMap()
                     val missing=pending.filter{it.savedUri !in matched}
                     val batched=if(missing.isNotEmpty())
@@ -759,7 +759,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
             identityPrepareMs=android.os.SystemClock.elapsedRealtime()-preparedStart
             emit(AppReferenceBatch(resolved.toList(),true))
             publication.completed()
-            confirmed=true
+            confirmed.set(true)
         } else {
             // Preserve the established audio exact-generation cache and
             // progressive first-load policy.
@@ -795,7 +795,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                 if(publication.shouldPublish(resolved.size,rows.size,resolved.size==batch.size,now-publishedAt)) {
                     val complete=resolved.size==rows.size
                     if(!afterTransfer||complete)emit(AppReferenceBatch(resolved.toList(),complete))
-                    if(complete){publication.completed();confirmed=true}
+                    if(complete){publication.completed();confirmed.set(true)}
                     publishedAt=now
                 }
             }
