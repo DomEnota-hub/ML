@@ -229,6 +229,7 @@ class AudioWaveformPrecomputeWorker(
                 val source=track.source
                 val knownDuration=track.duration
                 var resolvedDuration=knownDuration
+                val itemStarted=android.os.SystemClock.elapsedRealtime()
                 val result=try {
                     val uri=Uri.parse(source)
                     val duration=knownDuration.takeIf{it>0L} ?: readDurationMs(app,uri)
@@ -271,6 +272,8 @@ class AudioWaveformPrecomputeWorker(
                 if(result.outcome==WaveformOutcome.SKIPPED&&track.version.proven&&resolvedDuration<=0L)
                     receipts[track.skipKey]=track.skipKey
                 sweep=sweep.advance(result.outcome,result.failure)
+                if(com.domenota.medialoader.core.logging.AppLog.isDetailedPerformance())
+                    com.domenota.medialoader.core.logging.AppLog.d("AudioWaveform","WAVEFORM_ITEM outcome=${result.outcome} durationMs=$resolvedDuration elapsedMs=${android.os.SystemClock.elapsedRealtime()-itemStarted}")
                 publish()
                 if(sweep.cursor%20==0){
                     sweep=sweep.finishCheckpoint(System.currentTimeMillis())

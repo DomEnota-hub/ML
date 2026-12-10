@@ -458,8 +458,14 @@ private fun decodeAudioWaveform(
         while (!outputEnded) {
             if (isCancelled() || Thread.currentThread().isInterrupted)
                 throw java.util.concurrent.CancellationException("Waveform decode stopped")
-            if (!inputEnded) {
-                val inputIndex = decoder.dequeueInputBuffer(CODEC_TIMEOUT_US)
+            // Fill the available input queue before waiting for PCM output.
+            // Avoid two blocking codec polls per compressed frame; bound the
+            // burst so cancellation and output draining remain responsive.
+            for (inputAttempt in 0 until 8) {
+                if(inputEnded)break
+                if(isCancelled() || Thread.currentThread().isInterrupted)
+                    throw java.util.concurrent.CancellationException("Waveform decode stopped")
+                val inputIndex = decoder.dequeueInputBuffer(0L)
                 if (inputIndex >= 0) {
                     val buffer = decoder.getInputBuffer(inputIndex)
                     if (buffer != null) {
@@ -483,8 +489,8 @@ private fun decodeAudioWaveform(
                             )
                             extractor.advance()
                         }
-                    }
-                }
+                    } else return emptyList()
+                } else break
             }
 
             when (val outputIndex = decoder.dequeueOutputBuffer(info, CODEC_TIMEOUT_US)) {

@@ -982,8 +982,8 @@ internal fun LocalVideoPlayer(
                         it.useController = !controlsLocked
                         it.setControllerShowTimeoutMs(VideoPlayerUiPolicy.NATIVE_CONTROLLER_TIMEOUT_MS)
                     }
-                    it.player = player
-                    it.resizeMode = videoResizeMode
+                    if(it.player !== player)it.player = player
+                    if(it.resizeMode != videoResizeMode)it.resizeMode = videoResizeMode
                     it.findViewById<AspectRatioFrameLayout>(androidx.media3.ui.R.id.exo_content_frame)
                         ?.setAspectRatio(forcedAspectRatio ?: sourceAspectRatio)
                     posterView?.apply {
