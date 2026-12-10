@@ -225,7 +225,7 @@ class BackgroundLibraryProjectionTest {
         compose.setContent {
             val projected=backgroundLibraryProjection(
                 PreparedGrid(emptyList(),-1),emptySet(),generation,
-                accessGuard=access, retentionGuard=access,buildWhen=complete,
+                accessGuard=access, retentionGuard=access,buildWhen=complete,reuseExactInput=true,
                 equivalentContent={old,next->old.ids==next.ids}) {
                 builds.incrementAndGet()
                 PreparedGrid(listOf("photo-a","photo-b"),generation)
@@ -238,6 +238,13 @@ class BackgroundLibraryProjectionTest {
         // Intermediate progress neither starts a new build nor publishes a false
         // complete/empty catalogue; access revocation remains synchronous.
         val priorBuilds=builds.get()
+        compose.runOnIdle {complete=false}
+        compose.waitForIdle()
+        assertSame(warm,published);assertFalse(ready)
+        compose.runOnIdle {complete=true}
+        compose.waitForIdle()
+        compose.waitUntil(5_000) {ready}
+        assertSame(warm,published);assertEquals(priorBuilds,builds.get())
         compose.runOnIdle {complete=false;generation++}
         compose.waitForIdle()
         assertSame(warm,published);assertFalse(ready);assertEquals(priorBuilds,builds.get())

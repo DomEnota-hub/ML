@@ -100,7 +100,7 @@ internal fun rememberGalleryOcr(
     val fence = remember(blocked,epoch,galleryAccessEpoch,permissionTag,invalidation) { Any() }
     val preparation = backgroundLibraryProjection<GalleryOcrPreparedInputs?>(null,
         blocked, refs, fingerprints,
-        accessGuard = fence, buildWhen = access != null,
+        accessGuard = fence, buildWhen = access != null, reuseExactInput = true,
         equivalentContent = { old, next -> old != null && next != null && old.sameContent(next) }) {
         GalleryOcrPolicy.prepareInputs(refs, fingerprints)
     }
@@ -196,7 +196,7 @@ internal fun rememberGalleryOcr(
             return@LaunchedEffect
         }
         // A terminal result for exactly the same photo input needs no SQL
-        // reconciliation, hashing, retry pass or new TaskCenter operation.
+        // reconciliation, hashing or another recognition retry pass.
         if (controller.enabled) {
             settled.restore(token,controller.retryNonce,active())?.let {
                 controller.progress = it
