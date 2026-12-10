@@ -717,10 +717,13 @@ fun MediaLoaderApp(
         com.domenota.medialoader.core.logging.PerformanceLog.end("source_switch_dispatch:$next", dispatchedAt)
     }
     val phoneViewingId = backStackEntry?.arguments?.getString("downloadId")
-    fun refreshPhoneLibraries(force: Boolean = false) {
+    fun refreshPhoneLibraries(recheck: Boolean = false) {
+        // Refresh verifies the version/generation before scanning. Bypass the
+        // navigation throttle on resume so a missed notification is reconciled.
+        val verifyStamp = recheck && Build.VERSION.SDK_INT >= 30
         if(currentRoute==FAVORITES_ROUTE||currentRoute==SIMPLE_ARCHIVE_ROUTE){
             for(mode in listOf(AppMode.GALLERY,AppMode.MUSIC)){
-                if(force)libraryModel.refresh(mode) else libraryModel.refreshOnNavigation(mode)
+                if(recheck) libraryModel.refresh(mode, force = verifyStamp) else libraryModel.refreshOnNavigation(mode)
             }
             return
         }
@@ -740,7 +743,7 @@ fun MediaLoaderApp(
         }
         needed.forEach { mode ->
             val state = if (mode == AppMode.GALLERY) libraryModel.gallery.value else libraryModel.music.value
-            if (force || (!state.loaded && !state.loading)) libraryModel.refresh(mode)
+            if (recheck || (!state.loaded && !state.loading)) libraryModel.refresh(mode, force = verifyStamp)
         }
     }
     LaunchedEffect(appMode, librarySource, currentRoute, collectionCatalogRequest) {
@@ -752,7 +755,7 @@ fun MediaLoaderApp(
     }
     LaunchedEffect(phoneViewingId) { refreshPhoneLibraries() }
     LaunchedEffect(externalCatalog.map { it.ref.key }) { refreshPhoneLibraries() }
-    val refreshVisibleLibraries by rememberUpdatedState<(Boolean) -> Unit>({ force -> refreshPhoneLibraries(force) })
+    val refreshVisibleLibraries by rememberUpdatedState<(Boolean) -> Unit>({ recheck -> refreshPhoneLibraries(recheck) })
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_RESUME) refreshVisibleLibraries(true) }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -2758,7 +2761,7 @@ fun MediaLoaderApp(
                         (if(transferDetailRead) !materializedDetail.usable else scopeGuard!=null && !scopedProjection.ready),
                     coverAccess=collectionCoverAccess,
                     onCatalogRequest={collectionPickerRequest=it},
-                    onRetryPicker={refreshPhoneLibraries(force=true)},
+                    onRetryPicker={refreshPhoneLibraries(recheck=true)},
                     onRetryDetail={
                         if(scopeMembers.any { it.id in scopedCatalog?.pending.orEmpty() && CollectionAddressResolver.phoneAddresses(it).isEmpty() &&
                                 MediaOrganizationPolicy.decode(it.identityJson).none { key -> key.startsWith("app:") } })
