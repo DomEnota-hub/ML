@@ -173,10 +173,8 @@ internal fun rememberGalleryOcr(
             return@LaunchedEffect
         }
         val total = current.candidates.size
-        if (lastRetryNonce != controller.retryNonce) {
-            retryBudget.reset()
-            lastRetryNonce = controller.retryNonce
-        }
+        val manualRetry=lastRetryNonce != controller.retryNonce
+        if(manualRetry)retryBudget.reset()
         retryBudget.retain(current)
         val failed = linkedSetOf<String>()
         val ready = linkedSetOf<String>()
@@ -227,6 +225,12 @@ internal fun rememberGalleryOcr(
             if(!active())return@LaunchedEffect
             ready.addAll(store.reconcile(current,epoch,::active))
             if (!active()) return@LaunchedEffect
+            val persistedFailures=store.readFailures(current,epoch,::active,reset=manualRetry)
+            if(!active())return@LaunchedEffect
+            lastRetryNonce=controller.retryNonce
+            persistedFailures.forEach { (key,attempts) ->
+                current.byKey[key]?.let { retryBudget.restoreReadFailure(it,attempts) }
+            }
             ready.forEach(retryBudget::clear)
             failed += current.candidates.filter { it.key !in ready && !retryBudget.canTry(it) }.map { it.key }
             controller.revision++
@@ -265,6 +269,8 @@ internal fun rememberGalleryOcr(
                     catch (_: Exception) {
                         if (!active()) return@LaunchedEffect
                         retryBudget.record(candidate,OcrFailureReason.READ)
+                        val attempts=store.recordReadFailure(candidate,epoch,::active)
+                        retryBudget.restoreReadFailure(candidate,attempts)
                         failed += candidate.key
                     }
                 }

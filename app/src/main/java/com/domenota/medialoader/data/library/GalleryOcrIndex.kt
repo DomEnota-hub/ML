@@ -136,6 +136,11 @@ internal class OcrRetryBudget(private val limit: Int = 2) {
         val old = failures[candidate.key]?.takeIf { it.version == candidate.version }
         failures[candidate.key] = Failure(candidate.version, (old?.attempts ?: 0) + 1, reason)
     }
+    fun restoreReadFailure(candidate: GalleryOcrCandidate, attempts: Int) {
+        val old=failures[candidate.key]?.takeIf { it.version==candidate.version }
+        if(attempts>0 && attempts>(old?.attempts?:0))
+            failures[candidate.key]=Failure(candidate.version,attempts.coerceAtMost(limit),OcrFailureReason.READ)
+    }
     fun clear(key: String) { failures.remove(key) }
     fun reset() { failures.clear() }
     fun counts(): Map<OcrFailureReason,Int> = failures.values.groupingBy { it.reason }.eachCount()
@@ -170,6 +175,7 @@ internal class GalleryOcrIndex(context: Context, name: String = FILE) {
         try {
             db.rawQuery("PRAGMA secure_delete=ON", null).use { it.moveToFirst() }
             db.execSQL("CREATE TABLE IF NOT EXISTS image_ocr (k TEXT PRIMARY KEY, v TEXT NOT NULL, body TEXT NOT NULL, aliases TEXT)")
+            db.execSQL("CREATE TABLE IF NOT EXISTS image_ocr_read_failure (k TEXT PRIMARY KEY, v TEXT NOT NULL, attempts INTEGER NOT NULL)")
             val columns = db.rawQuery("PRAGMA table_info(image_ocr)", null).use { cursor ->
                 buildSet { while (cursor.moveToNext()) add(cursor.getString(1)) }
             }
@@ -187,19 +193,20 @@ internal class GalleryOcrIndex(context: Context, name: String = FILE) {
                 open().use { db ->
                     val ready = linkedSetOf<String>()
                     val stale = mutableListOf<String>()
-                    db.rawQuery("SELECT k,v FROM image_ocr", null).use { cursor ->
+                    val legacy = mutableListOf<String>()
+                    db.rawQuery("SELECT k,v,aliases IS NULL FROM image_ocr", null).use { cursor ->
                         while (cursor.moveToNext()) {
                             val key = cursor.getString(0)
                             val candidate = catalog.byKey[key]
                             if (candidate != null && candidate.version == cursor.getString(1) && candidate.admitted(context, epoch))
-                                ready += key else stale += key
+                                { ready += key; if(cursor.getInt(2)!=0)legacy += key } else stale += key
                         }
                     }
                     db.beginTransaction()
                     try {
                         stale.forEach { db.delete("image_ocr", "k=?", arrayOf(it)) }
                         // Backfill only exact current/admitted legacy checkpoints. No OCR rerun.
-                        ready.forEach { key ->
+                        legacy.forEach { key ->
                             val candidate = requireNotNull(catalog.byKey[key])
                             db.execSQL("UPDATE image_ocr SET aliases=? WHERE k=? AND aliases IS NULL",
                                 arrayOf(candidate.identityRecord(), key))
@@ -224,6 +231,7 @@ internal class GalleryOcrIndex(context: Context, name: String = FILE) {
                                 db.execSQL("INSERT OR REPLACE INTO image_ocr(k,v,body,aliases) VALUES(?,?,?,?)",
                                     arrayOf(candidate.key, candidate.version, GalleryOcrPolicy.normalized(body).take(GalleryOcrPolicy.MAX_TEXT),
                                         candidate.identityRecord()))
+                                db.delete("image_ocr_read_failure","k=?",arrayOf(candidate.key))
                                 written += candidate.key
                             }
                         }
@@ -232,6 +240,58 @@ internal class GalleryOcrIndex(context: Context, name: String = FILE) {
                     } finally { db.endTransaction() }
                 }
                 written
+            }
+        }
+    // Failure receipts contain only hashed identity/version and a bounded count.
+    // Never mark an unreadable image as recognized.
+    suspend fun readFailures(catalog: GalleryOcrCatalog, epoch: Long, active: () -> Boolean,
+        reset: Boolean = false): Map<String,Int> = withContext(Dispatchers.IO) {
+        synchronized(DuplicatePrivacyGuard.lock) {
+            requireCurrent(epoch,active)
+            open().use { db ->
+                db.beginTransaction()
+                try {
+                    if(reset)db.delete("image_ocr_read_failure",null,null)
+                    val result=mutableMapOf<String,Int>()
+                    val stale=mutableListOf<String>()
+                    db.rawQuery("SELECT k,v,attempts FROM image_ocr_read_failure",null).use { cursor ->
+                        while(cursor.moveToNext()){
+                            val key=cursor.getString(0)
+                            val candidate=catalog.byKey[key]
+                            if(candidate!=null && candidate.version==cursor.getString(1) &&
+                                candidate.admitted(context,epoch) && cursor.getInt(2) in 1..2)
+                                result[key]=cursor.getInt(2)
+                            else stale+=key
+                        }
+                    }
+                    stale.forEach { db.delete("image_ocr_read_failure","k=?",arrayOf(it)) }
+                    requireCurrent(epoch,active)
+                    db.setTransactionSuccessful()
+                    result
+                } finally { db.endTransaction() }
+            }
+        }
+    }
+    suspend fun recordReadFailure(candidate: GalleryOcrCandidate, epoch: Long, active: () -> Boolean): Int =
+        withContext(Dispatchers.IO) {
+            synchronized(DuplicatePrivacyGuard.lock) {
+                requireCurrent(epoch,active)
+                if(!candidate.admitted(context,epoch))return@synchronized 0
+                open().use { db ->
+                    db.beginTransaction()
+                    try {
+                        val previous=db.rawQuery("SELECT attempts FROM image_ocr_read_failure WHERE k=? AND v=?",
+                            arrayOf(candidate.key,candidate.version)).use { cursor ->
+                            if(cursor.moveToFirst())cursor.getInt(0).coerceIn(0,2) else 0
+                        }
+                        val attempts=(previous+1).coerceAtMost(2)
+                        db.execSQL("INSERT OR REPLACE INTO image_ocr_read_failure(k,v,attempts) VALUES(?,?,?)",
+                            arrayOf(candidate.key,candidate.version,attempts))
+                        requireCurrent(epoch,active)
+                        db.setTransactionSuccessful()
+                        attempts
+                    } finally { db.endTransaction() }
+                }
             }
         }
     suspend fun search(catalog: GalleryOcrCatalog, query: String, epoch: Long, active: () -> Boolean): List<GalleryOcrCandidate> =
@@ -275,6 +335,7 @@ internal class GalleryOcrIndex(context: Context, name: String = FILE) {
                     store.open().use { db ->
                         db.beginTransaction()
                         try {
+                            db.delete("image_ocr_read_failure",null,null)
                             val remove = mutableListOf<String>()
                             db.rawQuery("SELECT k,aliases FROM image_ocr", null).use { cursor ->
                                 while (cursor.moveToNext()) {

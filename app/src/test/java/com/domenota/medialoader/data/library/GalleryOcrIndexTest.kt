@@ -79,8 +79,18 @@ class GalleryOcrIndexTest {
         val name = "ocr-test-" + UUID.randomUUID() + ".db"
         val store = GalleryOcrIndex(context,name)
         val candidates = catalog.candidates
+        assertEquals(1,store.recordReadFailure(candidates[0],epoch){true})
+        assertEquals(2,GalleryOcrIndex(context,name).recordReadFailure(candidates[0],epoch){true})
+        val restored=GalleryOcrIndex(context,name).readFailures(catalog,epoch,{true})
+        assertEquals(mapOf(candidates[0].key to 2),restored)
+        val budget=OcrRetryBudget()
+        budget.restoreReadFailure(candidates[0],restored.getValue(candidates[0].key))
+        assertFalse(budget.canTry(candidates[0]))
+        assertTrue(store.readFailures(catalog,epoch,{true},reset=true).isEmpty())
+        assertEquals(1,store.recordReadFailure(candidates[0],epoch){true})
         assertEquals(2,store.checkpoint(listOf(candidates[0] to "ПрИвЕт\nWORLD", candidates[1] to ""),epoch){true}.size)
         val reopened = GalleryOcrIndex(context,name)
+        assertTrue(reopened.readFailures(catalog,epoch,{true}).isEmpty())
         assertEquals(candidates.map{it.key}.toSet(),reopened.reconcile(catalog,epoch){true})
         assertEquals(listOf(a),reopened.search(catalog,"привет world",epoch){true}.map{it.ref})
         assertTrue(reopened.search(catalog,"нет",epoch){true}.isEmpty())
