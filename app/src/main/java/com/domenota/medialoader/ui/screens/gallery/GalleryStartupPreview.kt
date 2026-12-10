@@ -45,6 +45,27 @@ internal fun GalleryStartupPreview(display:GalleryStartupDisplay,tab:Int,selecti
     modifier:Modifier=Modifier,bottomPadding:Dp=0.dp) {
     val context=LocalContext.current
     val snapshot=display.snapshot
+    val initialRows=remember(display,selection) {
+        when(selection) {
+            "all" -> snapshot.first
+            snapshot.cameraKey -> snapshot.cameraFirst
+            else -> emptyList()
+        }
+    }
+    var pageRows by remember(display,selection){mutableStateOf(initialRows)}
+    var exhausted by remember(display,selection){mutableStateOf(false)}
+    val nearEnd by remember(grid, pageRows) { derivedStateOf {
+        val last=grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+        last >= (pageRows.size - 12).coerceAtLeast(0)
+    } }
+    LaunchedEffect(display,selection,tab,nearEnd,pageRows.size,exhausted) {
+        if(tab==0&&!exhausted&&(pageRows.isEmpty()||nearEnd)&&display.valid()) {
+            val next=display.page(selection,pageRows.size)
+            if(next==null||!display.valid()||next.isEmpty())exhausted=true
+            else if(next.any{row->pageRows.any{it.id==row.id}})exhausted=true
+            else pageRows=pageRows+next
+        }
+    }
     val metadata=remember(snapshot){snapshot.albums.map{view->
         GalleryAlbum(view.album.key,view.album.name,view.album.origin,view.album.count,null)
     }}
@@ -105,8 +126,7 @@ internal fun GalleryStartupPreview(display:GalleryStartupDisplay,tab:Int,selecti
                 }
             }
         } else {
-            val rows=if(selection==snapshot.cameraKey)snapshot.cameraFirst else snapshot.first
-            val sections=rows.groupBy{Instant.ofEpochMilli(it.date).atZone(ZoneId.systemDefault()).toLocalDate()}
+            val sections=pageRows.groupBy{Instant.ofEpochMilli(it.date).atZone(ZoneId.systemDefault()).toLocalDate()}
             sections.forEach{(date,items)->
                 item(key="date:$date",span={GridItemSpan(maxLineSpan)}){
                     val today=LocalDate.now()

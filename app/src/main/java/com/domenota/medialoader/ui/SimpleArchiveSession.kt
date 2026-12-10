@@ -114,7 +114,7 @@ internal fun rememberSimpleArchiveProjection(
     val records = session.records
     val loaded = session.loaded
     val blocked = remember(records, guardedRefs, downloads) {
-        buildSet {
+        if(records.isEmpty())emptySet() else buildSet {
             guardedRefs.orEmpty().filter { session.isArchived(it.item) }.forEach { ref ->
                 add(ref.key); addAll(ref.aliases)
                 ref.item.savedUri?.let { addAll(PublicMediaIdentity.uriKeys(it)) }
@@ -132,7 +132,8 @@ internal fun rememberSimpleArchiveProjection(
         }
     }
     val publicRefs = remember(guardedRefs, records, loaded) {
-        if (!loaded) emptyList() else guardedRefs.orEmpty().filterNot { session.isArchived(it.item) }
+        if (!loaded) emptyList() else if(records.isEmpty())guardedRefs.orEmpty()
+        else guardedRefs.orEmpty().filterNot { session.isArchived(it.item) }
     }
     return SimpleArchiveProjection(blocked, publicRefs)
 }

@@ -197,6 +197,37 @@ internal class GalleryStartupCatalog(context:Context) {
         }
     }
 
+    /** Read one bounded page under the same committed generation as the album
+     * summaries. Arbitrary SQL is never supplied by a caller. */
+    suspend fun readPage(source:LibrarySource,fence:String,selection:String,offset:Int,
+        valid:()->Boolean):List<StartupMedia>?=withContext(Dispatchers.IO){
+        mutex.withLock {
+            if(!file.isFile || fence.isBlank() || offset !in 0..MAX_ROWS || !valid())return@withLock null
+            val (clause,args)=when {
+                selection=="all" -> "" to emptyArray<String>()
+                selection=="videos" -> "AND kind='VIDEO'" to emptyArray()
+                selection=="favorites" -> "AND favorite=1" to emptyArray()
+                selection.startsWith("device:") && selection.length>7 -> "AND bucket=?" to arrayOf(selection.removePrefix("device:"))
+                selection.startsWith("folder:") && selection.length>7 -> "AND folder=?" to arrayOf(selection.removePrefix("folder:"))
+                else -> return@withLock null
+            }
+            try {
+                SQLiteDatabase.openDatabase(file.path,null,SQLiteDatabase.OPEN_READONLY).use { db ->
+                    val name=source.name
+                    val admitted=db.rawQuery("SELECT total FROM generations WHERE source=? AND fence=?",arrayOf(name,fence)).use{
+                        it.moveToFirst() && it.getInt(0) in 0..MAX_ROWS
+                    }
+                    if(!admitted)return@withLock null
+                    val rows=db.rawQuery("SELECT id,uri,name,kind,bytes,created,folder,bucket,favorite,version,physical FROM media WHERE source=? $clause ORDER BY pos LIMIT $PAGE OFFSET ?",arrayOf(name,*args,offset.toString())).use {
+                        buildList { while(it.moveToNext())add(requireNotNull(it.media())) }
+                    }
+                    rows.takeIf{valid()}
+                }
+            }catch(e:CancellationException){throw e}
+            catch(_:Exception){null}
+        }
+    }
+
     companion object {
         private const val MAX_ROWS=100_000
         private const val MAX_ALBUMS=4096

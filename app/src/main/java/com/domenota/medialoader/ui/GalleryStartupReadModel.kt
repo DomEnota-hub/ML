@@ -8,6 +8,9 @@ import com.domenota.medialoader.core.database.DownloadEntity
 import com.domenota.medialoader.data.catalog.visibility.FolderVisibilityLibraryGuard
 import com.domenota.medialoader.data.library.*
 import com.domenota.medialoader.data.archive.SimpleArchiveStore
+import com.domenota.medialoader.data.archive.SimpleArchiveRecord
+import com.domenota.medialoader.data.archive.SimpleArchivePolicy
+import com.domenota.medialoader.data.archive.SimpleArchiveCandidate
 import com.domenota.medialoader.data.storage.HistoricalRecoverySignals
 import com.domenota.medialoader.ui.screens.gallery.GalleryBrowseInventory
 import kotlinx.coroutines.Dispatchers
@@ -20,10 +23,12 @@ internal data class GalleryStartupBasis(
     val privacy:Set<String>,val visibility:FolderVisibilityLibraryGuard,
     val history:CollectionHistorySnapshot,val folders:List<CatalogFolderEntity>,
     val epoch:Long,val privacyGeneration:Long,val archiveRevision:Long,
+    val archive:List<SimpleArchiveRecord> = emptyList(),
 )
 internal data class GalleryStartupProof(val fence:String,val stamp:PhoneStoreStamp)
 internal class GalleryStartupDisplay(val snapshot:StartupGallery,
-    val valid:()->Boolean,val verify:suspend (StartupMedia)->Boolean)
+    val valid:()->Boolean,val verify:suspend (StartupMedia)->Boolean,
+    val page:suspend (String,Int)->List<StartupMedia>? = {_,_->null})
 
 /** Deliberately conservative for the initial independent read path: legacy
  * hidden/restored locators and pending archive scopes use the canonical path.
@@ -37,7 +42,7 @@ internal fun galleryStartupEligible(guard:FolderVisibilityLibraryGuard):Boolean 
     guard.external.none{it.visibilityManaged}
 
 /** Deterministic length-prefixed digest. The access epoch and simple-archive
- * revision are process fences, not persisted identity; archive must be empty.
+ * revision are process fences, not persisted identity; archive membership is hashed.
  * No raw history or private aliases are persisted in the presentation DB tag.
  */
 internal fun galleryStartupFence(stamp:PhoneStoreStamp,basis:GalleryStartupBasis):String {
@@ -55,7 +60,13 @@ internal fun galleryStartupFence(stamp:PhoneStoreStamp,basis:GalleryStartupBasis
         field(row.privateSourceUri);field(row.groupId);field(row.bulkMediaKey);field(row.durationMs?.toString())
         field(row.previewUrl);field(row.derivedFromId)
     }
-    field("startup-gallery-v1");field(stamp.versions);field(stamp.generation)
+    field("startup-gallery-v2");field(stamp.versions);field(stamp.generation)
+    field(basis.archive.size.toString());basis.archive.sortedBy{it.catalogId}.forEach {
+        field(it.catalogId);field(it.savedUri);field(it.mediaType.name)
+        field(it.fileSizeBytes?.toString());field(it.archivedAtMillis.toString())
+        field(it.displayName);field(it.source.name);field(it.group?.kind?.name)
+        field(it.group?.key);field(it.group?.name)
+    }
     field(basis.privacyGeneration.toString());field(basis.privacy.size.toString());basis.privacy.sorted().forEach(::field)
     field(basis.history.rows.size.toString());basis.history.rows.toSortedMap().values.forEach(::row)
     field(basis.folders.size.toString());basis.folders.forEach {
@@ -75,7 +86,7 @@ internal fun galleryStartupFence(stamp:PhoneStoreStamp,basis:GalleryStartupBasis
 @Composable
 internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boolean,model:LibraryViewModel,
     privacy:Set<String>?,visibility:FolderVisibilityLibraryGuard?,history:CollectionHistorySnapshot?,
-    folders:List<CatalogFolderEntity>,archiveEmptyAndReady:Boolean,epoch:Long,pictures:PhoneLibraryState,
+    folders:List<CatalogFolderEntity>,archive:List<SimpleArchiveRecord>?,epoch:Long,pictures:PhoneLibraryState,
     inventory:GalleryBrowseInventory,complete:Boolean,appComplete:Boolean,refs:List<LibraryMediaRef>):GalleryStartupDisplay? {
     val context=LocalContext.current.applicationContext
     val cache=remember(context){GalleryStartupCatalog(context)}
@@ -84,9 +95,9 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
     val recovering by HistoricalRecoverySignals.isRunning.collectAsStateWithLifecycle()
     val scanning by model.galleryScanInProgress.collectAsStateWithLifecycle()
     val revision=SimpleArchiveStore.revision()
-    val basis=remember(privacy,visibility,history,folders,archiveEmptyAndReady,epoch,generation,moving,recovering,revision){
-        if(privacy!=null&&visibility!=null&&history!=null&&archiveEmptyAndReady&&moving==0&&!recovering&&
-            galleryStartupEligible(visibility))GalleryStartupBasis(privacy,visibility,history,folders,epoch,generation,revision)
+    val basis=remember(privacy,visibility,history,folders,archive,epoch,generation,moving,recovering,revision){
+        if(privacy!=null&&visibility!=null&&history!=null&&archive!=null&&moving==0&&!recovering&&
+            galleryStartupEligible(visibility))GalleryStartupBasis(privacy,visibility,history,folders,epoch,generation,revision,archive)
         else null
     }
     // Report why the independent SQLite route is unavailable, rather than
@@ -95,7 +106,7 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
         privacy == null -> "PRIVACY_PENDING"
         visibility == null -> "VISIBILITY_PENDING"
         history == null -> "HISTORY_PENDING"
-        !archiveEmptyAndReady -> "ARCHIVE_NOT_ELIGIBLE"
+        archive == null -> "ARCHIVE_PENDING"
         moving != 0 -> "PRIVATE_MOVE"
         recovering -> "RECOVERY"
         !galleryStartupEligible(visibility) -> "VISIBILITY_NOT_ELIGIBLE"
@@ -131,9 +142,13 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
                 "Gallery startup cache miss · source=$source · reason=PROOF_CHANGED")
             return@LaunchedEffect
         }
-        display=GalleryStartupDisplay(snapshot,::valid){ media->
+        display=GalleryStartupDisplay(snapshot,::valid,verify={ media->
             valid()&&model.galleryStartupVerifyMedia(expected,proof,media)&&valid()
-        }
+        },page={ selection,offset->
+            if(!valid()||!model.galleryStartupProofCurrent(expected,proof))null
+            else cache.readPage(source,proof.fence,selection,offset,::valid)
+                ?.takeIf{valid()&&model.galleryStartupProofCurrent(expected,proof)}
+        })
         com.domenota.medialoader.core.logging.AppLog.i("Library",
             "Gallery startup cache ready · source=$source · albums=${snapshot.albums.size} · media=${snapshot.total} · ms=${android.os.SystemClock.elapsedRealtime()-started}")
     }
@@ -148,9 +163,11 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
             model.galleryStartupStillAllowed(expected)
         val payload=withContext(Dispatchers.Default) {
             val byId=refs.associateBy{it.item.id}
+            val archivedByUri=expected.archive.groupBy{it.savedUri}
             val rows=inventory.media.mapNotNull { row ->
                 val uri=row.savedUri?:return@mapNotNull null
-                if(row.isPrivate||row.hidden)return@mapNotNull null
+                if(row.isPrivate||row.hidden||SimpleArchivePolicy.isArchived(archivedByUri[uri].orEmpty(),
+                    SimpleArchiveCandidate(row.id,uri,row.mediaType,row.sizeBytes)))return@mapNotNull null
                 val ref=byId[row.id]?.takeIf{it.item.savedUri==uri}?:return@mapNotNull null
                 if(collectionRefBlocked(ref,expected.privacy))return@mapNotNull null
                 val physical=ref.aliases.singleOrNull{it.startsWith("file-stat:")}
@@ -168,7 +185,7 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
                 "Gallery startup cache write skipped · source=$source · reason=INCOMPLETE_PUBLIC_PAYLOAD")
             return@LaunchedEffect
         }
-        if(valid()) {
+        if(valid()&&model.galleryStartupProofCurrent(expected,proof)) {
             val written=cache.write(source,proof.fence,payload.first,payload.second,::valid)
             com.domenota.medialoader.core.logging.AppLog.i("Library",
                 "Gallery startup cache write · source=$source · committed=$written · albums=${payload.second.size} · media=${payload.first.size}")

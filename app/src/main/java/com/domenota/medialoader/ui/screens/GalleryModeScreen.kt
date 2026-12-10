@@ -543,7 +543,9 @@ internal fun GalleryModeScreen(
                     !selecting && !archiveOpen && albumSettings.excludedFromMedia.isEmpty() &&
                     message==null && settingsError==null && error==null &&
                     (tab==1 || (!detailOpen && selection=="all") ||
-                        (selection==it.snapshot.cameraKey && albumFileSort==GalleryAlbumFileSort.DATE_NEW)) }
+                        (albumFileSort==GalleryAlbumFileSort.DATE_NEW &&
+                            (selection=="all" || selection=="videos" || selection=="favorites" ||
+                                it.snapshot.albums.any{album->album.album.key==selection}))) }
                 if(preview!=null) GalleryStartupPreview(preview,tab,selection,albumSettings,
                     if(tab==1)albumGridState else mediaGridState,::openAlbum,
                     Modifier.weight(1f),bottomPadding=with(density){galleryOverlayHeightPx.toDp()})

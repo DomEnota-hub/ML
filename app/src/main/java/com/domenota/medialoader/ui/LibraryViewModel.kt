@@ -621,7 +621,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                 val external=externalCatalog.visibilityEntries()
                 if(rows!=basis.history.rows||folders!=basis.folders||
                     assignments!=basis.visibility.assignments||external!=basis.visibility.external||
-                    com.domenota.medialoader.data.archive.SimpleArchiveStore(context).refresh().isNotEmpty())
+                    com.domenota.medialoader.data.archive.SimpleArchiveStore(context).refresh()!=basis.archive)
                     return@withContext miss("DURABLE_METADATA_CHANGED")
                 val tag=galleryStartupFence(stamp,basis)
                 if(phone.storeStamp()!=stamp || !galleryStartupStillAllowed(basis) ||
@@ -648,6 +648,8 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
     internal suspend fun galleryStartupVerifyMedia(basis:GalleryStartupBasis,proof:GalleryStartupProof,
         media:com.domenota.medialoader.data.library.StartupMedia):Boolean {
         if(media.version==null||media.physical==null||!galleryStartupStillAllowed(basis))return false
+        if(com.domenota.medialoader.data.archive.SimpleArchivePolicy.isArchived(basis.archive,
+            com.domenota.medialoader.data.archive.SimpleArchiveCandidate(media.id,media.uri,media.type,media.size)))return false
         val aliases=PublicMediaIdentity.capture(getApplication(),media.uri)
         return aliases.count{it.startsWith("file-stat:")}==1&&media.physical in aliases&&
             media.id !in basis.privacy&&aliases.none(basis.privacy::contains)&&

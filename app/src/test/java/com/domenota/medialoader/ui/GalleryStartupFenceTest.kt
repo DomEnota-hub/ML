@@ -22,6 +22,9 @@ class GalleryStartupFenceTest {
         assertNotEquals(tag,galleryStartupFence(stamp.copy(versions="new"),start))
         assertNotEquals(tag,galleryStartupFence(stamp,start.copy(privacyGeneration=6L)))
         assertNotEquals(tag,galleryStartupFence(stamp,start.copy(privacy=setOf("a"))))
+        val archived=com.domenota.medialoader.data.archive.SimpleArchiveRecord("a",requireNotNull(row.savedUri),
+            MediaType.PHOTO,"a.jpg",com.domenota.medialoader.data.archive.ArchiveEntrySource.GALLERY,1L,100L)
+        assertNotEquals(tag,galleryStartupFence(stamp,start.copy(archive=listOf(archived))))
         assertNotEquals(tag,galleryStartupFence(stamp,basis(mapOf("a" to row.copy(sizeBytes=2)))))
         assertNotEquals(tag,galleryStartupFence(stamp,start.copy(folders=listOf(CatalogFolderEntity("f","F","f",1)))))
         assertNotEquals(tag,galleryStartupFence(stamp,start.copy(visibility=visibility.copy(assignments=listOf(CatalogAssignmentEntity("a",null,true))))))
