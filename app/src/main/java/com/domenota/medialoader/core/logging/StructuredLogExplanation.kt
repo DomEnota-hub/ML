@@ -109,9 +109,27 @@ internal object StructuredLogExplanation {
                 "Phone snapshot unchanged" -> join("Список файлов телефона не изменился", mode())
                 "Phone scan skipped" -> join("Повторное сканирование пропущено", mode(), f.label("reason", scanReasons), if (f["stamp"] == "unchanged") "Отметка изменений прежняя" else null)
                 "Phone scan cancelled" -> join("Сканирование файлов отменено", mode(), f.label("reason", scanReasons))
+                "Gallery albums ready" -> join("Подготовлен каталог альбомов галереи",
+                    f.label("source", mapOf("APP" to "Файлы приложения", "PHONE" to "Файлы телефона")),
+                    metric("albums", "Альбомов"), metric("media", "Медиафайлов"), ms())
                 "Audio catalog ready" -> join("Каталог аудиофайлов подготовлен", metric("count", "Записей"))
                 "App identity index ready" -> join("Индекс связей файлов приложения подготовлен", metric("count", "Записей"))
                 else -> if (key == "RECOVERY_CATALOG_RESULT") join("Результат проверки каталога после восстановления", f.bool("verified", "Проверка подтверждена", "Проверка не подтверждена")) else null
+            }
+            "LyricsAlignment" -> when (event) {
+                "ALIGNMENT_PREP" -> join("Подготовка локальной синхронизации текста",
+                    f.label("stage", mapOf("CATALOG" to "Каталог прочитан", "ADMISSION_READY" to "Доступ и версия текста проверены")),
+                    metric("entries", "Записей каталога"), elapsed())
+                "ALIGNMENT_QUALITY" -> "Зафиксирован этап оценки качества выравнивания текста; итог синхронизации определяется отдельно."
+                "PCM_CODEC" -> join("Получены параметры аудиодекодера",
+                    metric("encoderDelay", "Задержка кодера"), metric("encoderPadding", "Дополнение кодера"))
+                "PCM_BUFFER" -> join("Получен выходной буфер аудиодекодера",
+                    metric("index", "Номер буфера"), metric("ptsUs", "Временная метка", " мкс"),
+                    metric("frames", "Кадров"), metric("rate", "Частота", " Гц"))
+                "PCM_INITIAL_SLOT" -> join("Начальный интервал аудио дополнен нулевыми отсчётами",
+                    metric("paddedFrames", "Добавлено кадров"), metric("rate", "Частота", " Гц"),
+                    metric("ptsUs", "Временная метка", " мкс"))
+                else -> null
             }
             "OCR" -> if (key == "OCR_RUN") join("Индексация текста на фотографиях", phase(),
                 f.countProgress("indexed", "total", "Проиндексировано"), metric("failed", "Не обработано"),
