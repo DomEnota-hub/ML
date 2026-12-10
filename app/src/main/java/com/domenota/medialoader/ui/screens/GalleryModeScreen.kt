@@ -539,7 +539,9 @@ internal fun GalleryModeScreen(
                     IconButton(::closeAlbum) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Все альбомы") }
                     Text(selectionTitle, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                val preview = startup?.takeIf { it.valid() && search.isBlank() && searchVisible!=true &&
+                val preview = startup?.takeIf { it.valid() &&
+                    (it.hasAlbumSummary || (tab == 0 && selection == "all" && !detailOpen)) &&
+                    search.isBlank() && searchVisible!=true &&
                     !selecting && !archiveOpen && albumSettings.excludedFromMedia.isEmpty() &&
                     message==null && settingsError==null && error==null &&
                     (tab==1 || (!detailOpen && selection=="all") ||

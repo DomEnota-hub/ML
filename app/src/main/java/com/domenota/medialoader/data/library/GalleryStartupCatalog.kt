@@ -42,8 +42,7 @@ internal fun galleryThumbnailVersion(row:DownloadEntity, fingerprint:String?, ph
     }
 
 internal class GalleryStartupCatalog(context:Context) {
-    private val app=context.applicationContext
-    private val file=File(app.noBackupFilesDir,"gallery-startup-v1.sqlite")
+    private val file = databaseFile(context)
 
     private fun openWrite():SQLiteDatabase {
         val db=SQLiteDatabase.openOrCreateDatabase(file,null)
@@ -64,7 +63,7 @@ internal class GalleryStartupCatalog(context:Context) {
      */
     suspend fun write(source:LibrarySource,fence:String,rows:List<StartupMedia>,albums:List<StartupAlbum>,
         valid:()->Boolean):Boolean=withContext(Dispatchers.IO) {
-        mutex.withLock {
+        databaseMutex.withLock {
             if(fence.isBlank()||rows.size>MAX_ROWS||albums.size>MAX_ALBUMS||!valid())return@withLock false
             try {
                 require(rows.mapTo(HashSet()){it.id}.size==rows.size && albums.mapTo(HashSet()){it.key}.size==albums.size)
@@ -153,7 +152,7 @@ internal class GalleryStartupCatalog(context:Context) {
      * Each cover address still needs fresh physical verification before decoding.
      */
     suspend fun read(source:LibrarySource,fence:String,valid:()->Boolean):StartupGallery?=withContext(Dispatchers.IO){
-        mutex.withLock {
+        databaseMutex.withLock {
             if(!file.isFile||fence.isBlank()||!valid())return@withLock null
             try {
                 SQLiteDatabase.openDatabase(file.path,null,SQLiteDatabase.OPEN_READONLY).use { db ->
@@ -201,7 +200,7 @@ internal class GalleryStartupCatalog(context:Context) {
      * summaries. Arbitrary SQL is never supplied by a caller. */
     suspend fun readPage(source:LibrarySource,fence:String,selection:String,offset:Int,
         valid:()->Boolean):List<StartupMedia>?=withContext(Dispatchers.IO){
-        mutex.withLock {
+        databaseMutex.withLock {
             if(!file.isFile || fence.isBlank() || offset !in 0..MAX_ROWS || !valid())return@withLock null
             val (clause,args)=when {
                 selection=="all" -> "" to emptyArray<String>()
@@ -232,13 +231,15 @@ internal class GalleryStartupCatalog(context:Context) {
         private const val MAX_ROWS=100_000
         private const val MAX_ALBUMS=4096
         private const val PAGE=36
-        private val mutex=Mutex()
+        internal val databaseMutex = Mutex()
+        internal fun databaseFile(context: Context) =
+            File(context.applicationContext.noBackupFilesDir, "gallery-startup-v1.sqlite")
         internal fun isCameraAlbum(key:String,name:String):Boolean =
             key.startsWith("device:")&&name.trim().lowercase(java.util.Locale.ROOT).replace('ё','е')
                 .replace(Regex("[_\\s-]+")," ") in setOf("camera","камера","camera roll")
         suspend fun clear(context:Context)=withContext(Dispatchers.IO){
-            mutex.withLock {
-                val target=File(context.applicationContext.noBackupFilesDir,"gallery-startup-v1.sqlite")
+            databaseMutex.withLock {
+                val target = databaseFile(context)
                 // Database is derived and is never the canonical history DB.
                 SQLiteDatabase.deleteDatabase(target)
                 check(!target.exists()){"Unable to revoke gallery startup cache"}

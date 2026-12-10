@@ -1,0 +1,242 @@
+package com.domenota.medialoader.data.library
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.Cursor
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteDatabaseCorruptException
+import com.domenota.medialoader.core.database.DownloadEntity
+import com.domenota.medialoader.core.model.DownloadState
+import com.domenota.medialoader.core.model.MediaType
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+
+/**
+ * Provider metadata in the gallery database, independent of history and presentation.
+ * A stored snapshot is evidence of a complete provider query, not permission to display
+ * any of its rows. Callers must still prove live access and apply the public deny rules.
+ */
+internal class VisualProviderCatalog(context: Context) {
+    private val file = GalleryStartupCatalog.databaseFile(context)
+
+    suspend fun read(access: String, privacy: String, stamp: PhoneStoreStamp): CachedPhoneLibrary? =
+        readSnapshot(access, privacy, stamp, forReconciliation = false)
+
+    /** An older generation is only a seed for matching row fingerprints against a new provider query. */
+    suspend fun readForReconciliation(access: String, privacy: String, stamp: PhoneStoreStamp): CachedPhoneLibrary? =
+        readSnapshot(access, privacy, stamp, forReconciliation = true)
+
+    suspend fun readAddresses(access: String, privacy: String, stamp: PhoneStoreStamp,
+        addresses: Set<String>): CachedPhoneLibrary? =
+        if (addresses.isEmpty()) null else readSnapshot(access, privacy, stamp,
+            forReconciliation = false, addresses = addresses)
+
+    private suspend fun readSnapshot(
+        access: String, privacy: String, stamp: PhoneStoreStamp, forReconciliation: Boolean,
+        addresses: Set<String>? = null,
+    ): CachedPhoneLibrary? = withContext(Dispatchers.IO) {
+            val version = stamp.versions ?: return@withContext null
+            val generation = stamp.generation ?: return@withContext null
+            GalleryStartupCatalog.databaseMutex.withLock {
+                if (!file.isFile) return@withLock null
+                try {
+                    SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+                        val (total, storedGeneration) = db.rawQuery(
+                            "SELECT total, generation FROM visual_provider_stamp WHERE slot=1 AND access=? AND privacy=? AND version=?",
+                            arrayOf(access, privacy, version)
+                        ).use { cursor ->
+                            if (!cursor.moveToFirst()) return@withLock null
+                            cursor.getInt(0) to cursor.getString(1)
+                        }
+                        if (storedGeneration != generation &&
+                            !(forReconciliation && generationsAdvance(storedGeneration, generation))) return@withLock null
+                        require(total in 0..MAX_ROWS)
+                        val rows = ArrayList<DownloadEntity>(minOf(total, addresses?.size ?: total))
+                        val identities = HashMap<String, Set<String>>()
+                        val fingerprints = HashMap<String, String>()
+                        suspend fun readRows(selection: String, args: Array<String>?) {
+                            db.rawQuery("SELECT $COLUMNS FROM visual_provider $selection", args).use { cursor ->
+                                while (cursor.moveToNext()) {
+                                    currentCoroutineContext().ensureActive()
+                                    check(rows.size < total)
+                                    val record = cursor.record()
+                                    val uri = requireNotNull(record.row.savedUri)
+                                    require(identities.put(uri, record.aliases) == null)
+                                    record.fingerprint?.let { fingerprints[uri] = it }
+                                    rows.add(record.row)
+                                }
+                            }
+                        }
+                        if (addresses == null) {
+                            readRows("ORDER BY created DESC, legacy_id, uri", null)
+                            check(rows.size == total)
+                        } else {
+                            for (batch in addresses.chunked(256)) {
+                                val placeholders = batch.joinToString(",") { "?" }
+                                readRows("WHERE uri IN ($placeholders)", batch.toTypedArray())
+                            }
+                        }
+                        CachedPhoneLibrary(PhoneMediaSnapshot(rows, identities, fingerprints),
+                            PhoneStoreStamp(version, storedGeneration), complete = addresses == null)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: SQLiteDatabaseCorruptException) {
+                    SQLiteDatabase.deleteDatabase(file)
+                    null
+                } catch (_: Exception) {
+                    null
+                }
+            }
+        }
+
+    suspend fun replace(
+        access: String,
+        privacy: String,
+        stamp: PhoneStoreStamp,
+        snapshot: PhoneMediaSnapshot,
+        valid: () -> Boolean,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val version = stamp.versions ?: return@withContext false
+        val generation = stamp.generation ?: return@withContext false
+        if (snapshot.items.size > MAX_ROWS) return@withContext false
+        GalleryStartupCatalog.databaseMutex.withLock {
+            if (!valid()) return@withLock false
+            try {
+                val incoming = LinkedHashMap<String, Record>()
+                for (row in snapshot.items) {
+                    currentCoroutineContext().ensureActive()
+                    val uri = requireNotNull(row.savedUri)
+                    require(row.providerId == "device" && row.state == DownloadState.COMPLETED)
+                    require(row.mediaType in VISUAL_TYPES && !row.hidden && !row.isPrivate)
+                    require(incoming.put(uri, Record(row, requireNotNull(snapshot.identities[uri]),
+                        snapshot.fingerprints[uri])) == null)
+                }
+                SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
+                    db.beginTransaction()
+                    try {
+                        createTables(db)
+                        val removed = ArrayList<String>()
+                        db.rawQuery("SELECT $COLUMNS FROM visual_provider", null).use { cursor ->
+                            while (cursor.moveToNext()) {
+                                currentCoroutineContext().ensureActive()
+                                val old = cursor.record()
+                                val uri = requireNotNull(old.row.savedUri)
+                                val next = incoming[uri]
+                                if (next == null) removed.add(uri)
+                                else if (old == next) incoming.remove(uri)
+                            }
+                        }
+                        for (uri in removed) {
+                            currentCoroutineContext().ensureActive()
+                            db.delete("visual_provider", "uri=?", arrayOf(uri))
+                        }
+                        for (record in incoming.values) {
+                            currentCoroutineContext().ensureActive()
+                            check(db.replaceOrThrow("visual_provider", null, record.values()) != -1L)
+                        }
+                        db.replaceOrThrow("visual_provider_stamp", null, ContentValues().apply {
+                            put("slot", 1)
+                            put("access", access)
+                            put("privacy", privacy)
+                            put("version", version)
+                            put("generation", generation)
+                            put("total", snapshot.items.size)
+                        })
+                        currentCoroutineContext().ensureActive()
+                        if (!valid()) return@withLock false
+                        db.setTransactionSuccessful()
+                    } finally {
+                        db.endTransaction()
+                    }
+                }
+                true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: SQLiteDatabaseCorruptException) {
+                SQLiteDatabase.deleteDatabase(file)
+                false
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }
+
+    private fun generationsAdvance(before: String, after: String): Boolean {
+        fun parse(stamp: String): Map<String, Long>? = buildMap {
+            for (entry in stamp.split('|')) {
+                val volume = entry.substringBeforeLast(':', "")
+                val generation = entry.substringAfterLast(':', "").toLongOrNull() ?: return null
+                if (volume.isBlank() || generation < 0 || put(volume, generation) != null) return null
+            }
+        }
+        val old = parse(before) ?: return false
+        val current = parse(after) ?: return false
+        return old.keys == current.keys && old.all { (volume, value) -> current.getValue(volume) >= value }
+    }
+
+    private fun createTables(db: SQLiteDatabase) {
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS visual_provider (
+                uri TEXT PRIMARY KEY NOT NULL, legacy_id TEXT NOT NULL, kind TEXT NOT NULL,
+                name TEXT NOT NULL, bytes INTEGER, created INTEGER NOT NULL, album TEXT,
+                bucket TEXT, duration INTEGER, fingerprint TEXT, aliases TEXT NOT NULL
+            )
+        """.trimIndent())
+        db.execSQL("""
+            CREATE INDEX IF NOT EXISTS visual_provider_date
+            ON visual_provider(created DESC, legacy_id, uri)
+        """.trimIndent())
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS visual_provider_stamp (
+                slot INTEGER PRIMARY KEY CHECK(slot=1), access TEXT NOT NULL, privacy TEXT NOT NULL,
+                version TEXT NOT NULL, generation TEXT NOT NULL, total INTEGER NOT NULL
+            )
+        """.trimIndent())
+    }
+
+    // Legacy IDs are annotations for the compatibility reader. The unique key
+    // of this table is the entire typed provider address, never the number alone.
+    private data class Record(val row: DownloadEntity, val aliases: Set<String>, val fingerprint: String?) {
+        fun values() = ContentValues().apply {
+            put("uri", row.savedUri)
+            put("legacy_id", row.id)
+            put("kind", row.mediaType.name)
+            put("name", row.originalName)
+            put("bytes", row.sizeBytes)
+            put("created", row.createdAtEpochMillis)
+            put("album", row.groupId)
+            put("bucket", row.bulkMediaKey)
+            put("duration", row.durationMs)
+            put("fingerprint", fingerprint)
+            put("aliases", JSONArray(aliases.sorted()).toString())
+        }
+    }
+
+    private fun Cursor.record(): Record {
+        val uri = getString(0)
+        val type = MediaType.valueOf(getString(2))
+        require(type in VISUAL_TYPES)
+        val array = JSONArray(getString(10))
+        return Record(
+            DownloadEntity(getString(1), "device", getString(3), type, DownloadState.COMPLETED,
+                uri, nullableLong(4), getLong(5), previewUrl = uri, groupId = getString(6),
+                bulkMediaKey = getString(7), durationMs = nullableLong(8)),
+            (0 until array.length()).mapTo(linkedSetOf(), array::getString),
+            getString(9)
+        )
+    }
+
+    private fun Cursor.nullableLong(index: Int): Long? = if (isNull(index)) null else getLong(index)
+
+    companion object {
+        private const val MAX_ROWS = 100_000
+        private const val COLUMNS = "uri,legacy_id,kind,name,bytes,created,album,bucket,duration,fingerprint,aliases"
+        private val VISUAL_TYPES = setOf(MediaType.PHOTO, MediaType.VIDEO)
+    }
+}

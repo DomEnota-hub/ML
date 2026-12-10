@@ -28,7 +28,77 @@ internal data class GalleryStartupBasis(
 internal data class GalleryStartupProof(val fence:String,val stamp:PhoneStoreStamp)
 internal class GalleryStartupDisplay(val snapshot:StartupGallery,
     val valid:()->Boolean,val verify:suspend (StartupMedia)->Boolean,
-    val page:suspend (String,Int)->List<StartupMedia>? = {_,_->null})
+    val page:suspend (String,Int)->List<StartupMedia>? = {_,_->null},
+    val hasAlbumSummary: Boolean = true)
+
+/**
+ * A bounded, read-only view of the current provider generation. Album totals
+ * and app membership continue to come from the complete catalog.
+ */
+@Composable
+internal fun rememberVisualProviderPreview(
+    foreground: Boolean,
+    model: LibraryViewModel,
+    pictures: PhoneLibraryState,
+    privacy: Set<String>?,
+    visibility: FolderVisibilityLibraryGuard?,
+    archive: List<SimpleArchiveRecord>?,
+): GalleryStartupDisplay? {
+    val privacyGeneration by DuplicatePrivacyGuard.changes.collectAsStateWithLifecycle()
+    val moveOwners by model.galleryStartupPrivateMoves.collectAsStateWithLifecycle()
+    val recovering by HistoricalRecoverySignals.isRunning.collectAsStateWithLifecycle()
+    val archiveRevision = SimpleArchiveStore.revision()
+    val active = foreground && pictures.loaded && pictures.message == null &&
+        privacy != null && visibility != null && !visibility.policy.unknownPending &&
+        archive != null && moveOwners == 0 && !recovering
+    var display by remember(pictures.revision, pictures.accessEpoch, privacy, visibility, archive,
+        archiveRevision, privacyGeneration, active) { mutableStateOf<GalleryStartupDisplay?>(null) }
+
+    LaunchedEffect(pictures.revision, pictures.accessEpoch, privacy, visibility, archive,
+        archiveRevision, privacyGeneration, active) {
+        if (!active || privacy == null || visibility == null || archive == null) return@LaunchedEffect
+        val admittedGeneration = privacyGeneration
+        fun valid() = model.visualProviderPreviewAllowed(
+            pictures, privacy, visibility, admittedGeneration, archiveRevision
+        )
+        if (!valid()) return@LaunchedEffect
+        if (!model.visualProviderPreviewJournalReady() || !valid()) return@LaunchedEffect
+        val first = withContext(Dispatchers.Default) {
+            visualProviderPreviewRows(pictures, privacy, visibility, archive)
+        }
+        if (first.isEmpty() || !valid()) return@LaunchedEffect
+        val snapshot = StartupGallery(emptyList(), 0, 0, 0, null, null, null, first, null, emptyList())
+        display = GalleryStartupDisplay(snapshot, ::valid, verify = { media ->
+            valid() && model.verifyVisualProviderPreviewRow(media, privacy, visibility, archive) && valid()
+        }, hasAlbumSummary = false)
+    }
+    return display?.takeIf { active && it.valid() }
+}
+
+internal fun visualProviderPreviewRows(
+    pictures: PhoneLibraryState,
+    privacy: Set<String>,
+    visibility: FolderVisibilityLibraryGuard,
+    archive: List<SimpleArchiveRecord>,
+): List<StartupMedia> {
+    if (visibility.policy.unknownPending) return emptyList()
+    val archiveByUri = archive.groupBy { it.savedUri }
+    val seen = HashSet<String>()
+    return pictures.items.asSequence().mapNotNull { row ->
+        val uri = row.savedUri ?: return@mapNotNull null
+        val aliases = pictures.identities[uri] ?: return@mapNotNull null
+        val ref = LibraryMediaRef(row.id, aliases + row.id, row, null,
+            row.bulkMediaKey ?: row.groupId, row.groupId)
+        if (visibility.excluded(ref) || collectionRefBlocked(ref, privacy) ||
+            SimpleArchivePolicy.isArchived(archiveByUri[uri].orEmpty(),
+                SimpleArchiveCandidate(row.id, uri, row.mediaType, row.sizeBytes))) return@mapNotNull null
+        val physical = aliases.singleOrNull { it.startsWith("file-stat:") } ?: return@mapNotNull null
+        if (!seen.add(row.id)) return@mapNotNull null
+        StartupMedia(row.id, uri, row.originalName, row.mediaType, row.sizeBytes,
+            row.createdAtEpochMillis, null, row.bulkMediaKey, false,
+            galleryThumbnailVersion(row, pictures.fingerprints[uri], physical), physical)
+    }.take(36).toList()
+}
 
 /** Deliberately conservative for the initial independent read path: legacy
  * hidden/restored locators and pending archive scopes use the canonical path.

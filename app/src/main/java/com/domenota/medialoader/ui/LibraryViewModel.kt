@@ -463,6 +463,22 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
     }
     private val phone = PhoneMediaLibrary(application)
     private val phoneCache = PhoneLibraryCache(application)
+    private val visualProviderCatalog = VisualProviderCatalog(application)
+
+    private fun phoneAccessKey(mode: AppMode): String = PhoneMediaLibrary.permissions(mode)
+        .filter { ContextCompat.checkSelfPermission(getApplication(), it) == PackageManager.PERMISSION_GRANTED }
+        .sorted().joinToString("|")
+
+    private suspend fun clearProviderCache(mode: AppMode) {
+        try {
+            if (mode == AppMode.GALLERY) GalleryStartupCatalog.clear(getApplication())
+            else phoneCache.clear(mode)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            com.domenota.medialoader.core.logging.AppLog.w("Library", "Phone metadata cache reset deferred")
+        }
+    }
     private val appAudioIdentityCache=AppAudioIdentityCache(application)
     private val appVisualIdentityCache=AppAudioIdentityCache(application,visual=true)
     internal suspend fun addressCollectionPhone(uri: String): AddressedFile {
@@ -591,6 +607,59 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                 PhoneMediaLibrary.canReadMissingMetadata(kind,android.os.Build.VERSION.SDK_INT) {
                     ContextCompat.checkSelfPermission(context,it)==PackageManager.PERMISSION_GRANTED
                 }
+            }
+    }
+
+    internal fun visualProviderPreviewAllowed(
+        pictures: PhoneLibraryState,
+        privacy: Set<String>,
+        visibility: FolderVisibilityLibraryGuard,
+        privacyGeneration: Long,
+        archiveRevision: Long,
+    ): Boolean {
+        val current = galleryState.value
+        val context = getApplication<Application>()
+        return current.revision == pictures.revision && current.accessEpoch == pictures.accessEpoch &&
+            galleryAccessEpochState.value == pictures.accessEpoch && privateKeys.value == privacy &&
+            visibilityGuard.value == visibility && !visibility.policy.unknownPending &&
+            mediaRepository.privateMoveBatchActive.value == 0 && !HistoricalRecoverySignals.isRunning.value &&
+            DuplicatePrivacyGuard.changes.value == privacyGeneration &&
+            privacy.containsAll(DuplicatePrivacyGuard.currentBlockedKeys()) &&
+            com.domenota.medialoader.data.archive.SimpleArchiveStore.revisionCurrent(archiveRevision) &&
+            listOf(com.domenota.medialoader.core.model.MediaType.PHOTO,
+                com.domenota.medialoader.core.model.MediaType.VIDEO).all { kind ->
+                PhoneMediaLibrary.canReadMissingMetadata(kind, android.os.Build.VERSION.SDK_INT) {
+                    ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+                }
+            }
+    }
+
+    internal suspend fun visualProviderPreviewJournalReady(): Boolean = withContext(Dispatchers.IO) {
+        // Folder move members are already scoped by the live visibility guard.
+        // Old date and download migrations lack an equivalent per-row read policy.
+        val context = getApplication<Application>()
+        !HistoricalRecoverySignals.hasPendingHistoricalJournal(context) &&
+            !com.domenota.medialoader.data.storage.OldDownloadsRecovery.pending(context)
+    }
+
+    internal suspend fun verifyVisualProviderPreviewRow(
+        media: StartupMedia,
+        privacy: Set<String>,
+        visibility: FolderVisibilityLibraryGuard,
+        archive: List<com.domenota.medialoader.data.archive.SimpleArchiveRecord>,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val addressed = phone.lookupCollectionAddress(media.uri)
+        val ref = addressed.ref ?: return@withContext false
+        val row = ref.item
+        addressed.status == com.domenota.medialoader.data.storage.SavedFileStatus.PRESENT &&
+            row.id == media.id && row.savedUri == media.uri && row.mediaType == media.type &&
+            row.sizeBytes == media.size && row.createdAtEpochMillis == media.date &&
+            media.physical != null && ref.aliases.singleOrNull { it.startsWith("file-stat:") } == media.physical &&
+            !visibility.excluded(ref) && !collectionRefBlocked(ref, privacy) &&
+            archive.none { archived ->
+                archived.mediaType == row.mediaType &&
+                    (archived.savedUri == media.uri || PublicMediaIdentity.uriKeys(archived.savedUri).any(ref.aliases::contains)) &&
+                    (archived.fileSizeBytes == null || row.sizeBytes == null || archived.fileSizeBytes == row.sizeBytes)
             }
     }
 
@@ -807,8 +876,17 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                             snapshot?.takeIf { it.matchesGeneration(wantedStamp,epoch,phonePrivacy) } to running
                         }.first { it.first != null || !it.second }.first
                     } else null
-                    val matched=if(verified!=null)withContext(Dispatchers.IO){
-                        verified.matchingAliasesParallel(pending,cacheBlocked)
+                    val durable = if (verified == null && pending.isNotEmpty() && !galleryScanInProgressState.value) {
+                        val access = phoneAccessKey(AppMode.GALLERY)
+                        val addresses = pending.mapNotNullTo(mutableSetOf()) { visualIdentityTarget(it)?.uri }
+                        visualProviderCatalog.readAddresses(access, phonePrivacy, wantedStamp, addresses)
+                            ?.takeIf { cacheValid() && epoch == galleryAccessEpochState.value &&
+                                access == phoneAccessKey(AppMode.GALLERY) }
+                            ?.let { VerifiedVisualIdentitySnapshot(it.snapshot, it.stamp, epoch, phonePrivacy) }
+                    } else null
+                    val provider = verified ?: durable
+                    val matched=if(provider!=null)withContext(Dispatchers.IO){
+                        provider.matchingAliasesParallel(pending,cacheBlocked)
                     }else emptyMap()
                     val missing=pending.filter{it.savedUri !in matched}
                     val batched=if(missing.isNotEmpty())
@@ -1246,7 +1324,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                     for (mode in recoveryAffectedModes) {
                         storeStamps.remove(mode)
                         refreshedAt.remove(mode)
-                        phoneCache.clear(mode)
+                        clearProviderCache(mode)
                     }
                     externalCatalog.reloadHistoricalMedia()
                     playlistRepository.reloadHistoricalMedia()
@@ -1463,7 +1541,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
             refreshedAt[mode] = now
             state.value = PhoneLibraryState(loaded = true, complete = true, revision = state.value.revision + 1, accessEpoch = accessEpoch, message =
                 if (mode == AppMode.MUSIC) "Разреши доступ к музыке телефона" else "Разреши доступ к фото и видео телефона")
-            viewModelScope.launch { phoneCache.clear(mode) }
+            viewModelScope.launch { clearProviderCache(mode) }
             privateMovePrivacyPending.remove(mode)
             return
         }
@@ -1503,7 +1581,47 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                 }
                 var stamp = phone.storeStamp()
                 if (!stillAllowed()) { refresh(mode, force = true, invalidate = true, reason = PhoneScanReason.ACCESS_CHANGED); return@launch }
-                if (coldStart && !partial && !bootstrapDuringTransfer) {
+                val fullVisualAccess = mode == AppMode.GALLERY && listOf(
+                    com.domenota.medialoader.core.model.MediaType.PHOTO,
+                    com.domenota.medialoader.core.model.MediaType.VIDEO
+                ).all { kind ->
+                    PhoneMediaLibrary.canReadMissingMetadata(kind, android.os.Build.VERSION.SDK_INT) {
+                        ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+                    }
+                }
+                val protectedPhysicalKeys = keys.filterTo(mutableSetOf()) { it.startsWith("file-stat:") }
+                var visualReconciliationSeed: PhoneMediaSnapshot? = null
+                if (coldStart && fullVisualAccess && !partial && !bootstrapDuringTransfer &&
+                    mode !in privateMovePrivacyPending && stamp.generation != null) {
+                    val cached = if (protectedPhysicalKeys.isEmpty())
+                        visualProviderCatalog.readForReconciliation(accessKey, privacy, stamp)
+                    else visualProviderCatalog.read(accessKey, privacy, stamp)
+                    val afterRead = if (cached != null) phone.storeStamp() else stamp
+                    if (!stillAllowed()) {
+                        refresh(mode, force = true, invalidate = true, reason = PhoneScanReason.ACCESS_CHANGED)
+                        return@launch
+                    }
+                    if (cached != null && cached.stamp == stamp && stamp == afterRead) {
+                        state.value = PhoneLibraryState(
+                            items = cached.snapshot.items, identities = cached.snapshot.identities,
+                            fingerprints = cached.snapshot.fingerprints, loaded = true, complete = true,
+                            revision = revision + 1, accessEpoch = accessEpoch
+                        )
+                        storeStamps[mode] = stamp
+                        verifiedVisualIdentity.value = VerifiedVisualIdentitySnapshot(cached.snapshot, stamp, accessEpoch, privacy)
+                        refreshedAt[mode] = android.os.SystemClock.elapsedRealtime()
+                        com.domenota.medialoader.core.logging.DetailedPerformance.measure(
+                            com.domenota.medialoader.core.logging.PerfWork.PHONE_SCAN_SKIPPED) {}
+                        com.domenota.medialoader.core.logging.AppLog.i("Library",
+                            "Phone scan skipped · owner=phone · mode=GALLERY · stamp=verified_visual_sql")
+                        return@launch
+                    }
+                    if (cached != null && cached.stamp.versions == afterRead.versions && stamp == afterRead) {
+                        visualReconciliationSeed = cached.snapshot
+                    }
+                    stamp = afterRead
+                }
+                if (mode == AppMode.MUSIC && coldStart && !bootstrapDuringTransfer) {
                     val cached = phoneCache.read(mode, accessKey, privacy, stamp)
                     if (!stillAllowed()) { refresh(mode, force = true, invalidate = true, reason = PhoneScanReason.ACCESS_CHANGED); return@launch }
                     if (cached != null) {
@@ -1513,30 +1631,17 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                             fingerprints = cached.snapshot.fingerprints, loaded = true, loading = false,
                             revision = revision, requiresValidation = false, accessEpoch = accessEpoch, complete = cached.complete)
                         storeStamps[mode] = cached.stamp
-                        if(mode==AppMode.GALLERY&&cached.complete&&cached.stamp==stamp&&stamp.generation!=null&&
-                            listOf(com.domenota.medialoader.core.model.MediaType.PHOTO,com.domenota.medialoader.core.model.MediaType.VIDEO).all { kind ->
-                                PhoneMediaLibrary.canReadMissingMetadata(kind,android.os.Build.VERSION.SDK_INT) {
-                                    ContextCompat.checkSelfPermission(context,it)==PackageManager.PERMISSION_GRANTED
-                                }
-                            } && stillAllowed()) {
-                            // A second stamp read closes the cache-read interval. Only an
-                            // exact, complete and fully permitted gallery cache can avoid
-                            // the redundant cold enumeration. All other cases scan normally.
-                            val confirmedStamp=phone.storeStamp()
-                            if(confirmedStamp==stamp && stillAllowed() &&
-                                !HistoricalRecoverySignals.isRunning.value && mode !in privateMovePrivacyPending) {
-                                verifiedVisualIdentity.value=VerifiedVisualIdentitySnapshot(cached.snapshot,stamp,accessEpoch,privacy)
-                                refreshedAt[mode]=android.os.SystemClock.elapsedRealtime()
-                                com.domenota.medialoader.core.logging.DetailedPerformance.measure(com.domenota.medialoader.core.logging.PerfWork.PHONE_SCAN_SKIPPED) {}
-                                com.domenota.medialoader.core.logging.AppLog.i("Library","Phone scan skipped · owner=phone · mode=$mode · stamp=verified_cold_cache")
-                                return@launch
-                            }
-                            stamp=confirmedStamp
-                            if(!stillAllowed()) { refresh(mode,force=true,invalidate=true,reason=PhoneScanReason.ACCESS_CHANGED); return@launch }
-                        }
                     }
                 }
                 val previousStamp = storeStamps[mode]
+                if (mode == AppMode.GALLERY && previousStamp?.versions != null &&
+                    stamp.versions != null && previousStamp.versions != stamp.versions) {
+                    // A recreated provider can reuse numeric IDs. Revoke the old
+                    // visual epoch before any of its rows can accompany the new scan.
+                    storeStamps.remove(mode)
+                    refresh(mode, force = true, invalidate = true, reason = PhoneScanReason.ACCESS_CHANGED)
+                    return@launch
+                }
                 if (!blocking && previousStamp?.versions != null && previousStamp.versions != stamp.versions) {
                     // Android can recreate a MediaStore database without revoking access.
                     // Reindex in the background; never discard photos/music already visible.
@@ -1553,9 +1658,12 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                     return@launch
                 }
                 if (blocking) state.value = PhoneLibraryState(loading = true, revision = revision, requiresValidation = true, accessEpoch = accessEpoch)
-                val previous = state.value.takeIf { !blocking && it.loaded }?.let {
+                val previous = state.value.takeIf {
+                    !blocking && it.loaded &&
+                        (mode != AppMode.GALLERY || (previousStamp?.versions != null && previousStamp.versions == stamp.versions))
+                }?.let {
                     PhoneMediaSnapshot(it.items, it.identities, it.fingerprints)
-                }
+                } ?: visualReconciliationSeed
                 val startedAt = android.os.SystemClock.elapsedRealtime()
                 val scanTiming=com.domenota.medialoader.core.logging.DetailedPerformance.begin()
                 val recoveryTiming=if (scanReason == PhoneScanReason.RECOVERY)
@@ -1580,14 +1688,20 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                 }
                 } else null
                 var scanMetrics=com.domenota.medialoader.data.library.PhoneScanMetrics()
-                val snapshot = phone.scanSnapshotMeasured(mode, previous, keys.filterTo(mutableSetOf()) { it.startsWith("file-stat:") }, progress) { scanMetrics=it }
+                val snapshot = phone.scanSnapshotMeasured(mode, previous, protectedPhysicalKeys, progress) { scanMetrics=it }
                 com.domenota.medialoader.core.logging.DetailedPerformance.end(com.domenota.medialoader.core.logging.PerfWork.PHONE_SCAN,scanTiming)
                 com.domenota.medialoader.core.logging.DetailedPerformance.end(com.domenota.medialoader.core.logging.PerfWork.PHONE_SCAN_RECOVERY,recoveryTiming)
                 com.domenota.medialoader.core.logging.AppLog.i("Library", "Phone scan finished · owner=phone · mode=$mode · reason=$scanReason · generation=$scanGeneration · accessEpoch=$accessEpoch · count=${snapshot.items.size} · ms=${android.os.SystemClock.elapsedRealtime() - startedAt} · ${scanMetrics.logFields()}")
                 val after = phone.storeStamp()
                 if (!stillAllowed()) { refresh(mode, force = true, invalidate = true, reason = PhoneScanReason.ACCESS_CHANGED); return@launch }
-                if (stamp.versions != null && after.versions != stamp.versions)
+                if (stamp.versions != null && after.versions != stamp.versions) {
+                    if (mode == AppMode.GALLERY && after.versions != null) {
+                        storeStamps.remove(mode)
+                        refresh(mode, force = true, invalidate = true, reason = PhoneScanReason.ACCESS_CHANGED)
+                        return@launch
+                    }
                     throw java.io.IOException("MediaStore database changed during indexing")
+                }
                 // Never label a scan with a newer generation that it may not have observed.
                 stamp = PhoneStoreStamp(stamp.versions, stamp.generation.takeIf { after == stamp })
                 val existing = state.value
@@ -1611,9 +1725,19 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                 privateMovePrivacyPending.remove(mode)
                 if (mode==AppMode.MUSIC && !HistoricalRecoverySignals.isRunning.value && (changedAccess || !unchanged))
                     AudioWaveformPrecompute.request(context)
-                if (!bootstrapDuringTransfer && !partial && (!unchanged || previousStamp != stamp)) try { phoneCache.write(mode, accessKey, privacy, stamp, snapshot) }
-                catch (e: CancellationException) { throw e }
-                catch (_: Exception) { com.domenota.medialoader.core.logging.AppLog.w("Library", "Phone metadata cache save deferred") }
+                if (!bootstrapDuringTransfer && !partial && (!unchanged || previousStamp != stamp)) {
+                    try {
+                        if (fullVisualAccess && stamp.generation != null) {
+                            visualProviderCatalog.replace(accessKey, privacy, stamp, snapshot, ::stillAllowed)
+                        } else if (mode == AppMode.MUSIC) {
+                            phoneCache.write(mode, accessKey, privacy, stamp, snapshot)
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        com.domenota.medialoader.core.logging.AppLog.w("Library", "Phone metadata cache save deferred")
+                    }
+                }
             }
             catch (e: CancellationException) {
                 com.domenota.medialoader.core.logging.AppLog.i("Library", "Phone scan cancelled · owner=phone · mode=$mode · reason=$scanReason · generation=$scanGeneration · accessEpoch=$accessEpoch")

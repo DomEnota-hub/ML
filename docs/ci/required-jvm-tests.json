@@ -11737,5 +11737,29 @@
   "com.domenota.medialoader.ui.screens.gallery.GalleryStartupPreviewTest#cachedCountsAndCameraAppearWhileLiveCatalogueIsPendingWithoutMediaActions": {
     "skipped": false,
     "failed": false
+  },
+  "com.domenota.medialoader.data.library.VisualProviderCatalogTest#exactGenerationAndAccessRoundTripWithCollidingLegacyIds": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.library.VisualProviderCatalogTest#rollbackOnLostAdmissionThenCommitChangeAndDeletion": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.library.VisualProviderCatalogTest#rejectsIncompleteStampDuplicateAddressAndPrivateRows": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.VisualProviderPreviewRowsTest#firstPageFiltersPrivateArchiveLegacyAndUnverifiedCandidates": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.library.VisualProviderCatalogTest#reconciliationSeedRequiresSameVersionScopeAndMonotonicGeneration": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.library.VisualProviderCatalogTest#addressedReadUsesFullLocatorAndCannotQualifyAsCompleteInventory": {
+    "skipped": false,
+    "failed": false
   }
 }

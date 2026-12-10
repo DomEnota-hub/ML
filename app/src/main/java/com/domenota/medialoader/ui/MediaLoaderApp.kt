@@ -1213,27 +1213,38 @@ fun MediaLoaderApp(
     var fileStatuses by remember {
         mutableStateOf(emptyMap<String, SavedFileStatus>())
     }
-    // The full history presence check competes with the gallery for provider
-    // calls. Give the canonical visual catalog priority; navigation to another
-    // screen or the bounded timeout releases this non-critical wait.
-    val waitingForGallery by rememberUpdatedState(appMode==AppMode.GALLERY &&
-        (currentRoute==null || currentRoute==AppDestination.Home.route) &&
-        !galleryAlbumCatalogComplete(libraryIndex,phoneGallery,gallerySource!=LibrarySource.APP,true,true))
-    LaunchedEffect(completedUris, fileScanEpoch) {
-        if(waitingForGallery)withTimeoutOrNull(10_000L) {
-            androidx.compose.runtime.snapshotFlow { waitingForGallery }.first { !it }
+    val downloadHistoryVisible = currentRoute == AppDestination.Downloads.route
+    val statusTargets = remember(downloadHistoryVisible, currentRoute, appMode, completedUris, publicDownloads) {
+        when {
+            downloadHistoryVisible -> completedUris
+            appMode == AppMode.DOWNLOADER && currentRoute == AppDestination.Home.route ->
+                publicDownloads.take(3).filter { it.state == DownloadState.COMPLETED }
+                    .map { it.id to it.savedUri }
+            else -> emptyList()
         }
+    }
+    LaunchedEffect(statusTargets, downloadHistoryVisible, fileScanEpoch) {
+        if (statusTargets.isEmpty() && !downloadHistoryVisible) return@LaunchedEffect
         delay(1_200L)
         statusOverrides.clear()
         statusScanActive = true
         try {
-        val (uris, statuses) = withContext(Dispatchers.IO) {
-            completedUris.toMap() to completedUris.associate { (id, uri) -> id to availabilityCache.get(uri) }
+            val (uris, statuses) = withContext(Dispatchers.IO) {
+                statusTargets.toMap() to statusTargets.associate { (id, uri) -> id to availabilityCache.get(uri) }
+            }
+            val overrides = statusOverrides.filter { (id, result) -> uris.containsKey(id) && uris[id] == result.first }
+            val checked = statuses + overrides.mapValues { it.value.second }
+            if (downloadHistoryVisible) {
+                fileStatusUris = uris
+                fileStatuses = checked
+            } else {
+                fileStatusUris = fileStatusUris + uris
+                fileStatuses = fileStatuses + checked
+            }
+        } finally {
+            statusOverrides.clear()
+            statusScanActive = false
         }
-        val overrides = statusOverrides.filter { (id, result) -> uris.containsKey(id) && uris[id] == result.first }
-        fileStatusUris = uris
-        fileStatuses = if (overrides.isEmpty()) statuses else statuses + overrides.mapValues { it.value.second }
-        } finally { statusOverrides.clear(); statusScanActive = false }
     }
     val musicVisibilityPrefs=remember(context){context.getSharedPreferences("music_folder_visibility",0)}
     var organizationHidden by remember{mutableStateOf(musicVisibilityPrefs.getStringSet("hidden_tracks",emptySet()).orEmpty().toSet())}
@@ -1606,7 +1617,12 @@ fun MediaLoaderApp(
             .mapTo(mutableSetOf()) { it.downloadId }
     }
     // Home renders only three recent entries; do not format the entire library on main.
-    val recentDownloadItems = remember(publicDownloads,fileStatuses) { publicDownloads.take(3).map { it.toUi(fileStatuses[it.id] ?: SavedFileStatus.UNCHECKED) } }
+    val recentDownloadItems = remember(publicDownloads, fileStatuses, fileStatusUris) {
+        publicDownloads.take(3).map { row ->
+            row.toUi(fileStatuses[row.id]?.takeIf { fileStatusUris[row.id] == row.savedUri }
+                ?: SavedFileStatus.UNCHECKED)
+        }
+    }
 
     val archiveActions = rememberSimpleArchiveActions(context, archiveSession, viewModel, libraryModel,
         fileActionScope, availabilityCache, SimpleArchiveInputs(publicLibraryRefs, guardedPublicRefs.orEmpty(),
@@ -2927,7 +2943,7 @@ fun MediaLoaderApp(
                 }
             },
             LibraryRouteContent(AppDestination.Downloads.route) {
-                val downloadItems = remember(downloads, fileStatuses, visibilityGuard, folderRefs,nomediaHistoryIds,archivedRecords,simpleArchiveLoaded) {
+                val downloadItems = remember(downloads, fileStatuses, fileStatusUris, visibilityGuard, folderRefs,nomediaHistoryIds,archivedRecords,simpleArchiveLoaded) {
                     downloads.filter { row -> simpleArchiveLoaded && !isSimplyArchived(row) }.filter { row ->
                         visibilityGuard?.canOpen(row,null,emptyList()) == true ||
                         (row.id in nomediaHistoryIds && !row.hidden && !row.isPrivate &&
@@ -2937,7 +2953,8 @@ fun MediaLoaderApp(
                                 guard.policy.snapshot.receipts.none { it.downloadId == row.id }
                             } == true) ||
                         folderRefsById[row.id]?.item?.savedUri == row.savedUri && row.savedUri != null
-                    }.map { it.toUi(fileStatuses[it.id] ?: SavedFileStatus.UNCHECKED) }
+                    }.map { row -> row.toUi(fileStatuses[row.id]?.takeIf { fileStatusUris[row.id] == row.savedUri }
+                        ?: SavedFileStatus.UNCHECKED) }
                 }
                 CompositionLocalProvider(LocalDrawerAdmission provides drawerAdmission.takeIf{currentRoute==AppDestination.Downloads.route}){
                 DownloadsScreen(
@@ -4638,10 +4655,16 @@ private fun rememberGalleryReadModel(
             AppLog.i("Library","Gallery albums ready · source=$gallerySource · albums=${galleryBrowse.value.albums.size} · media=${galleryBrowse.value.media.size} · ms=${android.os.SystemClock.elapsedRealtime()-galleryStart}")
         }
     }
-    val startup = rememberGalleryStartupDisplay(gallerySource, appMode==AppMode.GALLERY && currentRoute==AppDestination.Home.route,
-        libraryModel, libraryPrivateKeys, visibilityGuard, historySnapshot, catalogFolders,
-        archive, galleryAccessEpoch, phoneGallery, galleryBrowse.value,
-        galleryCatalogComplete, libraryIndex.appComplete, galleryPublicRefs)
+    val galleryForeground = appMode == AppMode.GALLERY && currentRoute == AppDestination.Home.route
+    val startup = if (gallerySource == LibrarySource.PHONE) {
+        rememberVisualProviderPreview(galleryForeground && !galleryCatalogComplete,
+            libraryModel, phoneGallery, libraryPrivateKeys, visibilityGuard, archive)
+    } else {
+        rememberGalleryStartupDisplay(gallerySource, galleryForeground,
+            libraryModel, libraryPrivateKeys, visibilityGuard, historySnapshot, catalogFolders,
+            archive, galleryAccessEpoch, phoneGallery, galleryBrowse.value,
+            galleryCatalogComplete, libraryIndex.appComplete, galleryPublicRefs)
+    }
     return GalleryReadModel(galleryBrowse, galleryRetentionAccess, galleryCatalogComplete,
         galleryForegroundPending, galleryReadyReported, galleryAssignments, galleryBuckets, startup)
 }
