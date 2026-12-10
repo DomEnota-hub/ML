@@ -1209,7 +1209,16 @@ fun MediaLoaderApp(
     var fileStatuses by remember {
         mutableStateOf(emptyMap<String, SavedFileStatus>())
     }
+    // The full history presence check competes with the gallery for provider
+    // calls. Give the canonical visual catalog priority; navigation to another
+    // screen or the bounded timeout releases this non-critical wait.
+    val waitingForGallery by rememberUpdatedState(appMode==AppMode.GALLERY &&
+        (currentRoute==null || currentRoute==AppDestination.Home.route) &&
+        !galleryAlbumCatalogComplete(libraryIndex,phoneGallery,gallerySource!=LibrarySource.APP,true,true))
     LaunchedEffect(completedUris, fileScanEpoch) {
+        if(waitingForGallery)withTimeoutOrNull(10_000L) {
+            androidx.compose.runtime.snapshotFlow { waitingForGallery }.first { !it }
+        }
         delay(1_200L)
         statusOverrides.clear()
         statusScanActive = true

@@ -1434,7 +1434,22 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                                 PhoneMediaLibrary.canReadMissingMetadata(kind,android.os.Build.VERSION.SDK_INT) {
                                     ContextCompat.checkSelfPermission(context,it)==PackageManager.PERMISSION_GRANTED
                                 }
-                            } && stillAllowed())verifiedVisualIdentity.value=VerifiedVisualIdentitySnapshot(cached.snapshot,stamp,accessEpoch,privacy)
+                            } && stillAllowed()) {
+                            // A second stamp read closes the cache-read interval. Only an
+                            // exact, complete and fully permitted gallery cache can avoid
+                            // the redundant cold enumeration. All other cases scan normally.
+                            val confirmedStamp=phone.storeStamp()
+                            if(confirmedStamp==stamp && stillAllowed() &&
+                                !HistoricalRecoverySignals.isRunning.value && mode !in privateMovePrivacyPending) {
+                                verifiedVisualIdentity.value=VerifiedVisualIdentitySnapshot(cached.snapshot,stamp,accessEpoch,privacy)
+                                refreshedAt[mode]=android.os.SystemClock.elapsedRealtime()
+                                com.domenota.medialoader.core.logging.DetailedPerformance.measure(com.domenota.medialoader.core.logging.PerfWork.PHONE_SCAN_SKIPPED) {}
+                                com.domenota.medialoader.core.logging.AppLog.i("Library","Phone scan skipped · owner=phone · mode=$mode · stamp=verified_cold_cache")
+                                return@launch
+                            }
+                            stamp=confirmedStamp
+                            if(!stillAllowed()) { refresh(mode,force=true,invalidate=true,reason=PhoneScanReason.ACCESS_CHANGED); return@launch }
+                        }
                     }
                 }
                 val previousStamp = storeStamps[mode]

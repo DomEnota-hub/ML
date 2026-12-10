@@ -120,11 +120,17 @@ class PhoneMediaLibrary(context: Context) {
                         val path = columns.raw("_data")?.takeIf { it.isNotBlank() }
                         val modified = columns.number("date_modified")
                         val generation = if (Build.VERSION.SDK_INT >= 30) columns.number(MediaStore.MediaColumns.GENERATION_MODIFIED) else null
-                        val fingerprint = listOf(path, row.savedUri, row.originalName, row.sizeBytes,
-                            row.createdAtEpochMillis, row.groupId, row.bulkMediaKey, row.durationMs,
-                            row.sourceAudioArtist, row.sourceAudioTitle, modified, generation).joinToString("\u0000")
-                        fingerprints[savedUri] = fingerprint
-                        val reusable = (modified != null || generation != null) && previous?.fingerprints?.get(savedUri) == fingerprint
+                        val fingerprint = buildString {
+                            append(path); append('\u0000'); append(row.savedUri); append('\u0000')
+                            append(row.originalName); append('\u0000'); append(row.sizeBytes); append('\u0000')
+                            append(row.createdAtEpochMillis); append('\u0000'); append(row.groupId); append('\u0000')
+                            append(row.bulkMediaKey); append('\u0000'); append(row.durationMs); append('\u0000')
+                            append(row.sourceAudioArtist); append('\u0000'); append(row.sourceAudioTitle); append('\u0000')
+                            append(modified); append('\u0000'); append(generation)
+                        }
+                        val oldFingerprint=previous?.fingerprints?.get(savedUri)
+                        val reusable = (modified != null || generation != null) && oldFingerprint == fingerprint
+                        fingerprints[savedUri] = if(reusable) requireNotNull(oldFingerprint) else fingerprint
                         val identityStart=android.os.SystemClock.elapsedRealtimeNanos()
                         identities[savedUri] = previous?.identities?.get(savedUri)?.takeIf { reusable }?.also { reusedCount++ } ?: run {
                             val identity = com.domenota.medialoader.data.playback.PublicMediaIdentity
