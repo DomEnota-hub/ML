@@ -398,6 +398,7 @@ internal fun LocalVideoPlayer(
     galleryPlaybackOwner: GalleryVideoPlaybackOwner? = null,
     onGalleryRetry: (() -> Unit)? = null,
     onSwipeVideo: ((Int) -> Unit)? = null,
+    onSwipePausedMedia: ((Int) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val gestureThresholdPx = with(LocalDensity.current) { 24.dp.toPx() }
@@ -485,6 +486,7 @@ internal fun LocalVideoPlayer(
     var playbackGestureActive by remember(player) { mutableStateOf(playbackOwnsGestures()) }
     val notifyGestureOwnership by rememberUpdatedState(onPlaybackGestureOwnershipChanged)
     val swipeVideo by rememberUpdatedState(onSwipeVideo)
+    val swipePausedMedia by rememberUpdatedState(onSwipePausedMedia)
     fun publishGestureOwnership() {
         val owns = playbackOwnsGestures()
         playbackGestureActive = owns
@@ -618,6 +620,10 @@ internal fun LocalVideoPlayer(
                 posterView?.visibility = android.view.View.GONE
             }
 
+            override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+                AppLog.i("VideoPlayer", "PLAYER_POSITION_DISCONTINUITY session=$playerSession reason=$reason oldMs=${oldPosition.positionMs} newMs=${newPosition.positionMs}")
+            }
+
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
             }
@@ -651,10 +657,10 @@ internal fun LocalVideoPlayer(
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
-                if (videoSize.width > 0 && videoSize.height > 0) {
-                    sourceAspectRatio = videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height
-                    val rotatedLandscape = videoSize.width.toFloat() / videoSize.height > 1.05f
-                    onVideoOrientation(rotatedLandscape)
+                VideoPlayerUiPolicy.validAspectRatio(videoSize.width, videoSize.height, videoSize.pixelWidthHeightRatio)?.let { ratio ->
+                    sourceAspectRatio = ratio
+                    onVideoOrientation(ratio > 1.05f)
+                    AppLog.i("VideoPlayer", "PLAYER_VIDEO_SIZE session=$playerSession width=${videoSize.width} height=${videoSize.height} ratio=$ratio")
                 }
             }
 
@@ -961,6 +967,7 @@ internal fun LocalVideoPlayer(
                         // Native-only setters above require one in Media3 1.9.0.
                         resizeMode = videoResizeMode
                         this.player = player
+                        AppLog.i("VideoPlayer", "PLAYER_VIEW_CREATED session=$playerSession view=${System.identityHashCode(this)}")
                         setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                         setBackgroundColor(android.graphics.Color.BLACK)
                         // Keep a matching frame above the video surface until a real frame is drawn.
@@ -984,14 +991,19 @@ internal fun LocalVideoPlayer(
                     }
                     if(it.player !== player)it.player = player
                     if(it.resizeMode != videoResizeMode)it.resizeMode = videoResizeMode
-                    it.findViewById<AspectRatioFrameLayout>(androidx.media3.ui.R.id.exo_content_frame)
-                        ?.setAspectRatio(forcedAspectRatio ?: sourceAspectRatio)
+                    // Never overwrite Media3's content frame with an unknown/zero aspect.
+                    val ratio = (forcedAspectRatio ?: sourceAspectRatio).takeIf { value -> value.isFinite() && value > 0f }
+                    if (ratio != null) it.findViewById<AspectRatioFrameLayout>(androidx.media3.ui.R.id.exo_content_frame)
+                        ?.setAspectRatio(ratio)
                     posterView?.apply {
                         setImageBitmap(poster.bitmap)
                         visibility = if (renderedFirstFrame) android.view.View.GONE else android.view.View.VISIBLE
                     }
                 },
-                onRelease = { it.player = null },
+                onRelease = {
+                    AppLog.i("VideoPlayer", "PLAYER_VIEW_RELEASED session=$playerSession view=${System.identityHashCode(it)}")
+                    it.player = null
+                },
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -1174,18 +1186,20 @@ internal fun LocalVideoPlayer(
                         onHoldEnd = { endHoldSpeed() },
                     )
                 }) {
-                // Paused: the ordinary pager still owns horizontal motion.
-                // Playing: the origin fixes seek vs switch for the whole gesture.
-                if (galleryPagingEnabled && playbackGestureActive) Box(
+                // The stable video layer sits outside the lazy pager.
+                // Paused swipes request adjacent media; playing keeps seek/video switch.
+                if (galleryPagingEnabled && (playbackGestureActive || onSwipePausedMedia != null)) Box(
                     Modifier.align(Alignment.BottomCenter).fillMaxSize()
                         .pointerInput(player, playableDurationMs, playbackGestureActive, videoViewportSize) {
                             var distanceX = 0f
                             var distanceY = 0f
+                            var pausedGesture = false
                             var mode = com.domenota.medialoader.data.editor.GalleryHorizontalMode.NONE
                             detectHorizontalDragGestures(
                                 onDragStart = {
                                     distanceX = 0f
                                     distanceY = 0f
+                                    pausedGesture = !playbackOwnsGestures() && !holdSpeed.active && swipePausedMedia != null
                                     mode = if (playbackOwnsGestures() && !holdSpeed.active)
                                         VideoGesturePolicy.galleryHorizontalMode(gestureOrigin.y, size.height.toFloat(), swipeVideo != null)
                                     else com.domenota.medialoader.data.editor.GalleryHorizontalMode.NONE
@@ -1199,7 +1213,11 @@ internal fun LocalVideoPlayer(
                                 },
                                 onHorizontalDrag = { change, _ ->
                                     if (holdSpeed.active) change.consume()
-                                    else if (playbackOwnsGestures() && mode != com.domenota.medialoader.data.editor.GalleryHorizontalMode.NONE) {
+                                    else if (pausedGesture && !playbackOwnsGestures()) {
+                                        distanceX = change.position.x - gestureOrigin.x
+                                        distanceY = change.position.y - gestureOrigin.y
+                                        change.consume()
+                                    } else if (playbackOwnsGestures() && mode != com.domenota.medialoader.data.editor.GalleryHorizontalMode.NONE) {
                                         distanceX = change.position.x - gestureOrigin.x
                                         distanceY = change.position.y - gestureOrigin.y
                                         if (mode == com.domenota.medialoader.data.editor.GalleryHorizontalMode.SEEK)
@@ -1208,7 +1226,9 @@ internal fun LocalVideoPlayer(
                                     }
                                 },
                                 onDragEnd = {
-                                    if (!holdSpeed.active && playbackOwnsGestures()) when (mode) {
+                                    if (pausedGesture && !holdSpeed.active && !playbackOwnsGestures())
+                                        VideoGesturePolicy.gallerySwipeDirection(distanceX, size.width.toFloat(), gestureThresholdPx, distanceY)?.let { swipePausedMedia?.invoke(it) }
+                                    else if (!holdSpeed.active && playbackOwnsGestures()) when (mode) {
                                         com.domenota.medialoader.data.editor.GalleryHorizontalMode.SEEK -> {
                                             val target = VideoScrubPolicy.target(player.currentPosition, distanceX, size.width, playableDurationMs)
                                             player.seekTo(target)

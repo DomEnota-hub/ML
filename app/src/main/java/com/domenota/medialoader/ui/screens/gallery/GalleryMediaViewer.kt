@@ -192,7 +192,10 @@ internal fun GalleryMediaViewer(
         if (target == null) { onBack(); return@LaunchedEffect }
         val next = GalleryViewerState.Selection.of(target)
         if (episodeNavigation?.first != next) episodeNavigation = null
-        pager.scrollToPage(layoutIds.indexOf(target.id))
+        val targetPage = layoutIds.indexOf(target.id)
+        // Do not restart pager measurement for the identical settled slot.
+        if (targetPage >= 0 && (pager.currentPage != targetPage || pager.isScrollInProgress))
+            pager.scrollToPage(targetPage)
         if (selection != next) {
             selection = next
             zoomed = false
@@ -326,7 +329,8 @@ internal fun GalleryMediaViewer(
     Box(Modifier.fillMaxSize().background(Color.Black)) {
             // Pager may ask its previous key provider for one new index during a size update.
             HorizontalPager(state = pager, key = { page -> layoutIds.getOrNull(page) ?: "pending-gallery-page:$page" }, beyondViewportPageCount = 1,
-                userScrollEnabled = VideoGesturePolicy.galleryCanPage(synchronizedQueue, zoomed, locked, playbackOwnsPager),
+                userScrollEnabled = engineIdentity == null &&
+                    VideoGesturePolicy.galleryCanPage(synchronizedQueue, zoomed, locked, playbackOwnsPager),
                 modifier = Modifier.fillMaxSize()) { page ->
                 // Keep the pager measured, but only its admitted exact source
                 // may survive a rebind. A stale numeric page is never admission.
@@ -336,7 +340,8 @@ internal fun GalleryMediaViewer(
                 val isSelected = selection?.matches(row) == true
                 if (!synchronizedQueue && !isSelected) return@HorizontalPager
                 val uri = Uri.parse(requireNotNull(row.savedUri))
-                val poster = if (row.mediaType == MediaType.VIDEO) rememberVideoViewerPoster(row.id, uri,
+                // The selected video owns its poster and surface outside the lazy pager.
+                val poster = if (row.mediaType == MediaType.VIDEO && !(isSelected && playbackEngine != null)) rememberVideoViewerPoster(row.id, uri,
                     observeResume = !isSelected, cache = posterCache, asyncResume = true,
                     positionOverride = playbackEngine?.takeIf { it.identity == identity }?.initialPosition) else null
                 if (row.mediaType == MediaType.PHOTO) key(identity) {
@@ -344,11 +349,24 @@ internal fun GalleryMediaViewer(
                         onZoomedChanged = { if (selection == identity) zoomed = it }, modifier = Modifier.fillMaxSize(),
                         showMetadata = false, onTap = { if (selection == identity) chrome = !chrome }, photoCache = photoCache, active = isSelected,
                         rotationDegrees = if (isSelected) photoRotation else 0)
-                } else if (playbackEngine != null && playbackEngine.identity == identity &&
-                    GalleryViewerState.canPresentSelectedVideo(selection, row, synchronizedQueue,
-                        page, pager.settledPage, pager.isScrollInProgress)) key(identity, playbackEngine) {
-                    val previousVideo = if(queuePending) null else VideoPlayerUiPolicy.adjacentVideoIndex(videoTypes, page, -1)
-                    val nextVideo = if(queuePending) null else VideoPlayerUiPolicy.adjacentVideoIndex(videoTypes, page, 1)
+                } else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    if (poster != null) VideoViewerPoster(poster, Modifier.fillMaxSize())
+                    Icon(Icons.Rounded.PlayArrow, null, Modifier.size(48.dp), Color.White)
+                }
+            }
+        // One exact admitted source owns the entire video UI, not just ExoPlayer.
+        // Pager slot recycling / queuePending changes must never detach PlayerView.
+        val activeVideo = playbackEngine?.takeIf { it.active && it.identity == engineIdentity }
+        if (activeVideo != null && selectedRow != null) {
+            val row = selectedRow
+            val identity = activeVideo.identity
+            val uri = Uri.parse(requireNotNull(row.savedUri))
+            val selectedIndex = queue.indexOfFirst(identity::matches)
+            StableGalleryVideoSlot(identity, activeVideo) {
+                val poster = rememberVideoViewerPoster(row.id, uri, observeResume = false,
+                    cache = posterCache, asyncResume = true, positionOverride = activeVideo.initialPosition)
+                    val previousVideo = if(queuePending) null else VideoPlayerUiPolicy.adjacentVideoIndex(videoTypes, selectedIndex, -1)
+                    val nextVideo = if(queuePending) null else VideoPlayerUiPolicy.adjacentVideoIndex(videoTypes, selectedIndex, 1)
                     val fromSkipButton = episodeNavigation?.first == identity
                     // Manual swipes stay paused as before; the arrows preserve play/pause intent.
                     LocalVideoPlayer(row.id, uri, fullscreen, locked,
@@ -364,9 +382,9 @@ internal fun GalleryMediaViewer(
                         onNextVideo = nextVideo?.let { queue.getOrNull(it) }?.let(GalleryViewerState.Selection::of)?.let { target ->
                             { playing: Boolean -> navigateVideo(identity, target, playing) }
                         },
-                        galleryPlaybackOwner = playbackEngine,
-                        onGalleryRetry = { if (selection == identity && playbackEngine.active) {
-                            retryPosition = playbackEngine.player.currentPosition.coerceAtLeast(0L)
+                        galleryPlaybackOwner = activeVideo,
+                        onGalleryRetry = { if (selection == identity && activeVideo.active) {
+                            retryPosition = activeVideo.player.currentPosition.coerceAtLeast(0L)
                             engineRetry++
                         } },
                         onSwipeVideo = if (synchronizedQueue && !queuePending && !locked) ({ direction: Int ->
@@ -374,6 +392,14 @@ internal fun GalleryMediaViewer(
                             val at = rows.indexOfFirst(identity::matches)
                             VideoPlayerUiPolicy.adjacentVideoIndex(rows.map { it.mediaType }, at, direction)
                                 ?.let(rows::getOrNull)?.let(GalleryViewerState.Selection::of)?.let { target ->
+                                    navigateVideo(identity, target, keepPlaying = false, swipe = true)
+                                }
+                        }) else null,
+                        onSwipePausedMedia = if (synchronizedQueue && !queuePending && !locked) ({ direction: Int ->
+                            val rows = liveQueue
+                            val at = rows.indexOfFirst(identity::matches)
+                            if (at >= 0 && direction in listOf(-1, 1))
+                                rows.getOrNull(at + direction)?.let(GalleryViewerState.Selection::of)?.let { target ->
                                     navigateVideo(identity, target, keepPlaying = false, swipe = true)
                                 }
                         }) else null,
@@ -401,11 +427,8 @@ internal fun GalleryMediaViewer(
                             } else if (!owns && playbackOwner == source) playbackOwner = null
                         },
                     )
-                } else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    if (poster != null) VideoViewerPoster(poster, Modifier.fillMaxSize())
-                    Icon(Icons.Rounded.PlayArrow, null, Modifier.size(48.dp), Color.White)
-                }
             }
+        }
         // Draw translucent overlays AFTER the pager, so the artwork occupies
         // the same full-screen rectangle whether controls are visible or hidden.
         if (currentAuthorized && chrome && !fullscreen && !locked) {
@@ -624,4 +647,12 @@ private fun PhotoInfoRow(icon: ImageVector, label: String, value: String) {
             Text(value, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
         }
     }
+}
+
+/** A renderer slot keyed ONLY by the admitted file and its engine generation.
+ * Queue readiness, pager position, playback clock and metadata are not keys. */
+@Composable
+internal fun StableGalleryVideoSlot(identity: GalleryViewerState.Selection, owner: Any,
+    content: @Composable () -> Unit) {
+    key(identity, owner) { content() }
 }

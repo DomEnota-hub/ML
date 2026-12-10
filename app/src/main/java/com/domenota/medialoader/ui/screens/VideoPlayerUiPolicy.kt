@@ -4,6 +4,11 @@ internal object VideoPlayerUiPolicy {
     const val CONTROLS_TIMEOUT_MS = 3_000L
     const val NATIVE_CONTROLLER_TIMEOUT_MS = 3_000
 
+    fun validAspectRatio(width: Int, height: Int, pixelRatio: Float): Float? {
+        if (width <= 0 || height <= 0 || !pixelRatio.isFinite() || pixelRatio <= 0f) return null
+        return (width * pixelRatio / height).takeIf { it.isFinite() && it > 0f }
+    }
+
     val playbackSpeeds = listOf(.25f, .5f, .75f, 1f, 1.25f, 1.5f, 2f)
 
     fun nextPlaybackSpeed(current: Float): Float = if (!current.isFinite() || current <= 0f) 1f

@@ -1,6 +1,10 @@
 package com.domenota.medialoader.ui.screens.gallery
 
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.*
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.Text
+import com.domenota.medialoader.core.model.MediaType
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -18,6 +22,42 @@ import org.robolectric.annotation.LooperMode
 @LooperMode(LooperMode.Mode.PAUSED)
 class GalleryStage5ViewerTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    @Test fun stableVideoSlotSurvivesQueueChangesButNotSourceOrEngineChanges() {
+        val first = GalleryViewerState.Selection("a", "content://media/a", false, MediaType.VIDEO)
+        var selected by mutableStateOf<GalleryViewerState.Selection?>(first)
+        var owner by mutableStateOf(Any())
+        var pending by mutableStateOf(false)
+        var index by mutableIntStateOf(0)
+        var mounts = 0
+        var removals = 0
+        compose.setContent {
+            Column {
+                Text("$pending:$index")
+                selected?.let { exact ->
+                    StableGalleryVideoSlot(exact, owner) {
+                        DisposableEffect(Unit) { mounts++; onDispose { removals++ } }
+                        Text("video")
+                    }
+                }
+            }
+        }
+        compose.runOnIdle { assertEquals(1, mounts); assertEquals(0, removals) }
+        repeat(22) {
+            compose.runOnIdle { pending = !pending; index++ }
+            compose.waitForIdle()
+        }
+        compose.runOnIdle {
+            assertEquals(1, mounts); assertEquals(0, removals)
+            owner = Any()
+        }
+        compose.waitForIdle()
+        compose.runOnIdle { assertEquals(2, mounts); assertEquals(1, removals); selected = first.copy(uri = "content://media/b") }
+        compose.waitForIdle()
+        compose.runOnIdle { assertEquals(3, mounts); assertEquals(2, removals); selected = null }
+        compose.waitForIdle()
+        compose.runOnIdle { assertEquals(3, mounts); assertEquals(3, removals) }
+    }
+
     @Test fun photoShareGlyphIsSmallerButButtonStillDispatches() {
         var shared = 0
         compose.setContent {

@@ -5,6 +5,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VideoPlayerUiPolicyTest {
+    @Test fun unknownVideoGeometryCannotOverrideConfirmedContentAspect() {
+        val p = VideoPlayerUiPolicy
+        org.junit.Assert.assertNull(p.validAspectRatio(0, 1080, 1f))
+        org.junit.Assert.assertNull(p.validAspectRatio(1920, 0, 1f))
+        org.junit.Assert.assertNull(p.validAspectRatio(1920, 1080, Float.NaN))
+        org.junit.Assert.assertNull(p.validAspectRatio(1920, 1080, 0f))
+        org.junit.Assert.assertEquals(16f / 9f, requireNotNull(p.validAspectRatio(1920, 1080, 1f)), .0001f)
+        org.junit.Assert.assertEquals(9f / 16f, requireNotNull(p.validAspectRatio(1080, 1920, 1f)), .0001f)
+    }
+
     @Test fun speedMenuAndCycleIncludeQuarterSpeedWithoutDroppingExistingOptions() {
         val policy = VideoPlayerUiPolicy
         val speeds = listOf(.25f, .5f, .75f, 1f, 1.25f, 1.5f, 2f)
