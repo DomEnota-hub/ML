@@ -51,6 +51,7 @@ internal fun GalleryQuickAccessCell(
     logicalArchive: Boolean = false,
     thumbnailVersion: String? = null,
     thumbnailPriority: kotlinx.coroutines.CompletableDeferred<Unit>? = null,
+    startupThumbnail: (@Composable () -> Unit)? = null,
 ) {
     var menu by remember(shortcut.key) { mutableStateOf(false) }
     val isDark = MaterialTheme.colorScheme.background.luminance() < .5f
@@ -77,7 +78,7 @@ internal fun GalleryQuickAccessCell(
             Box(Modifier.size(60.dp).clip(RoundedCornerShape(11.dp))
                 .background(imageBackground), contentAlignment = Alignment.Center) {
                 Icon(marker, null, Modifier.size(27.dp), tint = secondaryText)
-                shortcut.cover?.let { cover ->
+                if(startupThumbnail!=null)startupThumbnail() else shortcut.cover?.let { cover ->
                     DownloadThumbnail(
                         cover.savedUri,
                         cover.previewUrl,

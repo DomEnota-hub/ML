@@ -72,11 +72,8 @@ internal class GalleryStartupCatalog(context:Context) {
                 require(albums.all{it.count in 0..rows.size&&(it.coverId==null||it.coverId in ids)})
                 openWrite().use { db ->
                     val name=source.name
-                    // A previously committed exact generation needs no rewrite.
-                    val same=db.rawQuery("SELECT fence,total FROM generations WHERE source=?",arrayOf(name)).use {
-                        it.moveToFirst()&&it.getString(0)==fence&&it.getInt(1)==rows.size
-                    }
-                    if(same)return@withLock valid()
+                    // Reconcile complete generations even if their input stamp
+                    // matches; the final canonical merge may have finished later.
                     db.beginTransaction()
                     try {
                         db.delete("media","source=?",arrayOf(name))

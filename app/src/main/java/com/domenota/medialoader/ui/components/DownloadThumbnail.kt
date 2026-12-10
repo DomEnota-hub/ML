@@ -136,10 +136,14 @@ fun DownloadThumbnail(
     val revisions by AudioThumbnailInvalidation.revisions.collectAsState()
     val revision = if (kind == MediaKind.AUDIO && savedUri != null)
         revisions[savedUri] ?: 0L else 0L
-    var local by remember(savedUri, kind, revision, sourceFirst, previewUrl, galleryVersion, gallerySquare) {
+    var local by remember(savedUri, kind, revision, sourceFirst, previewUrl, galleryVersion, gallerySquare,
+        requestedSide.takeIf { galleryVersion == null }) {
         mutableStateOf(
             (if (sourceFirst) previewUrl?.let { RemoteImageLoader.cachedMemory(it, requestedSide) } else null)
                 ?: savedUri?.let { thumbnailMemory.get(memoryKey(it, kind, requestedSide, galleryVersion, gallerySquare)) }
+                ?: savedUri?.takeIf { galleryVersion != null && progressive }?.let {
+                    thumbnailMemory.get(memoryKey(it,kind,GALLERY_QUICK_SIDE,galleryVersion,gallerySquare))
+                }
         )
     }
     var localReady by remember(savedUri, kind, revision, sourceFirst, previewUrl, requestedSide) { mutableStateOf(savedUri == null) }

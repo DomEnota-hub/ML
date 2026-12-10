@@ -1,0 +1,143 @@
+package com.domenota.medialoader.ui
+
+import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.domenota.medialoader.core.database.CatalogFolderEntity
+import com.domenota.medialoader.core.database.DownloadEntity
+import com.domenota.medialoader.data.catalog.visibility.FolderVisibilityLibraryGuard
+import com.domenota.medialoader.data.library.*
+import com.domenota.medialoader.data.archive.SimpleArchiveStore
+import com.domenota.medialoader.data.storage.HistoricalRecoverySignals
+import com.domenota.medialoader.ui.screens.gallery.GalleryBrowseInventory
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import java.nio.ByteBuffer
+import java.security.MessageDigest
+
+internal data class GalleryStartupBasis(
+    val privacy:Set<String>,val visibility:FolderVisibilityLibraryGuard,
+    val history:CollectionHistorySnapshot,val folders:List<CatalogFolderEntity>,
+    val epoch:Long,val privacyGeneration:Long,val archiveRevision:Long,
+)
+internal data class GalleryStartupProof(val fence:String,val stamp:PhoneStoreStamp)
+internal class GalleryStartupDisplay(val snapshot:StartupGallery,
+    val valid:()->Boolean,val verify:suspend (StartupMedia)->Boolean)
+
+/** Deliberately conservative for the initial independent read path: legacy
+ * hidden/restored locators and pending archive scopes use the canonical path.
+ * A missing guard or a changed MediaStore version/generation is a cache miss.
+ */
+internal fun galleryStartupEligible(guard:FolderVisibilityLibraryGuard):Boolean =
+    !guard.policy.unknownPending && guard.policy.pendingFolder==null &&
+    guard.policy.excludedFolders.isEmpty() && guard.policy.snapshot.receipts.isEmpty() &&
+    guard.policy.retiredPhoneLocators.isEmpty() && guard.policy.archiveBlockedIds.isEmpty() &&
+    guard.policy.archiveBlockedUris.isEmpty() && guard.policy.archiveBlockedAliases.isEmpty() &&
+    guard.external.none{it.visibilityManaged}
+
+/** Deterministic length-prefixed digest. The access epoch and simple-archive
+ * revision are process fences, not persisted identity; archive must be empty.
+ * No raw history or private aliases are persisted in the presentation DB tag.
+ */
+internal fun galleryStartupFence(stamp:PhoneStoreStamp,basis:GalleryStartupBasis):String {
+    val digest=MessageDigest.getInstance("SHA-256")
+    val length=ByteBuffer.allocate(4)
+    fun field(value:String?) {
+        val bytes=value?.toByteArray(Charsets.UTF_8)
+        length.clear();length.putInt(bytes?.size?:-1);digest.update(length.array())
+        if(bytes!=null)digest.update(bytes)
+    }
+    fun row(row:DownloadEntity) {
+        field(row.id);field(row.providerId);field(row.originalName);field(row.mediaType.name)
+        field(row.state.name);field(row.savedUri);field(row.sizeBytes?.toString())
+        field(row.createdAtEpochMillis.toString());field(row.hidden.toString());field(row.isPrivate.toString())
+        field(row.privateSourceUri);field(row.groupId);field(row.bulkMediaKey);field(row.durationMs?.toString())
+        field(row.previewUrl);field(row.derivedFromId)
+    }
+    field("startup-gallery-v1");field(stamp.versions);field(stamp.generation)
+    field(basis.privacyGeneration.toString());field(basis.privacy.size.toString());basis.privacy.sorted().forEach(::field)
+    field(basis.history.rows.size.toString());basis.history.rows.toSortedMap().values.forEach(::row)
+    field(basis.folders.size.toString());basis.folders.forEach {
+        field(it.id);field(it.name);field(it.nameKey);field(it.createdAtEpochMillis.toString())
+    }
+    field(basis.visibility.assignments.size.toString());basis.visibility.assignments.forEach {
+        field(it.downloadId);field(it.folderId);field(it.isFavorite.toString())
+    }
+    field(basis.visibility.external.size.toString());basis.visibility.external.forEach {
+        field(it.ref.key);field(it.ref.appDownloadId);row(it.ref.item);field(it.ref.deviceAlbumId);field(it.ref.deviceAlbumName)
+        field(it.ref.aliases.size.toString());it.ref.aliases.sorted().forEach(::field)
+        field(it.folderId);field(it.isFavorite.toString());field(it.visibilityManaged.toString())
+    }
+    return PersistentProjectionCache.hex(digest.digest())
+}
+
+@Composable
+internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boolean,model:LibraryViewModel,
+    privacy:Set<String>?,visibility:FolderVisibilityLibraryGuard?,history:CollectionHistorySnapshot?,
+    folders:List<CatalogFolderEntity>,archiveEmptyAndReady:Boolean,epoch:Long,pictures:PhoneLibraryState,
+    inventory:GalleryBrowseInventory,complete:Boolean,appComplete:Boolean,refs:List<LibraryMediaRef>):GalleryStartupDisplay? {
+    val context=LocalContext.current.applicationContext
+    val cache=remember(context){GalleryStartupCatalog(context)}
+    val generation by DuplicatePrivacyGuard.changes.collectAsStateWithLifecycle()
+    val moving by model.galleryStartupPrivateMoves.collectAsStateWithLifecycle()
+    val recovering by HistoricalRecoverySignals.isRunning.collectAsStateWithLifecycle()
+    val scanning by model.galleryScanInProgress.collectAsStateWithLifecycle()
+    val revision=SimpleArchiveStore.revision()
+    val basis=remember(privacy,visibility,history,folders,archiveEmptyAndReady,epoch,generation,moving,recovering,revision){
+        if(privacy!=null&&visibility!=null&&history!=null&&archiveEmptyAndReady&&moving==0&&!recovering&&
+            galleryStartupEligible(visibility))GalleryStartupBasis(privacy,visibility,history,folders,epoch,generation,revision)
+        else null
+    }
+    val latestBasis by rememberUpdatedState(basis)
+    val latestInventory by rememberUpdatedState(inventory)
+    val latestComplete by rememberUpdatedState(complete)
+    val latestSource by rememberUpdatedState(source)
+    val latestRevision by rememberUpdatedState(pictures.revision)
+    var display by remember(basis,source,pictures.revision){mutableStateOf<GalleryStartupDisplay?>(null)}
+    LaunchedEffect(basis,source,pictures.revision,foreground) {
+        val expected=basis?:return@LaunchedEffect
+        if(!foreground||complete)return@LaunchedEffect
+        val expectedRevision=pictures.revision
+        val started=android.os.SystemClock.elapsedRealtime()
+        val proof=model.galleryStartupProof(expected,false)?:return@LaunchedEffect
+        fun valid()=latestBasis==expected&&latestSource==source&&latestRevision==expectedRevision&&
+            model.galleryStartupStillAllowed(expected)
+        val snapshot=cache.read(source,proof.fence,::valid)?:return@LaunchedEffect
+        if(!valid()||!model.galleryStartupProofCurrent(expected,proof))return@LaunchedEffect
+        display=GalleryStartupDisplay(snapshot,::valid){ media->
+            valid()&&model.galleryStartupVerifyMedia(expected,proof,media)&&valid()
+        }
+        com.domenota.medialoader.core.logging.AppLog.i("Library",
+            "Gallery startup cache ready · source=$source · albums=${snapshot.albums.size} · media=${snapshot.total} · ms=${android.os.SystemClock.elapsedRealtime()-started}")
+    }
+    LaunchedEffect(basis,source,pictures.revision,inventory,complete,appComplete,scanning) {
+        val expected=basis?:return@LaunchedEffect
+        if(!complete||!appComplete||scanning)return@LaunchedEffect
+        // Never contend with first paint. The canonical catalogue remains the
+        // source of truth; the independent disk table is only a projection.
+        delay(400L)
+        val proof=model.galleryStartupProof(expected,true)?:return@LaunchedEffect
+        fun valid()=latestBasis==expected&&latestSource==source&&latestInventory===inventory&&latestComplete&&
+            model.galleryStartupStillAllowed(expected)
+        val payload=withContext(Dispatchers.Default) {
+            val byId=refs.associateBy{it.item.id}
+            val rows=inventory.media.mapNotNull { row ->
+                val uri=row.savedUri?:return@mapNotNull null
+                if(row.isPrivate||row.hidden)return@mapNotNull null
+                val ref=byId[row.id]?.takeIf{it.item.savedUri==uri}?:return@mapNotNull null
+                if(collectionRefBlocked(ref,expected.privacy))return@mapNotNull null
+                val physical=ref.aliases.singleOrNull{it.startsWith("file-stat:")}
+                val version=galleryThumbnailVersion(row,pictures.fingerprints[uri],physical)
+                StartupMedia(row.id,uri,row.originalName,row.mediaType,row.sizeBytes,row.createdAtEpochMillis,
+                    inventory.catalog[row.id]?.folderId,inventory.buckets[row.id]?.id,
+                    inventory.catalog[row.id]?.isFavorite==true,version,physical)
+            }
+            if(rows.size!=inventory.media.size)null else rows to inventory.albums.map {
+                StartupAlbum(it.key,it.name,it.origin,it.count,it.cover?.id)
+            }
+        }?:return@LaunchedEffect
+        if(valid())cache.write(source,proof.fence,payload.first,payload.second,::valid)
+    }
+    return display?.takeIf{foreground&&it.valid()}
+}

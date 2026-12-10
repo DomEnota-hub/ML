@@ -1029,7 +1029,8 @@ fun MediaLoaderApp(
         gallerySource, appMode, currentRoute, libraryIndex, phoneGallery, phoneMusic,
         galleryAccessEpoch, libraryPrivateKeys, publicProjectionGuard, publicProjectionAccess,
         visibilityGuard, visibilityFolders, displayInventory, folderRefs,
-        catalogAssignments, catalogFolders, externalByAlias, libraryModel)
+        catalogAssignments, catalogFolders, externalByAlias, libraryModel, historySnapshot,
+        simpleArchiveLoaded && archivedRecords.isEmpty() && !archiveSession.busy)
     // Folder metadata is shared between Gallery and Downloads, but external
     // phone media must not appear as missing download-history rows.
     val galleryOnlyFolderIds = remember(libraryCatalogAssignments, catalogAssignments) {
@@ -2385,12 +2386,13 @@ fun MediaLoaderApp(
                     items = galleryRead.browse.value.items,
                     preparedBrowse = galleryRead.browse,
                     preparedBrowseAccess = galleryRead.retentionAccess,
+                    startup = galleryRead.startup,
                     thumbnailVersion = { row ->
                         val uri = row.savedUri
                         val ref = libraryRefsByAlias[row.id]?.takeIf { it.item.savedUri == uri }
                         val fingerprint = uri?.let { phoneGallery.fingerprints[it] }
                         val stat = ref?.aliases?.singleOrNull { it.startsWith("file-stat:") }
-                        (fingerprint ?: stat)?.let { "${row.id}|${row.sizeBytes}|${row.createdAtEpochMillis}|$it" }
+                        com.domenota.medialoader.data.library.galleryThumbnailVersion(row, fingerprint, stat)
                     },
                     albumCatalogComplete = galleryRead.complete,
                     hiddenFolderIds = visibilityFolders,
@@ -4492,6 +4494,7 @@ private data class GalleryReadModel(
     val readyReported: Boolean,
     val assignments: List<com.domenota.medialoader.core.database.CatalogAssignmentEntity>,
     val buckets: Map<String, DeviceAlbum>,
+    val startup: GalleryStartupDisplay?,
 )
 
 @Composable
@@ -4514,6 +4517,8 @@ private fun rememberGalleryReadModel(
     catalogFolders: List<com.domenota.medialoader.core.database.CatalogFolderEntity>,
     externalByAlias: Map<String, ExternalMediaEntry>,
     libraryModel: LibraryViewModel,
+    historySnapshot: CollectionHistorySnapshot?,
+    archiveEmptyAndReady: Boolean,
 ): GalleryReadModel {
     val gallerySlice = if (gallerySource == LibrarySource.APP) displayInventory.appVisual
         else if (!phoneGallery.loaded) emptyList() else displayInventory.visual
@@ -4628,8 +4633,12 @@ private fun rememberGalleryReadModel(
             AppLog.i("Library","Gallery albums ready · source=$gallerySource · albums=${galleryBrowse.value.albums.size} · media=${galleryBrowse.value.media.size} · ms=${android.os.SystemClock.elapsedRealtime()-galleryStart}")
         }
     }
+    val startup = rememberGalleryStartupDisplay(gallerySource, appMode==AppMode.GALLERY && currentRoute==AppDestination.Home.route,
+        libraryModel, libraryPrivateKeys, visibilityGuard, historySnapshot, catalogFolders,
+        archiveEmptyAndReady, galleryAccessEpoch, phoneGallery, galleryBrowse.value,
+        galleryCatalogComplete, libraryIndex.appComplete, galleryPublicRefs)
     return GalleryReadModel(galleryBrowse, galleryRetentionAccess, galleryCatalogComplete,
-        galleryForegroundPending, galleryReadyReported, galleryAssignments, galleryBuckets)
+        galleryForegroundPending, galleryReadyReported, galleryAssignments, galleryBuckets, startup)
 }
 
 /** Live check for derived catalogue persistence; never read StateFlow.value in

@@ -573,6 +573,78 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
     }
 
     // null means privacy validation has not finished yet: never publish a speculative public list.
+    internal val galleryStartupPrivateMoves get() = mediaRepository.privateMoveBatchActive
+
+    /** This fence is independent of the canonical visual index. It does not
+     * authorize actions; only the exact previously committed public snapshot
+     * may paint while that index is rebuilt. */
+    internal fun galleryStartupStillAllowed(basis: GalleryStartupBasis): Boolean {
+        val context=getApplication<Application>()
+        return basis.privacy==privateKeys.value && basis.visibility==visibilityGuard.value &&
+            basis.history==collectionHistory.value && basis.epoch==galleryAccessEpochState.value &&
+            mediaRepository.privateMoveBatchActive.value==0 &&
+            !HistoricalRecoverySignals.isRunning.value &&
+            DuplicatePrivacyGuard.changes.value==basis.privacyGeneration &&
+            com.domenota.medialoader.data.archive.SimpleArchiveStore.revisionCurrent(basis.archiveRevision) &&
+            listOf(com.domenota.medialoader.core.model.MediaType.PHOTO,com.domenota.medialoader.core.model.MediaType.VIDEO).all { kind ->
+                PhoneMediaLibrary.canReadMissingMetadata(kind,android.os.Build.VERSION.SDK_INT) {
+                    ContextCompat.checkSelfPermission(context,it)==PackageManager.PERMISSION_GRANTED
+                }
+            }
+    }
+
+    internal suspend fun galleryStartupProof(basis:GalleryStartupBasis,writing:Boolean):GalleryStartupProof? =
+        withContext(Dispatchers.IO) {
+            try {
+                val context=getApplication<Application>()
+                val privacyEpoch=DuplicatePrivacyGuard.generation(context)
+                if(privacyEpoch!=basis.privacyGeneration || !galleryStartupStillAllowed(basis) ||
+                    HistoricalRecoverySignals.hasPendingJournal(context) ||
+                    !basis.privacy.containsAll(DuplicatePrivacyGuard.currentBlockedKeys()))return@withContext null
+                val stamp=phone.storeStamp()
+                if(stamp.versions==null||stamp.generation==null)return@withContext null
+                if(writing&&!galleryStartupVerifiedWrite(basis,stamp))return@withContext null
+                // Read durable metadata, not the initial empty Flow emissions.
+                val rows=mediaRepository.downloads.first().filter {
+                    it.state==com.domenota.medialoader.core.model.DownloadState.COMPLETED||it.hidden||it.isPrivate
+                }.associateBy{it.id}
+                val folders=mediaRepository.catalogFolders.first()
+                val assignments=mediaRepository.catalogAssignments.first()
+                val external=externalCatalog.visibilityEntries()
+                if(rows!=basis.history.rows||folders!=basis.folders||
+                    assignments!=basis.visibility.assignments||external!=basis.visibility.external||
+                    com.domenota.medialoader.data.archive.SimpleArchiveStore(context).refresh().isNotEmpty())
+                    return@withContext null
+                val tag=galleryStartupFence(stamp,basis)
+                if(phone.storeStamp()!=stamp || !galleryStartupStillAllowed(basis) ||
+                    (writing&&!galleryStartupVerifiedWrite(basis,stamp)))null else GalleryStartupProof(tag,stamp)
+            }catch(e:CancellationException){throw e}
+            catch(_:Exception){null}
+        }
+
+    private fun galleryStartupVerifiedWrite(basis:GalleryStartupBasis,stamp:PhoneStoreStamp):Boolean {
+        val pictures=galleryState.value
+        val current=index.value
+        val verified=verifiedVisualIdentity.value?:return false
+        return pictures.loaded&&pictures.complete&&!pictures.loading&&pictures.message==null&&
+            verified.matchesGeneration(stamp,basis.epoch,PhoneLibraryCache.privacyTag(basis.privacy))&&
+            verified.snapshot.fingerprints==pictures.fingerprints&&current.ready&&current.appComplete&&
+            current.privacyKeys==basis.privacy&&current.visibility==basis.visibility&&
+            current.galleryRevision==pictures.revision&&current.galleryAccessEpoch==basis.epoch
+    }
+
+    internal suspend fun galleryStartupProofCurrent(basis:GalleryStartupBasis,proof:GalleryStartupProof):Boolean =
+        galleryStartupStillAllowed(basis)&&phone.storeStamp()==proof.stamp&&galleryStartupStillAllowed(basis)
+
+    internal suspend fun galleryStartupVerifyMedia(basis:GalleryStartupBasis,proof:GalleryStartupProof,
+        media:com.domenota.medialoader.data.library.StartupMedia):Boolean {
+        if(media.version==null||media.physical==null||!galleryStartupStillAllowed(basis))return false
+        val aliases=PublicMediaIdentity.capture(getApplication(),media.uri)
+        return aliases.count{it.startsWith("file-stat:")}==1&&media.physical in aliases&&
+            media.id !in basis.privacy&&aliases.none(basis.privacy::contains)&&
+            galleryStartupProofCurrent(basis,proof)
+    }
+
     val privateKeys = mediaRepository.privateMediaIds
         .mapLatest<Set<String>, Set<String>?> { it }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
