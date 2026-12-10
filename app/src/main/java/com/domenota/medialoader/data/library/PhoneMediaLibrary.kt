@@ -56,7 +56,7 @@ class PhoneMediaLibrary(context: Context) {
     internal suspend fun scanSnapshotMeasured(mode:AppMode,previous:PhoneMediaSnapshot?,
         protectedPhysicalKeys:Set<String>,onProgress:(suspend (PhoneMediaSnapshot)->Unit)?,
         onMetrics:(PhoneScanMetrics)->Unit):PhoneMediaSnapshot =
-        scanSnapshotImpl(mode,previous,protectedPhysicalKeys,false,onProgress,onMetrics)
+        scanSnapshotImpl(mode,previous,protectedPhysicalKeys,true,onProgress,onMetrics)
 
     internal suspend fun scanCompleteAudioSnapshot(protectedPhysicalKeys:Set<String>):PhoneMediaSnapshot =
         scanSnapshotImpl(AppMode.MUSIC,null,protectedPhysicalKeys,true,null,null)
@@ -102,6 +102,34 @@ class PhoneMediaLibrary(context: Context) {
             }
             else projection += listOf("bucket_display_name", "bucket_id")
             val rows = mutableListOf<DownloadEntity>()
+            // Resolve changed physical identities in bounded batches. An
+            // unchanged fingerprint never enters this queue. No per-row
+            // coroutine or shared mutable map is used by the workers.
+            val pending = ArrayList<Pair<String,String?>>(32)
+            suspend fun flushIdentities() {
+                if(pending.isEmpty())return
+                val started=android.os.SystemClock.elapsedRealtimeNanos()
+                val identity=com.domenota.medialoader.data.playback.PublicMediaIdentity
+                val checked=coroutineScope {
+                    pending.chunked((pending.size+3)/4).map { chunk -> async {
+                        chunk.map { (address,path) ->
+                            coroutineContext.ensureActive()
+                            val pathKeys=path?.let(identity::pathKeys).orEmpty()
+                            val fallback=protectedPhysicalKeys.isNotEmpty() &&
+                                pathKeys.none{it.startsWith("file-stat:")}
+                            val keys=if(fallback) identity.capture(context,address)+pathKeys
+                                else identity.uriKeys(address)+pathKeys
+                            Triple(address,keys,fallback)
+                        }
+                    } }.awaitAll().flatten()
+                }
+                for((address,keys,fallback) in checked) {
+                    identities[address]=keys
+                    if(fallback)fallbackCount++
+                }
+                pending.clear()
+                identityNanos+=android.os.SystemClock.elapsedRealtimeNanos()-started
+            }
             try {
                 com.domenota.medialoader.core.logging.LibraryWorkCounters.increment(
                     com.domenota.medialoader.core.logging.LibraryWork.MEDIASTORE_QUERY)
@@ -132,17 +160,13 @@ class PhoneMediaLibrary(context: Context) {
                         val reusable = (modified != null || generation != null) && oldFingerprint == fingerprint
                         fingerprints[savedUri] = if(reusable) requireNotNull(oldFingerprint) else fingerprint
                         val identityStart=android.os.SystemClock.elapsedRealtimeNanos()
-                        identities[savedUri] = previous?.identities?.get(savedUri)?.takeIf { reusable }?.also { reusedCount++ } ?: run {
-                            val identity = com.domenota.medialoader.data.playback.PublicMediaIdentity
-                            val pathKeys = path?.let(identity::pathKeys).orEmpty()
-                            if (protectedPhysicalKeys.isEmpty() || pathKeys.any { it.startsWith("file-stat:") })
-                                identity.uriKeys(savedUri) + pathKeys
-                            else {
-                                fallbackCount++
-                                identity.capture(context, savedUri) + pathKeys
-                            }
-                        }
+                        val reused=previous?.identities?.get(savedUri)?.takeIf{reusable}
+                        if(reused!=null) {
+                            identities[savedUri]=reused
+                            reusedCount++
+                        } else pending.add(savedUri to path)
                         identityNanos+=android.os.SystemClock.elapsedRealtimeNanos()-identityStart
+                        if(pending.size>=32)flushIdentities()
                         rows += row
                         val now = android.os.SystemClock.elapsedRealtime()
                         if (onProgress != null &&
@@ -152,12 +176,14 @@ class PhoneMediaLibrary(context: Context) {
                             // First page appears promptly. Later immutable copies of the
                             // full intermediate catalog are bounded by rows AND elapsed
                             // time, instead of forcing UI/projections every second.
+                            flushIdentities()
                             val progressStart=android.os.SystemClock.elapsedRealtimeNanos()
                             onProgress(PhoneMediaSnapshot(completedRows + rows, identities.toMap(), fingerprints.toMap()))
                             progressNanos+=android.os.SystemClock.elapsedRealtimeNanos()-progressStart
                         }
                     }
                 }
+                flushIdentities()
                 // A revocation during a scan must not publish the rows gathered before it.
                 if(requireComplete)check(accessLevel(type)>=access){"MediaStore access changed"}
                 if (accessLevel(type) >= access) rows.also { completedRows += it } else emptyList()

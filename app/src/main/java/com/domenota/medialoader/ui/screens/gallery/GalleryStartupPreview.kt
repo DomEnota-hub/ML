@@ -62,8 +62,11 @@ internal fun GalleryStartupPreview(display:GalleryStartupDisplay,tab:Int,selecti
         if(tab==0&&!exhausted&&(pageRows.isEmpty()||nearEnd)&&display.valid()) {
             val next=display.page(selection,pageRows.size)
             if(next==null||!display.valid()||next.isEmpty())exhausted=true
-            else if(next.any{row->pageRows.any{it.id==row.id}})exhausted=true
-            else pageRows=pageRows+next
+            else {
+                val known=pageRows.mapTo(HashSet()){it.id}
+                if(next.any{!known.add(it.id)})exhausted=true
+                else pageRows=pageRows+next
+            }
         }
     }
     val metadata=remember(snapshot){snapshot.albums.map{view->

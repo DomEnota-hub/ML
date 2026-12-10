@@ -113,7 +113,7 @@ internal fun rememberGalleryOcr(
     val liveAccess by rememberUpdatedState(access != null)
     val livePreparationReady by rememberUpdatedState(preparation.ready)
     val settled = remember(fence) { OcrSettledGeneration() }
-    val retryBudget = remember(fence,access!=null) { OcrRetryBudget() }
+    val retryBudget = remember(fence) { OcrRetryBudget() }
     var lastRetryNonce by remember(retryBudget) { mutableLongStateOf(controller.retryNonce) }
     var lastFence by remember(controller) { mutableStateOf<Any?>(null) }
     val liveToken by rememberUpdatedState(token)
