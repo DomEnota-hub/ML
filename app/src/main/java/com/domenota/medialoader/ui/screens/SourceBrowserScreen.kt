@@ -1061,9 +1061,15 @@ private val browserScript = """
       b.style.display = 'none';
       return true;
     }
-    // Same unobtrusive 40px icon as Instagram/RUTUBE, pinned to thumbnail edge.
+    // Keep YouTube's bottom-right duration and bottom progress bar unobstructed.
+    // Do not pin a clipped upper corner to the viewport over another card.
+    var top = rect.top + 7;
+    if (top < 6 || top + 40 > innerHeight - 6) {
+      b.style.display = 'none';
+      return true;
+    }
     b.style.left = Math.max(6, Math.min(innerWidth - 46, rect.right - 47)) + 'px';
-    b.style.top = Math.max(6, Math.min(innerHeight - 46, rect.bottom - 47)) + 'px';
+    b.style.top = top + 'px';
     b.style.display = 'inline-flex';
     return true;
   }

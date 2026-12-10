@@ -91,6 +91,40 @@ titleContext.window.ytInitialData.contents.push({ videoRenderer: {
 titleContext.window.ytInitialData = { contents: titleContext.window.ytInitialData.contents };
 assert.equal(titleContext.youtubeFeedTitles().length, 0, 'ambiguous titles are ignored');
 
+const positionStart = source.indexOf('  function positionYoutubeOverlay(b) {');
+const positionEnd = source.indexOf('  function youtubeDownloadIcon() {', positionStart);
+assert.ok(positionStart >= 0 && positionEnd > positionStart);
+let rect = { left: 12, right: 172, top: 100, bottom: 190, width: 160, height: 90 };
+let attached = true;
+const positionContext = {
+  innerWidth: 390, innerHeight: 800,
+  document: { documentElement: { contains: () => attached } },
+};
+vm.createContext(positionContext);
+vm.runInContext(source.slice(positionStart, positionEnd), positionContext);
+const positioned = { style: {}, __mediaLoaderThumb: { getBoundingClientRect: () => rect } };
+assert.equal(positionContext.positionYoutubeOverlay(positioned), true);
+assert.equal(positioned.style.left, '125px');
+assert.equal(positioned.style.top, '107px');
+assert.equal(positioned.style.display, 'inline-flex');
+assert.ok(parseFloat(positioned.style.top) + 40 < rect.bottom - 20, 'leave duration area clear');
+rect = { ...rect, top: 40, bottom: 130 };
+positionContext.positionYoutubeOverlay(positioned);
+assert.equal(positioned.style.top, '47px', 'follow scroll');
+rect = { ...rect, top: -20, bottom: 70 };
+positionContext.positionYoutubeOverlay(positioned);
+assert.equal(positioned.style.display, 'none', 'hide clipped top corner');
+rect = { ...rect, top: 760, bottom: 850 };
+positionContext.positionYoutubeOverlay(positioned);
+assert.equal(positioned.style.display, 'none', 'hide if button would not fit vertically');
+rect = { ...rect, top: 40, bottom: 130, left: 220, right: 380 };
+positionContext.innerWidth = 360;
+positionContext.positionYoutubeOverlay(positioned);
+assert.equal(positioned.style.left, '314px', 'retain horizontal viewport bounds on resize');
+assert.equal(positioned.style.display, 'inline-flex');
+attached = false;
+assert.equal(positionContext.positionYoutubeOverlay(positioned), false, 'discard detached thumbnail');
+
 const installStart = source.indexOf('  function youtubeDownloadIcon() {');
 const installEnd = source.indexOf('  var lastYoutubeDebugAt', installStart);
 assert.ok(installStart >= 0 && installEnd > installStart);
