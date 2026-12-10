@@ -36,7 +36,7 @@ class GalleryStage5ViewerTest {
                 selected?.let { exact ->
                     StableGalleryVideoSlot(exact, owner) {
                         DisposableEffect(Unit) { mounts++; onDispose { removals++ } }
-                        Text("video")
+                        Text("video:$pending:$index")
                     }
                 }
             }

@@ -365,68 +365,68 @@ internal fun GalleryMediaViewer(
             StableGalleryVideoSlot(identity, activeVideo) {
                 val poster = rememberVideoViewerPoster(row.id, uri, observeResume = false,
                     cache = posterCache, asyncResume = true, positionOverride = activeVideo.initialPosition)
-                    val previousVideo = if(queuePending) null else VideoPlayerUiPolicy.adjacentVideoIndex(videoTypes, selectedIndex, -1)
-                    val nextVideo = if(queuePending) null else VideoPlayerUiPolicy.adjacentVideoIndex(videoTypes, selectedIndex, 1)
-                    val fromSkipButton = episodeNavigation?.first == identity
-                    // Manual swipes stay paused as before; the arrows preserve play/pause intent.
-                    LocalVideoPlayer(row.id, uri, fullscreen, locked,
-                        { if (selection == identity) locked = it }, { if (selection == identity) fullscreen = it },
-                        { if (selection == identity) landscape = it }, { if (selection == identity) onOpenExternal(row) },
-                        allowExternal = true, modifier = Modifier.fillMaxSize(),
-                        galleryPagingEnabled = true, initialPoster = poster, repeatOne = loopVideo,
-                        requestedSpeed = videoSpeed, onPlaybackSpeedChanged = { if (selection == identity) videoSpeed = it },
-                        showAlbumSkipButton = showEpisodeArrows,
-                        onPreviousVideo = previousVideo?.let { queue.getOrNull(it) }?.let(GalleryViewerState.Selection::of)?.let { target ->
-                            { playing: Boolean -> navigateVideo(identity, target, playing) }
-                        },
-                        onNextVideo = nextVideo?.let { queue.getOrNull(it) }?.let(GalleryViewerState.Selection::of)?.let { target ->
-                            { playing: Boolean -> navigateVideo(identity, target, playing) }
-                        },
-                        galleryPlaybackOwner = activeVideo,
-                        onGalleryRetry = { if (selection == identity && activeVideo.active) {
-                            retryPosition = activeVideo.player.currentPosition.coerceAtLeast(0L)
-                            engineRetry++
-                        } },
-                        onSwipeVideo = if (synchronizedQueue && !queuePending && !locked) ({ direction: Int ->
-                            val rows = liveQueue
-                            val at = rows.indexOfFirst(identity::matches)
-                            VideoPlayerUiPolicy.adjacentVideoIndex(rows.map { it.mediaType }, at, direction)
-                                ?.let(rows::getOrNull)?.let(GalleryViewerState.Selection::of)?.let { target ->
-                                    navigateVideo(identity, target, keepPlaying = false, swipe = true)
-                                }
-                        }) else null,
-                        onSwipePausedMedia = if (synchronizedQueue && !queuePending && !locked) ({ direction: Int ->
-                            val rows = liveQueue
-                            val at = rows.indexOfFirst(identity::matches)
-                            if (at >= 0 && direction in listOf(-1, 1))
-                                rows.getOrNull(at + direction)?.let(GalleryViewerState.Selection::of)?.let { target ->
-                                    navigateVideo(identity, target, keepPlaying = false, swipe = true)
-                                }
-                        }) else null,
-                        startAtBeginning = fromSkipButton,
-                        autoplayOnNavigation = fromSkipButton && episodeNavigation?.second == true,
-                        onControlsVisibilityChanged = { shown ->
-                            if (selection == identity) chrome = shown
-                        },
-                        floatingWindowRequest = floatingRequest,
-                        floatingHandoffToken = floatingHandoffToken.takeIf { !privateMode && !row.isPrivate && row.id == item.id && row.savedUri == item.savedUri },
-                        onFloatingHandoffFinished = { token, state ->
-                            if (state != null && selection == identity) {
-                                loopVideo = state.repeatMode == androidx.media3.common.Player.REPEAT_MODE_ONE
-                                videoSpeed = state.speed
+                val previousVideo = if(queuePending) null else VideoPlayerUiPolicy.adjacentVideoIndex(videoTypes, selectedIndex, -1)
+                val nextVideo = if(queuePending) null else VideoPlayerUiPolicy.adjacentVideoIndex(videoTypes, selectedIndex, 1)
+                val fromSkipButton = episodeNavigation?.first == identity
+                // Manual swipes stay paused as before; the arrows preserve play/pause intent.
+                LocalVideoPlayer(row.id, uri, fullscreen, locked,
+                    { if (selection == identity) locked = it }, { if (selection == identity) fullscreen = it },
+                    { if (selection == identity) landscape = it }, { if (selection == identity) onOpenExternal(row) },
+                    allowExternal = true, modifier = Modifier.fillMaxSize(),
+                    galleryPagingEnabled = true, initialPoster = poster, repeatOne = loopVideo,
+                    requestedSpeed = videoSpeed, onPlaybackSpeedChanged = { if (selection == identity) videoSpeed = it },
+                    showAlbumSkipButton = showEpisodeArrows,
+                    onPreviousVideo = previousVideo?.let { queue.getOrNull(it) }?.let(GalleryViewerState.Selection::of)?.let { target ->
+                        { playing: Boolean -> navigateVideo(identity, target, playing) }
+                    },
+                    onNextVideo = nextVideo?.let { queue.getOrNull(it) }?.let(GalleryViewerState.Selection::of)?.let { target ->
+                        { playing: Boolean -> navigateVideo(identity, target, playing) }
+                    },
+                    galleryPlaybackOwner = activeVideo,
+                    onGalleryRetry = { if (selection == identity && activeVideo.active) {
+                        retryPosition = activeVideo.player.currentPosition.coerceAtLeast(0L)
+                        engineRetry++
+                    } },
+                    onSwipeVideo = if (synchronizedQueue && !queuePending && !locked) ({ direction: Int ->
+                        val rows = liveQueue
+                        val at = rows.indexOfFirst(identity::matches)
+                        VideoPlayerUiPolicy.adjacentVideoIndex(rows.map { it.mediaType }, at, direction)
+                            ?.let(rows::getOrNull)?.let(GalleryViewerState.Selection::of)?.let { target ->
+                                navigateVideo(identity, target, keepPlaying = false, swipe = true)
                             }
-                            onFloatingHandoffConsumed(token)
-                        },
-                        galleryCommand = playerCommand,
-                        gallerySelectionSession = selectionSession,
-                        onAudioTrackCountChanged = { count -> if (selection == identity) audioTrackCount = count },
-                        onPlaybackGestureOwnershipChanged = { owns ->
-                            val source = row.id to row.savedUri
-                            if (owns && selection == identity) {
-                                playbackOwner = source
-                            } else if (!owns && playbackOwner == source) playbackOwner = null
-                        },
-                    )
+                    }) else null,
+                    onSwipePausedMedia = if (synchronizedQueue && !queuePending && !locked) ({ direction: Int ->
+                        val rows = liveQueue
+                        val at = rows.indexOfFirst(identity::matches)
+                        if (at >= 0 && direction in listOf(-1, 1))
+                            rows.getOrNull(at + direction)?.let(GalleryViewerState.Selection::of)?.let { target ->
+                                navigateVideo(identity, target, keepPlaying = false, swipe = true)
+                            }
+                    }) else null,
+                    startAtBeginning = fromSkipButton,
+                    autoplayOnNavigation = fromSkipButton && episodeNavigation?.second == true,
+                    onControlsVisibilityChanged = { shown ->
+                        if (selection == identity) chrome = shown
+                    },
+                    floatingWindowRequest = floatingRequest,
+                    floatingHandoffToken = floatingHandoffToken.takeIf { !privateMode && !row.isPrivate && row.id == item.id && row.savedUri == item.savedUri },
+                    onFloatingHandoffFinished = { token, state ->
+                        if (state != null && selection == identity) {
+                            loopVideo = state.repeatMode == androidx.media3.common.Player.REPEAT_MODE_ONE
+                            videoSpeed = state.speed
+                        }
+                        onFloatingHandoffConsumed(token)
+                    },
+                    galleryCommand = playerCommand,
+                    gallerySelectionSession = selectionSession,
+                    onAudioTrackCountChanged = { count -> if (selection == identity) audioTrackCount = count },
+                    onPlaybackGestureOwnershipChanged = { owns ->
+                        val source = row.id to row.savedUri
+                        if (owns && selection == identity) {
+                            playbackOwner = source
+                        } else if (!owns && playbackOwner == source) playbackOwner = null
+                    },
+                )
             }
         }
         // Draw translucent overlays AFTER the pager, so the artwork occupies

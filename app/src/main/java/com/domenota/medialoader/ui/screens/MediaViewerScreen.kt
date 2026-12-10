@@ -413,7 +413,7 @@ internal fun LocalVideoPlayer(
     var videoResizeMode by rememberSaveable { mutableStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
     var forcedAspectRatio by rememberSaveable { mutableStateOf<Float?>(null) }
     var sourceAspectRatio by remember { mutableStateOf(galleryPlaybackOwner?.player?.videoSize?.let {
-        if (it.height > 0) it.width * it.pixelWidthHeightRatio / it.height else 0f
+        VideoPlayerUiPolicy.validAspectRatio(it.width, it.height, it.pixelWidthHeightRatio)
     } ?: 0f) }
     var aspectFeedback by remember { mutableStateOf<String?>(null) }
     var aspectFeedbackRequest by remember { mutableStateOf(0L) }
@@ -996,8 +996,14 @@ internal fun LocalVideoPlayer(
                     if (ratio != null) it.findViewById<AspectRatioFrameLayout>(androidx.media3.ui.R.id.exo_content_frame)
                         ?.setAspectRatio(ratio)
                     posterView?.apply {
-                        setImageBitmap(poster.bitmap)
-                        visibility = if (renderedFirstFrame) android.view.View.GONE else android.view.View.VISIBLE
+                        if (renderedFirstFrame) {
+                            if (visibility != android.view.View.GONE) visibility = android.view.View.GONE
+                            if (drawable != null) setImageDrawable(null)
+                        } else {
+                            if ((drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap !== poster.bitmap)
+                                setImageBitmap(poster.bitmap)
+                            visibility = android.view.View.VISIBLE
+                        }
                     }
                 },
                 onRelease = {
