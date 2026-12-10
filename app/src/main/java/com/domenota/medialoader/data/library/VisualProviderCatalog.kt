@@ -167,6 +167,101 @@ internal class VisualProviderCatalog(context: Context) {
         }
     }
 
+    /** Compare immutable provider snapshots on the IO worker, then touch only
+     * changed addresses in SQLite. Cold/missing receipts use the full writer. */
+    suspend fun replaceKnownSnapshot(
+        access: String, privacy: String, before: PhoneStoreStamp?, after: PhoneStoreStamp,
+        previous: PhoneMediaSnapshot?, snapshot: PhoneMediaSnapshot, valid: () -> Boolean,
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (before != null && previous != null) {
+            val old = previous.items.associateBy { requireNotNull(it.savedUri) }
+            val next = snapshot.items.associateBy { requireNotNull(it.savedUri) }
+            if (old.size == previous.items.size && next.size == snapshot.items.size) {
+                val changed = next.filter { (uri, row) -> old[uri] != row ||
+                    previous.identities[uri] != snapshot.identities[uri] ||
+                    previous.fingerprints[uri] != snapshot.fingerprints[uri] }
+                val upserts = PhoneMediaSnapshot(changed.values.toList(),
+                    snapshot.identities.filterKeys(changed::containsKey),
+                    snapshot.fingerprints.filterKeys(changed::containsKey))
+                val removed = old.keys - next.keys
+                if (changed.size + removed.size <= maxOf(32, next.size / 4) &&
+                    applyDelta(access, privacy, before, after, previous.items.size, upserts, removed, valid))
+                    return@withContext true
+            }
+        }
+        replace(access, privacy, after, snapshot, valid)
+    }
+
+    /** Apply a delta from a fully observed provider generation. A typed callback
+     * alone is never proof of a complete new generation. The baseline receipt
+     * must match exactly; a missed/cleared cache falls back to replace(). */
+    suspend fun applyDelta(
+        access: String, privacy: String, before: PhoneStoreStamp, after: PhoneStoreStamp,
+        expectedTotal: Int, upserts: PhoneMediaSnapshot, removed: Set<String>, valid: () -> Boolean,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val version = after.versions ?: return@withContext false
+        val generation = after.generation ?: return@withContext false
+        if (before.versions != version || before.generation == null ||
+            !generationsAdvance(before.generation, generation)) return@withContext false
+        GalleryStartupCatalog.databaseMutex.withLock {
+            if (!valid() || !file.isFile) return@withLock false
+            try {
+                val incoming = LinkedHashMap<String, Record>()
+                for (row in upserts.items) {
+                    currentCoroutineContext().ensureActive()
+                    val uri = requireNotNull(row.savedUri)
+                    require(uri !in removed && row.providerId == "device" && row.state == DownloadState.COMPLETED)
+                    require(row.mediaType in VISUAL_TYPES && !row.hidden && !row.isPrivate)
+                    require(incoming.put(uri, Record(row, requireNotNull(upserts.identities[uri]),
+                        upserts.fingerprints[uri])) == null)
+                }
+                require(incoming.size <= MAX_ROWS && removed.size <= MAX_ROWS)
+                SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+                    db.beginTransaction()
+                    try {
+                        var total = db.rawQuery(
+                            "SELECT total FROM visual_provider_stamp WHERE slot=1 AND access=? AND privacy=? AND version=? AND generation=?",
+                            arrayOf(access, privacy, version, before.generation)
+                        ).use { cursor ->
+                            if (!cursor.moveToFirst()) return@withLock false
+                            cursor.getInt(0)
+                        }
+                        require(total in 0..MAX_ROWS && total == expectedTotal)
+                        for (uri in removed) {
+                            currentCoroutineContext().ensureActive()
+                            total -= db.delete("visual_provider", "uri=?", arrayOf(uri))
+                        }
+                        for ((uri, record) in incoming) {
+                            currentCoroutineContext().ensureActive()
+                            val exists = db.rawQuery("SELECT 1 FROM visual_provider WHERE uri=?", arrayOf(uri))
+                                .use { it.moveToFirst() }
+                            check(db.replaceOrThrow("visual_provider", null, record.values()) != -1L)
+                            if (!exists) total++
+                        }
+                        require(total in 0..MAX_ROWS)
+                        check(db.update("visual_provider_stamp", ContentValues().apply {
+                            put("generation", generation)
+                            put("total", total)
+                        }, "slot=1", null) == 1)
+                        currentCoroutineContext().ensureActive()
+                        if (!valid()) return@withLock false
+                        db.setTransactionSuccessful()
+                    } finally {
+                        db.endTransaction()
+                    }
+                }
+                true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: SQLiteDatabaseCorruptException) {
+                SQLiteDatabase.deleteDatabase(file)
+                false
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }
+
     private fun generationsAdvance(before: String, after: String): Boolean {
         fun parse(stamp: String): Map<String, Long>? = buildMap {
             for (entry in stamp.split('|')) {

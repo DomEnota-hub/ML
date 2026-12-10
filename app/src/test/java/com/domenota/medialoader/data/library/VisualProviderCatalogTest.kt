@@ -98,4 +98,35 @@ class VisualProviderCatalogTest {
         assertFalse(catalog.replace("full", "deny-a", firstStamp, snapshot(public.copy(isPrivate = true))) { true })
         assertNull(catalog.read("full", "deny-a", firstStamp))
     }
+    @Test fun addressedDeltaRequiresExactBaselineAndRollsBackRowsCountsAndStamp() = runBlocking {
+        val catalog = VisualProviderCatalog(context)
+        val retained = row("external_primary")
+        val removed = row("sdcard")
+        val edited = row("external_primary", MediaType.VIDEO)
+        val fresh = row("sdcard", MediaType.VIDEO)
+        val original = snapshot(retained, removed, edited)
+        val changes = snapshot(edited.copy(originalName = "renamed.mp4"), fresh)
+        val next = snapshot(retained, changes.items[0], changes.items[1])
+        val after = firstStamp.copy(generation = "external_primary:7")
+        assertTrue(catalog.replace("full", "deny-a", firstStamp, original) { true })
+        val deletion = setOf(requireNotNull(removed.savedUri))
+        assertFalse(catalog.applyDelta("full", "deny-a", after, after, 3, changes, deletion) { true })
+        assertFalse(catalog.applyDelta("full", "deny-b", firstStamp, after, 3, changes, deletion) { true })
+        assertFalse(catalog.applyDelta("partial", "deny-a", firstStamp, after, 3, changes, deletion) { true })
+        assertFalse(catalog.applyDelta("full", "deny-a", firstStamp, after.copy(versions = "v2"), 3, changes, deletion) { true })
+        assertFalse(catalog.applyDelta("full", "deny-a", firstStamp, after.copy(generation = "external_primary:5"), 3, changes, deletion) { true })
+        assertFalse(catalog.applyDelta("full", "deny-a", firstStamp, after, 2, changes, deletion) { true })
+        var checks = 0
+        assertFalse(catalog.applyDelta("full", "deny-a", firstStamp, after, 3, changes, deletion) { ++checks == 1 })
+        assertEquals(original, catalog.read("full", "deny-a", firstStamp)?.snapshot)
+        assertNull(catalog.read("full", "deny-a", after))
+        assertTrue(catalog.applyDelta("full", "deny-a", firstStamp, after, 3, changes, deletion) { true })
+        assertEquals(next, catalog.read("full", "deny-a", after)?.snapshot)
+        assertNull(catalog.read("full", "deny-a", firstStamp))
+        val finalStamp = after.copy(generation = "external_primary:8")
+        assertTrue(catalog.applyDelta("full", "deny-a", after, finalStamp, 3, snapshot(),
+            next.items.mapNotNull { it.savedUri }.toSet()) { true })
+        assertEquals(snapshot(), catalog.read("full", "deny-a", finalStamp)?.snapshot)
+    }
+
 }

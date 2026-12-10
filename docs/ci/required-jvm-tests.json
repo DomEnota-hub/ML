@@ -11761,5 +11761,13 @@
   "com.domenota.medialoader.data.library.VisualProviderCatalogTest#addressedReadUsesFullLocatorAndCannotQualifyAsCompleteInventory": {
     "skipped": false,
     "failed": false
+  },
+  "com.domenota.medialoader.data.library.UnifiedMediaLibraryTest#visualCatalogChecksRawAudioAliasesIncludingPrivateAndHiddenGroups": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.library.VisualProviderCatalogTest#addressedDeltaRequiresExactBaselineAndRollsBackRowsCountsAndStamp": {
+    "skipped": false,
+    "failed": false
   }
 }

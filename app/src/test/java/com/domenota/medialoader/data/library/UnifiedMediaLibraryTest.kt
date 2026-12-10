@@ -133,4 +133,22 @@ class UnifiedMediaLibraryTest {
         val sameId=audio.update(listOf(a.copy(item=a.item.copy(id=v.item.id))),emptySet(),1)
         assertNull(joinIndependentMediaKinds(warm,sameId))
     }
+    @Test fun visualCatalogChecksRawAudioAliasesIncludingPrivateAndHiddenGroups() {
+        val photo = ref("photo", "content://photo", aliases = setOf("physical"))
+        val visual = IncrementalMediaIndex().update(listOf(photo), emptySet(), 1)
+        val song = ref("song", "content://song").let { it.copy(item = it.item.copy(mediaType = MediaType.AUDIO)) }
+        assertTrue(visualKindIsIndependent(visual, listOf(song)))
+        assertSame(visual.refs, visual.refs.takeIf { visualKindIsIndependent(visual, listOf(song)) })
+        val collision = song.copy(aliases = song.aliases + "physical", item = song.item.copy(isPrivate = true))
+        assertFalse(visualKindIsIndependent(visual, listOf(collision)))
+        assertTrue(UnifiedMediaLibrary.merge(listOf(photo, collision), emptyList(), emptySet()).isEmpty())
+        assertFalse(visualKindIsIndependent(visual, listOf(song.copy(key = photo.key))))
+        assertFalse(visualKindIsIndependent(visual, listOf(song.copy(item = song.item.copy(id = photo.item.id, hidden = true)))))
+        // Suppressed visual groups retain their identities too: the independent
+        // path must not lose the mixed merge's privacy decision through a bridge.
+        val blocked = IncrementalMediaIndex().update(listOf(photo), setOf("physical"), 1)
+        assertTrue(blocked.refs.isEmpty())
+        assertFalse(visualKindIsIndependent(blocked, listOf(collision)))
+    }
+
 }

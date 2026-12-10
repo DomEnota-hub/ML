@@ -1029,15 +1029,36 @@ fun MediaLoaderApp(
         (catalogAssignments + externalAssignments).distinctBy { it.downloadId }
     }
     val libraryCatalogAssignments = catalogAssignmentProjection.value
-    val galleryItems = if (gallerySource == LibrarySource.APP) displayInventory.appVisual
-        else if (phoneGallery.loaded) displayInventory.visual else emptyList()
+    val visualCatalog by libraryModel.visualCatalog.collectAsStateWithLifecycle()
+    val guardedVisualRefs = remember(visualCatalog, visibilityGuard, libraryPrivateKeys, phoneGallery) {
+        guardedRetainedIndexRefs(visualCatalog, visibilityGuard, libraryPrivateKeys,
+            phoneGallery, PhoneLibraryState(), allowUnaffectedKinds = true)
+    }
+    val visualPublicRefs = remember(guardedVisualRefs, archivedRecords, simpleArchiveLoaded) {
+        if (!simpleArchiveLoaded) emptyList() else guardedVisualRefs.orEmpty().filterNot { isSimplyArchived(it.item) }
+    }
+    val visualDisplay = remember(visualCatalog, visualPublicRefs, visibilityGuard, simpleArchiveLoaded) {
+        when {
+            guardedVisualRefs == null || !simpleArchiveLoaded -> LibraryDisplayInventory.EMPTY
+            archivedRecords.isEmpty() && visualCatalog.visibility == visibilityGuard && guardedVisualRefs === visualCatalog.refs -> visualCatalog.display
+            else -> LibraryDisplayInventory.build(visualPublicRefs, visibilityGuard?.external.orEmpty())
+        }
+    }
+    val visualAccess = visibilityGuard.takeIf { guardedVisualRefs != null && simpleArchiveLoaded }
+    val visualGuard = remember(libraryPrivateKeys, visualAccess, publicProjectionGuard) {
+        publicProjectionGuard?.takeIf { visualAccess != null }
+    }
+    val visualFolderRefs = if (visualAccess != null && visualCatalog.visibility == visibilityGuard && FolderVisibilityStorageAccess.granted())
+        visualCatalog.hiddenRefs else emptyList()
+    val galleryItems = if (gallerySource == LibrarySource.APP) visualDisplay.appVisual
+        else if (phoneGallery.loaded) visualDisplay.visual else emptyList()
     val galleryRead = rememberGalleryReadModel(
         gallerySource, appMode, currentRoute, phoneGallery,
-        visibleLibraryValidationPending(AppMode.GALLERY, libraryIndex, phoneGallery, phoneMusic),
-        galleryAlbumCatalogComplete(libraryIndex, phoneGallery, gallerySource == LibrarySource.PHONE, true, true),
-        libraryIndex.appComplete, galleryAccessEpoch, libraryPrivateKeys, publicProjectionGuard,
-        publicProjectionAccess, visibilityGuard, visibilityFolders,
-        galleryItems, displayInventory.visualRefs, displayInventory.visualDeviceAlbums, folderRefs,
+        visibleLibraryValidationPending(AppMode.GALLERY, visualCatalog, phoneGallery, PhoneLibraryState()),
+        galleryAlbumCatalogComplete(visualCatalog, phoneGallery, gallerySource == LibrarySource.PHONE, true, true),
+        visualCatalog.appComplete, galleryAccessEpoch, libraryPrivateKeys, visualGuard,
+        visualAccess, visibilityGuard, visibilityFolders,
+        galleryItems, visualDisplay.visualRefs, visualDisplay.visualDeviceAlbums, visualFolderRefs,
         catalogAssignments, catalogFolders, externalByAlias, libraryModel, historySnapshot,
         archivedRecords.takeIf { simpleArchiveLoaded && !archiveSession.busy && archiveSession.error == null })
     // Folder metadata is shared between Gallery and Downloads, but external
@@ -2328,6 +2349,8 @@ fun MediaLoaderApp(
         (collectionNoticeFooterPx + WindowInsets.navigationBars.getBottom(noticeDensity)).toDp()
     }
     val checkingPhoneAccess = if (collectionRouteActive || currentRoute==FAVORITES_ROUTE) false
+    else if (currentRoute == AppDestination.Home.route && appMode == AppMode.GALLERY)
+        visibleLibraryValidationPending(AppMode.GALLERY, visualCatalog, phoneGallery, PhoneLibraryState())
     else if (currentRoute == AppDestination.Home.route && appMode != AppMode.DOWNLOADER)
         visibleLibraryValidationPending(appMode, libraryIndex, phoneGallery, phoneMusic)
     else phoneValidationPending(libraryIndex, phoneGallery, phoneMusic)
@@ -2428,7 +2451,7 @@ fun MediaLoaderApp(
                     onArchiveRefresh=::refreshArchiveQa,
                     onArchivePreview=null, // Legacy recovery only; never start a new physical archive.
                     onArchiveRestore=restoreSelectiveArchive,
-                    source = librarySource, loading = !galleryRead.browse.usable || !libraryIndex.ready ||
+                    source = librarySource, loading = !galleryRead.browse.usable || !visualCatalog.ready ||
                         (librarySource == LibrarySource.PHONE && !phoneGallery.loaded) ||
                         (!galleryRead.readyReported && galleryRead.foregroundPending),
                     message = if (librarySource == LibrarySource.PHONE) phoneGallery.message else null,

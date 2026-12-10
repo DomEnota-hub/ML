@@ -1,0 +1,23 @@
+{
+  "base_sha": "431f45a366abcf418a3e30d918541d659b891e2c",
+  "result": {
+    "total": 62,
+    "passed": 62,
+    "skipped": []
+  },
+  "classes": [
+    "com.domenota.medialoader.data.library.UnifiedMediaLibraryTest",
+    "com.domenota.medialoader.data.library.VisualProviderCatalogTest",
+    "com.domenota.medialoader.ui.LatestProjectionCacheTest",
+    "com.domenota.medialoader.ui.LibraryDisplayInventoryTest",
+    "com.domenota.medialoader.ui.LibraryReadModelMaterializationTest",
+    "com.domenota.medialoader.ui.LibraryValidationGateTest",
+    "com.domenota.medialoader.ui.VisualProviderPreviewRowsTest",
+    "com.domenota.medialoader.ui.screens.GalleryBrowseInventoryTest"
+  ],
+  "limitations": [
+    "Host JVM/Robolectric only; no Xiaomi measurement",
+    "No complete CI run or full Lint result",
+    "Provider full reconciliation is retained; delta removes full SQLite-table comparison only"
+  ]
+}

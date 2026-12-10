@@ -1115,6 +1115,54 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
         }.runningFold<AudioCatalogUpdate, AudioCatalogSnapshot?>(null, ::retainAudioCatalog)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000, replayExpirationMillis = 0), null)
 
+    // Gallery owns a visual generation. It never waits for the combined index's
+    // audio union or display inventory. Available audio identities still take
+    // part in collision checks, including groups suppressed by privacy.
+    private val visualCollisionReferences = LatestProjectionCache<PhoneReferenceInput, List<LibraryMediaRef>>()
+    val visualCatalog = combine(appReferences, gallery, music, privateKeys,
+        HistoricalRecoverySignals.isRunning) { app, pictures, audio, private, recovering ->
+        LibraryIndexInput(app, pictures, audio, private, recovering)
+    }.combine(visibilityGuard) { input, visibility -> input to visibility }
+        .map { (input, visibility) ->
+            LibraryMaterializationRequest(input to visibility, input.privateKeys,
+                input.recovering, visibility?.policy?.pendingFolder != null,
+                input.privateKeys != null && visibility != null && !visibility.policy.unknownPending,
+                input.gallery.takeIf { it.loaded }?.bootstrapPhase())
+        }.materializeLibraryReadModel(LibraryIndex()) { (input, visibility) ->
+            val (app, pictures, audio, private, _) = input
+            if (private == null || visibility == null || visibility.policy.unknownPending) LibraryIndex()
+            else withContext(Dispatchers.IO) {
+                val appRefs = app?.refs.orEmpty()
+                val matches = PhoneLibraryChronology.exactMatches(appRefs.map { it.item })
+                val visual = prepareKindIndex(appRefs.filter { it.item.mediaType != com.domenota.medialoader.core.model.MediaType.AUDIO },
+                    pictures, matches.filterValues { it.mediaType != com.domenota.medialoader.core.model.MediaType.AUDIO },
+                    matches.isNotEmpty(), private, visibility, true)
+                val audioApp = appRefs.filter { it.item.mediaType == com.domenota.medialoader.core.model.MediaType.AUDIO }
+                val audioPhone = phoneReferences(visualCollisionReferences, PhoneLibraryState(), audio, appRefs, private)
+                    .filterNot(visibility::excluded).map(visibility::normalizePublic)
+                val crossAddresses = pictures.items.any { it.savedUri in audio.identities } ||
+                    audio.items.any { it.savedUri in pictures.identities }
+                val refs = if (!crossAddresses && visualKindIsIndependent(visual, audioApp.filterNot(visibility::excluded) + audioPhone))
+                    visual.refs else {
+                    // Preserve the original mixed merge, chronology ambiguity and
+                    // phone identity precedence for exceptional cross-kind aliases.
+                    val allPhone = phoneReferences(indexPhoneReferences, pictures, audio, appRefs, private)
+                    UnifiedMediaLibrary.merge(appRefs.filterNot(visibility::excluded),
+                        allPhone.filterNot(visibility::excluded).map(visibility::normalizePublic), private)
+                        .filter { it.item.mediaType != com.domenota.medialoader.core.model.MediaType.AUDIO }
+                }
+                val hidden = (appRefs + visibility.external.map { it.ref }.filter { it.appDownloadId == null })
+                    .filter { it.item.mediaType != com.domenota.medialoader.core.model.MediaType.AUDIO }
+                    .mapNotNull { verifiedHidden(it, visibility) }.filterNot { ref ->
+                        ref.key in private || ref.aliases.any(private::contains)
+                    }.distinctBy { it.key }
+                val complete = app?.visualComplete == true
+                LibraryIndex(true, refs, pictures.revision, 0, complete, private,
+                    visibility = visibility, hiddenRefs = hidden, galleryAccessEpoch = pictures.accessEpoch,
+                    visualAppComplete = complete)
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000, replayExpirationMillis = 0), LibraryIndex())
+
     val index = combine(appReferences, gallery, music, privateKeys,
         HistoricalRecoverySignals.isRunning) { app, pictures, audio, private, recovering ->
         LibraryIndexInput(app, pictures, audio, private, recovering)
@@ -1664,6 +1712,8 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                 }?.let {
                     PhoneMediaSnapshot(it.items, it.identities, it.fingerprints)
                 } ?: visualReconciliationSeed
+                val catalogBaseline = previous.takeIf { !blocking && state.value.complete &&
+                    state.value.message == null && previousStamp?.generation != null }
                 val startedAt = android.os.SystemClock.elapsedRealtime()
                 val scanTiming=com.domenota.medialoader.core.logging.DetailedPerformance.begin()
                 val recoveryTiming=if (scanReason == PhoneScanReason.RECOVERY)
@@ -1735,7 +1785,8 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                 if (!bootstrapDuringTransfer && !partial && (!unchanged || previousStamp != stamp)) {
                     try {
                         if (fullVisualAccess && stamp.generation != null) {
-                            visualProviderCatalog.replace(accessKey, privacy, stamp, snapshot, ::stillAllowed)
+                            visualProviderCatalog.replaceKnownSnapshot(accessKey, privacy, previousStamp, stamp,
+                                catalogBaseline, snapshot, ::stillAllowed)
                         } else if (mode == AppMode.MUSIC) {
                             phoneCache.write(mode, accessKey, privacy, stamp, snapshot)
                         }

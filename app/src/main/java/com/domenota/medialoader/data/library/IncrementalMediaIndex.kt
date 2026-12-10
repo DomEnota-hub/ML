@@ -112,3 +112,8 @@ private fun mergeSortedMediaRefs(left: List<LibraryMediaRef>, right: List<Librar
     while (r < right.size) combined.add(right[r++])
     return combined
 }
+
+/** Test raw audio groups, even if their public representative is suppressed. */
+internal fun visualKindIsIndependent(visual: IncrementalMediaIndex.Result, audio: List<LibraryMediaRef>): Boolean =
+    audio.none { ref -> ref.key in visual.identities || ref.item.id in visual.identities ||
+        ref.aliases.any(visual.identities::contains) }
