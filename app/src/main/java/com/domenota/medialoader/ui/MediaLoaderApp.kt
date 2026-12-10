@@ -602,9 +602,12 @@ fun MediaLoaderApp(
     val currentPublicRows = remember(publicLibraryRefs) { publicLibraryRefs.associate { it.item.id to it.item.savedUri } }
     fun retainedPublicRow(row: com.domenota.medialoader.core.database.DownloadEntity): Boolean =
         !isSimplyArchived(row) && currentPublicRows.containsKey(row.id) && currentPublicRows[row.id] == row.savedUri
-    val observeAudioCatalog = phoneMusic.loaded ||
-        (appMode == AppMode.MUSIC && currentRoute in setOf("home", MEDIA_VIEWER_ROUTE)) ||
-        (currentRoute == "collections" && collectionCatalogRequest == CollectionCatalogRequest.AUDIO)
+    // A previously visited Music screen is not a permanent demand for its
+    // independent analytics/recents projection while Gallery is foreground.
+    val observeAudioCatalog = (appMode == AppMode.MUSIC &&
+        (phoneMusic.loaded || currentRoute in setOf("home", MEDIA_VIEWER_ROUTE))) ||
+        (currentRoute == MEDIA_VIEWER_ROUTE && phoneMusic.loaded) ||
+        (collectionRouteActive && collectionCatalogRequest == CollectionCatalogRequest.AUDIO)
     val audioCatalogFlow = remember(observeAudioCatalog) {
         if (observeAudioCatalog) libraryModel.audioCatalog else kotlinx.coroutines.flow.flowOf(null)
     }
@@ -1253,7 +1256,7 @@ fun MediaLoaderApp(
         buildSet {
             addAll(inFlightPrivacyKeys)
             addAll(archiveBlocked)
-            addAll(visibilityGuard?.blockedKeys().orEmpty())
+            addAll(visibilityBlocked)
             addAll(libraryPrivateKeys.orEmpty())
             addAll(historySnapshot?.blocked.orEmpty())
             addAll(com.domenota.medialoader.ui.screens.music.MusicTrackVisibility.blockedIdentities(organizationHidden))

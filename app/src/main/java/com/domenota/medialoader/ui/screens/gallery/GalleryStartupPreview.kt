@@ -56,7 +56,7 @@ internal fun GalleryStartupPreview(display:GalleryStartupDisplay,tab:Int,selecti
     var exhausted by remember(display,selection){mutableStateOf(false)}
     val nearEnd by remember(grid, pageRows) { derivedStateOf {
         val last=grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-        last >= (pageRows.size - 12).coerceAtLeast(0)
+        last >= (grid.layoutInfo.totalItemsCount - 12).coerceAtLeast(0)
     } }
     LaunchedEffect(display,selection,tab,nearEnd,pageRows.size,exhausted) {
         if(tab==0&&!exhausted&&(pageRows.isEmpty()||nearEnd)&&display.valid()) {
@@ -87,6 +87,7 @@ internal fun GalleryStartupPreview(display:GalleryStartupDisplay,tab:Int,selecti
         }finally{gate.complete(Unit)}
     }
     if(!display.valid())return
+    val sections=remember(pageRows){pageRows.groupBy{Instant.ofEpochMilli(it.date).atZone(ZoneId.systemDefault()).toLocalDate()}}
     LazyVerticalGrid(columns=GridCells.Fixed(if(tab==1)6 else 4),state=grid,
         modifier=modifier.fillMaxWidth().testTag("gallery-startup-preview"),
         contentPadding=PaddingValues(bottom=maxOf(bottomPadding,80.dp))) {
@@ -129,7 +130,6 @@ internal fun GalleryStartupPreview(display:GalleryStartupDisplay,tab:Int,selecti
                 }
             }
         } else {
-            val sections=pageRows.groupBy{Instant.ofEpochMilli(it.date).atZone(ZoneId.systemDefault()).toLocalDate()}
             sections.forEach{(date,items)->
                 item(key="date:$date",span={GridItemSpan(maxLineSpan)}){
                     val today=LocalDate.now()

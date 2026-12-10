@@ -177,6 +177,8 @@ class PhoneMediaLibrary(context: Context) {
                             // full intermediate catalog are bounded by rows AND elapsed
                             // time, instead of forcing UI/projections every second.
                             flushIdentities()
+                            if(!scannedAccess.all { (kind, level) -> accessLevel(kind) >= level })
+                                throw SecurityException("MediaStore access changed during identity validation")
                             val progressStart=android.os.SystemClock.elapsedRealtimeNanos()
                             onProgress(PhoneMediaSnapshot(completedRows + rows, identities.toMap(), fingerprints.toMap()))
                             progressNanos+=android.os.SystemClock.elapsedRealtimeNanos()-progressStart
