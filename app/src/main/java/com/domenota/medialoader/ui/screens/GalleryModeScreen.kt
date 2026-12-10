@@ -110,6 +110,7 @@ internal fun GalleryModeScreen(
     onPrivateSelected: ((List<String>) -> Unit)? = null,
     albumCatalogComplete:Boolean=true,
     onScrollActive: (Boolean) -> Unit = {},
+    thumbnailVersion: (DownloadEntity) -> String? = { null },
 ) {
     val context = LocalContext.current
     val albumStore = remember(context) { GalleryAlbumSettingsStore(context) }
@@ -227,6 +228,19 @@ internal fun GalleryModeScreen(
     val orderedAlbums = remember(albums, albumSettings.order) { orderedGalleryAlbums(albums, albumSettings) }
     val visibleAlbums = remember(orderedAlbums,albumSettings.hiddenAlbums) {
         orderedAlbums.filter { it.key !in albumSettings.hiddenAlbums }
+    }
+    val cameraCover = remember(visibleAlbums) { galleryStandardAlbums(visibleAlbums)
+        .firstOrNull { galleryStandardAlbumKind(it) == GalleryQuickKind.CAMERA }?.cover }
+    val cameraVersion = cameraCover?.let(thumbnailVersion)
+    val cameraPriority = remember(source, tab, cameraCover?.savedUri, cameraVersion, preparedBrowse?.usable) {
+        if (tab == 1 && cameraCover?.savedUri != null && cameraVersion != null && preparedBrowse?.usable != false)
+            kotlinx.coroutines.CompletableDeferred<Unit>() else null
+    }
+    LaunchedEffect(cameraPriority) {
+        if (cameraPriority != null) try {
+            val cover = requireNotNull(cameraCover)
+            prepareGalleryQuickThumbnail(context, requireNotNull(cover.savedUri), cover.toUi().kind, requireNotNull(cameraVersion))
+        } finally { cameraPriority.complete(Unit) }
     }
     val standardQuickKeys = remember(visibleAlbums) {
         galleryStandardAlbums(visibleAlbums).map { it.key }.toSet()
@@ -708,6 +722,8 @@ internal fun GalleryModeScreen(
                     GalleryQuickAccessCell(
                         shortcut = shortcut,
                         index = index,
+                        thumbnailVersion = shortcut.cover?.let(thumbnailVersion),
+                        thumbnailPriority = cameraPriority.takeUnless { shortcut.kind == GalleryQuickKind.CAMERA },
                         onOpen = { openAlbum(shortcut.key, shortcut.title) },
                     )
                 }
@@ -717,6 +733,8 @@ internal fun GalleryModeScreen(
                         shortcut = GalleryQuickItem(album.key, album.name, GalleryQuickKind.ALBUM,
                             album.count, album.cover),
                         index = index + defaultQuickItems.size,
+                        thumbnailVersion = album.cover?.let(thumbnailVersion),
+                        thumbnailPriority = cameraPriority,
                         dragged = draggingAlbumKey == album.key,
                         mediaExcluded = albumMediaExcluded(album.key),
                         systemVisibility = ordinaryVisibility(album.key),
@@ -740,6 +758,7 @@ internal fun GalleryModeScreen(
                     span = { _, _ -> GridItemSpan(2) }) { index, album ->
                     GalleryAlbumCell(
                         album = album, index = index, hidden = false,
+                        thumbnailVersion = album.cover?.let(thumbnailVersion), thumbnailPriority = cameraPriority,
                         mediaExcluded = albumMediaExcluded(album.key),
                         systemVisibility = ordinaryVisibility(album.key),
                         logicalArchive = logicalArchive(album.key),
@@ -784,6 +803,7 @@ internal fun GalleryModeScreen(
                             span = { _, _ -> GridItemSpan(2) }) { index, album ->
                             GalleryAlbumCell(
                                 album = album, index = index, hidden = true,
+                                thumbnailVersion = album.cover?.let(thumbnailVersion), thumbnailPriority = cameraPriority,
                                 mediaExcluded = albumMediaExcluded(album.key),
                                 systemVisibility = ordinaryVisibility(album.key),
                         logicalArchive = logicalArchive(album.key),
@@ -813,7 +833,7 @@ internal fun GalleryModeScreen(
                             { renameTarget = row }, { onMoveToPrivate(row.id) },
                             selecting = selecting, selected = row.id in selectedSet,
                             onSelect = { toggle(row.id) },
-                            onLongSelect = { selectedIds = ArrayList(selectedIds.toSet() + row.id) }, highlighted = row.id == highlightedMedia)
+                            onLongSelect = { selectedIds = ArrayList(selectedIds.toSet() + row.id) }, highlighted = row.id == highlightedMedia, thumbnailVersion = thumbnailVersion(row))
                     }
                 } else dateSections.forEach { (date, rows) ->
                         item(key = "date:$date", span = { GridItemSpan(maxLineSpan) }) {
@@ -854,7 +874,7 @@ internal fun GalleryModeScreen(
                                 { shareMedia(row.id) }, { onDelete(row.id) }, { renameTarget = row }, { onMoveToPrivate(row.id) },
                                 selecting = selecting, selected = row.id in selectedSet,
                                 onSelect = { toggle(row.id) },
-                                onLongSelect = { selectedIds = ArrayList(selectedIds.toSet() + row.id) }, highlighted = row.id == highlightedMedia)
+                                onLongSelect = { selectedIds = ArrayList(selectedIds.toSet() + row.id) }, highlighted = row.id == highlightedMedia, thumbnailVersion = thumbnailVersion(row))
                         }
                     }
             }
@@ -886,7 +906,8 @@ internal fun GalleryModeScreen(
                         album.cover?.let { cover ->
                             DownloadThumbnail(cover.savedUri, cover.previewUrl,
                                 cover.toUi().kind,
-                                Modifier.fillMaxWidth().height(65.dp).clip(RoundedCornerShape(9.dp)), progressive = true)
+                                Modifier.fillMaxWidth().height(65.dp).clip(RoundedCornerShape(9.dp)), progressive = true,
+                                galleryVersion = thumbnailVersion(cover))
                         }
                         Text(album.name, fontSize = 12.sp, maxLines = 1,
                             overflow = TextOverflow.Ellipsis)
@@ -1012,6 +1033,8 @@ private fun GalleryAlbumCell(
     onToggleMedia: () -> Unit, onDelete: () -> Unit, columns: Int = 2, pinned: Boolean = false,
     systemVisibility: Boolean = false, visibilityPending: Boolean = false, visibilityEnabled: Boolean = true,
     logicalArchive: Boolean = false,
+    thumbnailVersion: String? = null,
+    thumbnailPriority: kotlinx.coroutines.CompletableDeferred<Unit>? = null,
 ) {
     var menu by remember { mutableStateOf(false) }
     com.domenota.medialoader.ui.components.ReportDrawerOverlay(menu)
@@ -1029,7 +1052,8 @@ private fun GalleryAlbumCell(
         ) {
             val cover = album.cover
             if (cover != null) DownloadThumbnail(
-                cover.savedUri, cover.previewUrl, cover.toUi().kind, Modifier.fillMaxSize(), progressive = true
+                cover.savedUri, cover.previewUrl, cover.toUi().kind, Modifier.fillMaxSize(), progressive = true,
+                galleryVersion = thumbnailVersion, galleryPriority = thumbnailPriority
             )
             else Icon(Icons.Rounded.PhotoLibrary, null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1086,14 +1110,15 @@ private fun GallerySectionTitle(text: String) { Text(text, Modifier.padding(hori
 private fun GalleryMediaCell(item: DownloadEntity, favorite: Boolean, onOpen: () -> Unit, onFavorite: () -> Unit,
                              onFolder: () -> Unit, onShare: () -> Unit, onDelete: () -> Unit, onRename: () -> Unit, onPrivate: () -> Unit,
                              selecting: Boolean, selected: Boolean, onSelect: () -> Unit,
-                             onLongSelect: () -> Unit, highlighted: Boolean = false) {
+                             onLongSelect: () -> Unit, highlighted: Boolean = false, thumbnailVersion: String? = null) {
     val shownName = displayFileName(item)
     var menu by remember { mutableStateOf(false) }
     com.domenota.medialoader.ui.components.ReportDrawerOverlay(menu)
     Box(Modifier.aspectRatio(1f).background(MaterialTheme.colorScheme.surfaceContainer)
         .semantics { contentDescription = shownName }
         .combinedClickable(onClick = onOpen, onLongClick = onLongSelect, onLongClickLabel = "Выбрать файл")) {
-        DownloadThumbnail(item.savedUri, item.previewUrl, item.toUi().kind, Modifier.fillMaxSize(), progressive = true)
+        DownloadThumbnail(item.savedUri, item.previewUrl, item.toUi().kind, Modifier.fillMaxSize(), progressive = true,
+            galleryVersion = thumbnailVersion)
         if (highlighted) Box(Modifier.matchParentSize().border(3.dp, if (com.domenota.medialoader.ui.theme.isDarkPalette) com.domenota.medialoader.ui.theme.AppGold else com.domenota.medialoader.ui.theme.LightAppAccent))
         if(selecting) {
             val accent=if(com.domenota.medialoader.ui.theme.isDarkPalette)com.domenota.medialoader.ui.theme.AppGold else com.domenota.medialoader.ui.theme.LightAppAccent

@@ -2385,6 +2385,13 @@ fun MediaLoaderApp(
                     items = galleryRead.browse.value.items,
                     preparedBrowse = galleryRead.browse,
                     preparedBrowseAccess = galleryRead.retentionAccess,
+                    thumbnailVersion = { row ->
+                        val uri = row.savedUri
+                        val ref = libraryRefsByAlias[row.id]?.takeIf { it.item.savedUri == uri }
+                        val fingerprint = uri?.let { phoneGallery.fingerprints[it] }
+                        val stat = ref?.aliases?.singleOrNull { it.startsWith("file-stat:") }
+                        (fingerprint ?: stat)?.let { "${row.id}|${row.sizeBytes}|${row.createdAtEpochMillis}|$it" }
+                    },
                     albumCatalogComplete = galleryRead.complete,
                     hiddenFolderIds = visibilityFolders,
                     pendingVisibilityFolderId = null,

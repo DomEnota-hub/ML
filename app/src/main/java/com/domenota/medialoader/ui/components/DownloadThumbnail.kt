@@ -65,6 +65,8 @@ internal fun resizeLocalThumbnailMemory(divisor:Int,allowGrowth:Boolean) {
 internal fun localThumbnailMemoryLimitBytes():Int=thumbnailMemory.maxSize()
 internal fun localThumbnailMemoryUsedBytes():Int=thumbnailMemory.size()
 private val thumbnailGate = Semaphore(2)
+private val quickThumbnailGate = Semaphore(4)
+private const val GALLERY_QUICK_SIDE = 96
 private val sourceThumbnailGate = Semaphore(2)
 // Fixed stripes bound synchronization state across arbitrarily large libraries.
 private val thumbnailLocks = Array(64) { Mutex() }
@@ -85,13 +87,13 @@ internal suspend fun prepareDownloadThumbnail(context: Context, uri: String, kin
     } else prepareFrameThumbnail(context, uri, kind, side, identityToken)
 
 private suspend fun prepareFrameThumbnail(context: Context, uri: String, kind: MediaKind, side: Int, identityToken: String? = null,
-    gallerySquare: Boolean = false): Bitmap? {
+    gallerySquare: Boolean = false, quick: Boolean = false): Bitmap? {
     val key = memoryKey(uri, kind, side, identityToken, gallerySquare)
     thumbnailMemory.get(key)?.let { return it }
     return withContext(Dispatchers.IO) {
         thumbnailLocks[(key.hashCode() and Int.MAX_VALUE) % thumbnailLocks.size].withLock {
             thumbnailMemory.get(key) ?: if (kind == MediaKind.AUDIO && audioThumbnailFailures.suppressed(key)) null
-            else thumbnailGate.withPermit {
+            else (if (quick) quickThumbnailGate else thumbnailGate).withPermit {
                 loadCachedOrCreateThumbnail(context, uri, kind, side, identityToken, gallerySquare).also { bitmap ->
                     if (bitmap != null) {
                         thumbnailMemory.put(key, bitmap)
@@ -114,6 +116,8 @@ fun DownloadThumbnail(
     kind: MediaKind,
     modifier: Modifier = Modifier,
     progressive: Boolean = false,
+    galleryVersion: String? = null,
+    galleryPriority: kotlinx.coroutines.CompletableDeferred<Unit>? = null,
 ) {
     val context = LocalContext.current
     val settings = remember(context) { VideoPreferences(context) }
@@ -132,17 +136,40 @@ fun DownloadThumbnail(
     val revisions by AudioThumbnailInvalidation.revisions.collectAsState()
     val revision = if (kind == MediaKind.AUDIO && savedUri != null)
         revisions[savedUri] ?: 0L else 0L
-    var local by remember(savedUri, kind, revision, sourceFirst, previewUrl, requestedSide, gallerySquare) {
+    var local by remember(savedUri, kind, revision, sourceFirst, previewUrl, galleryVersion, gallerySquare) {
         mutableStateOf(
             (if (sourceFirst) previewUrl?.let { RemoteImageLoader.cachedMemory(it, requestedSide) } else null)
-                ?: savedUri?.let { thumbnailMemory.get(memoryKey(it, kind, requestedSide, gallerySquare = gallerySquare)) }
+                ?: savedUri?.let { thumbnailMemory.get(memoryKey(it, kind, requestedSide, galleryVersion, gallerySquare)) }
         )
     }
     var localReady by remember(savedUri, kind, revision, sourceFirst, previewUrl, requestedSide) { mutableStateOf(savedUri == null) }
 
-    LaunchedEffect(savedUri, kind, revision, sourceFirst, previewUrl, requestedSide, gallerySquare) {
+    LaunchedEffect(savedUri, kind, revision, sourceFirst, previewUrl, requestedSide, gallerySquare, galleryVersion, galleryPriority) {
         localReady = false
-        if (progressive && !sourceFirst && savedUri != null && kind != MediaKind.AUDIO) {
+        if (galleryPriority != null) kotlinx.coroutines.withTimeoutOrNull(350L) { galleryPriority.await() }
+        if (progressive && savedUri != null && kind != MediaKind.AUDIO && galleryVersion != null) {
+            // A disk hit is checked before paying for another provider decode. A
+            // size change keeps the already visible image until refinement lands.
+            val detailed = withContext(Dispatchers.IO) {
+                (if (sourceFirst) previewUrl?.let { RemoteImageLoader.cached(context, it, maxDimension = requestedSide) } else null)
+                    ?: if (!sourceFirst) cachedFrameThumbnail(context, savedUri, kind, requestedSide, galleryVersion, gallerySquare) else null
+            }
+            if (detailed != null) local = detailed
+            else {
+                if (local == null) {
+                    val quick = prepareGalleryQuickThumbnail(context, savedUri, kind, galleryVersion)
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    if (quick != null) local = quick
+                }
+                // Yield the detailed decoder to cheap visible previews first.
+                kotlinx.coroutines.delay(120L)
+                val refined = if (gallerySquare) prepareFrameThumbnail(context, savedUri, kind, requestedSide, galleryVersion, true)
+                    else prepareDownloadThumbnail(context, savedUri, kind, previewUrl, requestedSide, galleryVersion,
+                        publishFallback = { if (local == null) local = it })
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if (refined != null) local = refined
+            }
+        } else if (progressive && !sourceFirst && savedUri != null && kind != MediaKind.AUDIO) {
             progressivePreview(local, quick = {
                 val uri = Uri.parse(savedUri)
                 withContext(Dispatchers.IO) { thumbnailGate.withPermit {
@@ -204,18 +231,7 @@ private fun loadCachedOrCreateThumbnail(
 ): Bitmap? {
     val audioRevision = AudioThumbnailInvalidation.revision(savedUri).takeIf { kind == MediaKind.AUDIO }
     val cacheFile = thumbnailFile(context, savedUri, kind, side, identityToken, gallerySquare)
-    if (cacheFile.exists() && cacheFile.length() > 0L) {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(cacheFile.absolutePath, bounds)
-        var sample = 1
-        while (max(bounds.outWidth, bounds.outHeight) / sample > side * 2) sample *= 2
-        BitmapFactory.decodeFile(cacheFile.absolutePath,
-            BitmapFactory.Options().apply { inSampleSize = sample })?.let {
-            cacheFile.setLastModified(System.currentTimeMillis())
-            return it
-        }
-        cacheFile.delete()
-    }
+    readThumbnailFile(cacheFile, side)?.let { return it }
 
     val saved = Uri.parse(savedUri)
     val square = if (gallerySquare && Build.VERSION.SDK_INT >= 28) decodeGallerySquare(context, saved, side) else null
@@ -226,7 +242,6 @@ private fun loadCachedOrCreateThumbnail(
     }
     val thumb = scaleThumbnail(source, side)
     if (thumb !== source) source.recycle()
-    // Do not persist a degraded fallback under the new lossless square cache key.
     if (gallerySquare && square == null) return thumb
 
     runCatching {
@@ -253,6 +268,38 @@ private fun loadCachedOrCreateThumbnail(
     }
     return thumb
 }
+
+private fun readThumbnailFile(cacheFile: File, side: Int): Bitmap? {
+    if (cacheFile.exists() && cacheFile.length() > 0L) {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(cacheFile.absolutePath, bounds)
+        var sample = 1
+        while (max(bounds.outWidth, bounds.outHeight) / sample > side * 2) sample *= 2
+        BitmapFactory.decodeFile(cacheFile.absolutePath,
+            BitmapFactory.Options().apply { inSampleSize = sample })?.let {
+            cacheFile.setLastModified(System.currentTimeMillis())
+            return it
+        }
+        cacheFile.delete()
+    }
+
+    return null
+}
+
+private suspend fun cachedFrameThumbnail(context: Context, uri: String, kind: MediaKind, side: Int,
+    identity: String, square: Boolean): Bitmap? {
+    val key = memoryKey(uri, kind, side, identity, square)
+    thumbnailMemory.get(key)?.let { return it }
+    return thumbnailLocks[(key.hashCode() and Int.MAX_VALUE) % thumbnailLocks.size].withLock {
+        thumbnailMemory.get(key) ?: readThumbnailFile(thumbnailFile(context, uri, kind, side, identity, square), side)
+            ?.also { thumbnailMemory.put(key, it) }
+    }
+}
+
+/** Persistent 96px tier, independently bounded from costly detailed decodes. */
+internal suspend fun prepareGalleryQuickThumbnail(context: Context, uri: String, kind: MediaKind,
+    identity: String): Bitmap? = prepareFrameThumbnail(context, uri, kind, GALLERY_QUICK_SIDE, identity,
+    gallerySquare = kind == MediaKind.IMAGE && Build.VERSION.SDK_INT >= 28, quick = true)
 
 /** Keep a bounded local history cache; saved photos and videos are never touched. */
 private fun pruneLocalThumbnails(directory: File?) {
@@ -373,9 +420,9 @@ private fun thumbnailFile(context: Context, savedUri: String, kind: MediaKind, s
     if (kind == MediaKind.AUDIO) return if(identityToken==null) AudioThumbnailInvalidation.file(context.filesDir, savedUri)
         else AudioThumbnailInvalidation.coverFile(context.filesDir,savedUri,identityToken)
     val identitySuffix = identityToken?.let { "|$it" }.orEmpty()
-    val digest = MessageDigest.getInstance("SHA-256")
-        .digest("${kind.name}|${if (gallerySquare) "square-v4" else "v3"}|$side|$savedUri$identitySuffix".toByteArray())
-        .joinToString("") { "%02x".format(it) }
+    val digest = com.domenota.medialoader.data.library.PersistentProjectionCache.hex(
+        MessageDigest.getInstance("SHA-256")
+            .digest("${kind.name}|${if (gallerySquare) "square-v4" else "v3"}|$side|$savedUri$identitySuffix".toByteArray()))
     return File(File(context.filesDir, "thumbnails"), "$digest.${if (gallerySquare) "png" else "jpg"}")
 }
 

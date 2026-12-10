@@ -49,6 +49,8 @@ internal fun GalleryQuickAccessCell(
     visibilityPending: Boolean = false,
     visibilityEnabled: Boolean = true,
     logicalArchive: Boolean = false,
+    thumbnailVersion: String? = null,
+    thumbnailPriority: kotlinx.coroutines.CompletableDeferred<Unit>? = null,
 ) {
     var menu by remember(shortcut.key) { mutableStateOf(false) }
     val isDark = MaterialTheme.colorScheme.background.luminance() < .5f
@@ -82,6 +84,8 @@ internal fun GalleryQuickAccessCell(
                         cover.toUi().kind,
                         modifier = Modifier.fillMaxSize(),
                         progressive = true,
+                        galleryVersion = thumbnailVersion,
+                        galleryPriority = thumbnailPriority,
                     )
                 }
                 if (mediaExcluded) {
