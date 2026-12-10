@@ -82,6 +82,17 @@ internal fun visualProviderPreviewRows(
     archive: List<SimpleArchiveRecord>,
 ): List<StartupMedia> {
     if (visibility.policy.unknownPending) return emptyList()
+    if (visibility.policy.excludedFolders.isNotEmpty()) {
+        // A raw provider row cannot infer the folder assignment of its ML
+        // history alias. Do not preview through an exclusion without locators.
+        val located = (visibility.policy.pendingMembers + visibility.policy.snapshot.receipts)
+            .filter { it.direction == com.domenota.medialoader.data.catalog.visibility.VisibilityDirection.HIDE ||
+                it.folderId == visibility.policy.pendingFolder }
+            .filter { it.publicOrigin != null }
+            .mapTo(HashSet()) { it.downloadId to it.folderId }
+        if (visibility.assignments.any { it.folderId in visibility.policy.excludedFolders &&
+                (it.downloadId to it.folderId) !in located }) return emptyList()
+    }
     val archiveByUri = archive.groupBy { it.savedUri }
     val seen = HashSet<String>()
     return pictures.items.asSequence().mapNotNull { row ->

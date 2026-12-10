@@ -1,5 +1,6 @@
 package com.domenota.medialoader.ui
 
+import com.domenota.medialoader.core.database.CatalogAssignmentEntity
 import com.domenota.medialoader.core.database.DownloadEntity
 import com.domenota.medialoader.core.model.DownloadState
 import com.domenota.medialoader.core.model.MediaType
@@ -32,5 +33,8 @@ class VisualProviderPreviewRowsTest {
         assertEquals(rows.drop(4).take(36).map { it.id }, preview.map { it.id })
         assertTrue(visualProviderPreviewRows(picture, emptySet(),
             guard.copy(policy = guard.policy.copy(unknownPending = true)), emptyList()).isEmpty())
+        val unlocated = guard.copy(policy = guard.policy.copy(nomediaHiddenFolders = setOf("folder")),
+            assignments = listOf(CatalogAssignmentEntity("download-id", "folder", false)))
+        assertTrue(visualProviderPreviewRows(picture, emptySet(), unlocated, emptyList()).isEmpty())
     }
 }
