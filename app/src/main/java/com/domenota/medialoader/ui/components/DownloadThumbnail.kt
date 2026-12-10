@@ -96,6 +96,7 @@ private suspend fun prepareFrameThumbnail(context: Context, uri: String, kind: M
     thumbnailMemory.get(key)?.takeIf{com.domenota.medialoader.data.library.GalleryThumbnailDiskFence.current(galleryEpoch)}?.let { return it }
     return withContext(Dispatchers.IO) {
         thumbnailLocks[(key.hashCode() and Int.MAX_VALUE) % thumbnailLocks.size].withLock {
+            if(!com.domenota.medialoader.data.library.GalleryThumbnailDiskFence.current(galleryEpoch))return@withLock null
             thumbnailMemory.get(key) ?: if (kind == MediaKind.AUDIO && audioThumbnailFailures.suppressed(key)) null
             else (if (quick) quickThumbnailGate else thumbnailGate).withPermit {
                 loadCachedOrCreateThumbnail(context, uri, kind, side, identityToken, gallerySquare,galleryEpoch)

@@ -133,6 +133,9 @@ internal class GalleryStartupCatalog(context:Context) {
                     true
                 }
             } catch(e:CancellationException){throw e}
+            catch(_:android.database.sqlite.SQLiteDatabaseCorruptException){
+                SQLiteDatabase.deleteDatabase(file);false
+            }
             catch(_:Exception){false}
         }
     }
@@ -187,6 +190,9 @@ internal class GalleryStartupCatalog(context:Context) {
                     snapshot.takeIf{valid()}
                 }
             } catch(e:CancellationException){throw e}
+            catch(_:android.database.sqlite.SQLiteDatabaseCorruptException){
+                SQLiteDatabase.deleteDatabase(file);null
+            }
             catch(_:Exception){null}
         }
     }

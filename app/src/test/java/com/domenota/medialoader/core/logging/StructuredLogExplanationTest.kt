@@ -143,6 +143,10 @@ class StructuredLogExplanationTest {
         val albums = LogDisplay.readable(entry("Library", "Gallery albums ready · source=PHONE · albums=62 · media=11844 · ms=500"))
         assertTrue(albums.contains("Файлы телефона")); assertTrue(albums.contains("Альбомов: 62")); assertTrue(albums.contains("Медиафайлов: 11844"))
         assertFalse(LogDisplay.readable(entry("Library", "Gallery albums ready · source=private")).contains("private"))
+        val startup=LogDisplay.readable(entry("Library", "Gallery startup cache ready · source=PHONE · albums=62 · media=11844 · ms=230"))
+        assertTrue(startup.contains("Восстановлен сохранённый каталог галереи"))
+        assertTrue(startup.contains("Альбомов: 62"));assertTrue(startup.contains("Медиафайлов: 11844"))
+        assertFalse(LogDisplay.readable(entry("Library","Gallery startup cache ready · source=private")).contains("private"))
     }
     @Test fun unknownTagsAndDownloadNamesNeverBecomeFalseSuccess() {
         val unknown = entry("FuturePrivateTag", "MP3 stream verified · name=private")
