@@ -14,7 +14,8 @@ private class ProjectionInputs(private val refs: List<Any?>) {
 }
 internal data class BackgroundLibraryValue<T>(val value: T, val ready: Boolean, val usable: Boolean = ready)
 private data class PublishedLibraryValue<T>(val inputs: ProjectionInputs, val privacy: Set<String>,
-    val accessGuard: Any, val value: T, val retentionGuard: Any? = null)
+    val accessGuard: Any, val value: T, val retentionGuard: Any? = null,
+    val fullyBuilt: Boolean = true)
 
 /** Retain valid public data during updates, but fail closed synchronously on a privacy change. */
 @Composable
@@ -23,7 +24,10 @@ internal fun <T> backgroundLibraryProjection(empty: T, privacy: Set<String>?, va
     // Partial input is not a new authorized publication. Keep the prior guarded
     // generation instead of treating progress as a complete catalogue.
     buildWhen:Boolean = true,
-    retentionGuard: Any? = null, revalidateRetained: ((T) -> T)? = null,
+    retentionGuard: Any? = null,
+    // Opt-in: resuming an inactive consumer may reuse the exact immutable input.
+    // A removal bridge is never a fully rebuilt generation.
+    reuseExactInput: Boolean = false, revalidateRetained: ((T) -> T)? = null,
     /** Runs on Default, never on the Compose/UI thread. Only for an identical access/privacy epoch. */
     equivalentContent: ((T, T) -> Boolean)? = null,
     // Optional IO-aware builder over immutable, already guarded inputs.
@@ -33,7 +37,7 @@ internal fun <T> backgroundLibraryProjection(empty: T, privacy: Set<String>?, va
     build: () -> T): BackgroundLibraryValue<T> {
     val key = ProjectionInputs(inputs.toList())
     var published by remember { mutableStateOf<PublishedLibraryValue<T>?>(null, referentialEqualityPolicy()) }
-    LaunchedEffect(key, privacy, accessGuard, enabled, retentionGuard,buildWhen) {
+    LaunchedEffect(key, privacy, accessGuard, enabled, retentionGuard,buildWhen,reuseExactInput) {
         if (privacy == null || accessGuard == null || !enabled) {
             com.domenota.medialoader.core.logging.AppLog.readModelGuard(kind,
                 if(privacy==null)com.domenota.medialoader.core.logging.ReadModelGuardReason.PRIVACY
@@ -44,6 +48,12 @@ internal fun <T> backgroundLibraryProjection(empty: T, privacy: Set<String>?, va
         }
         if(!buildWhen)return@LaunchedEffect
         val previous = published
+        if (reuseExactInput && previous != null && previous.fullyBuilt &&
+            previous.inputs == key && previous.privacy == privacy &&
+            previous.accessGuard == accessGuard && previous.retentionGuard == retentionGuard) {
+            com.domenota.medialoader.core.logging.LibraryProjectionCounters.reuse(kind)
+            return@LaunchedEffect
+        }
         if (com.domenota.medialoader.core.logging.AppLog.isDetailedPerformance() && previous != null &&
             (previous.accessGuard != accessGuard || previous.privacy != privacy || previous.retentionGuard != retentionGuard)){
             com.domenota.medialoader.core.logging.AppLog.flushReadModelGuards(kind)
@@ -86,7 +96,7 @@ internal fun <T> backgroundLibraryProjection(empty: T, privacy: Set<String>?, va
         if ((!allowed || current?.inputs != key) && enabled && privacy != null && accessGuard != null && current != null &&
             retentionGuard != null && current.retentionGuard == retentionGuard && revalidateRetained != null)
             PublishedLibraryValue(current.inputs, privacy, accessGuard,
-                revalidateRetained(current.value), retentionGuard)
+                revalidateRetained(current.value), retentionGuard, fullyBuilt = false)
         else null
     }
     if (bridged != null) {
@@ -98,7 +108,7 @@ internal fun <T> backgroundLibraryProjection(empty: T, privacy: Set<String>?, va
     if (allowed && current != null) {
         // Counts reuse of the published generation, not a new worker invocation.
         SideEffect { com.domenota.medialoader.core.logging.LibraryProjectionCounters.reuse(kind) }
-        return BackgroundLibraryValue(current.value, buildWhen && current.inputs == key, usable = true)
+        return BackgroundLibraryValue(current.value, buildWhen && current.fullyBuilt && current.inputs == key, usable = true)
     }
     return BackgroundLibraryValue(empty, false)
 }

@@ -596,16 +596,22 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
 
     internal suspend fun galleryStartupProof(basis:GalleryStartupBasis,writing:Boolean):GalleryStartupProof? =
         withContext(Dispatchers.IO) {
+            val started=android.os.SystemClock.elapsedRealtime()
+            fun miss(reason:String):GalleryStartupProof? {
+                com.domenota.medialoader.core.logging.AppLog.i("Library",
+                    "Gallery startup proof miss · write=$writing · reason=$reason · ms=${android.os.SystemClock.elapsedRealtime()-started}")
+                return null
+            }
             try {
                 val context=getApplication<Application>()
                 HistoricalRecoverySignals.requireIdle()
                 val privacyEpoch=DuplicatePrivacyGuard.generation(context)
                 if(privacyEpoch!=basis.privacyGeneration || !galleryStartupStillAllowed(basis) ||
                     HistoricalRecoverySignals.hasPendingJournal(context) ||
-                    !basis.privacy.containsAll(DuplicatePrivacyGuard.currentBlockedKeys()))return@withContext null
+                    !basis.privacy.containsAll(DuplicatePrivacyGuard.currentBlockedKeys()))return@withContext miss("ACCESS_OR_PRIVACY")
                 val stamp=phone.storeStamp()
-                if(stamp.versions==null||stamp.generation==null)return@withContext null
-                if(writing&&!galleryStartupVerifiedWrite(basis,stamp))return@withContext null
+                if(stamp.versions==null||stamp.generation==null)return@withContext miss("STORE_STAMP_UNAVAILABLE")
+                if(writing&&!galleryStartupVerifiedWrite(basis,stamp))return@withContext miss("CANONICAL_GENERATION_UNVERIFIED")
                 // Read durable metadata, not the initial empty Flow emissions.
                 val rows=mediaRepository.downloads.first().filter {
                     it.state==com.domenota.medialoader.core.model.DownloadState.COMPLETED||it.hidden||it.isPrivate
@@ -616,12 +622,13 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                 if(rows!=basis.history.rows||folders!=basis.folders||
                     assignments!=basis.visibility.assignments||external!=basis.visibility.external||
                     com.domenota.medialoader.data.archive.SimpleArchiveStore(context).refresh().isNotEmpty())
-                    return@withContext null
+                    return@withContext miss("DURABLE_METADATA_CHANGED")
                 val tag=galleryStartupFence(stamp,basis)
                 if(phone.storeStamp()!=stamp || !galleryStartupStillAllowed(basis) ||
-                    (writing&&!galleryStartupVerifiedWrite(basis,stamp)))null else GalleryStartupProof(tag,stamp)
+                    (writing&&!galleryStartupVerifiedWrite(basis,stamp)))miss("PROOF_CHANGED")
+                else GalleryStartupProof(tag,stamp)
             }catch(e:CancellationException){throw e}
-            catch(_:Exception){null}
+            catch(_:Exception){miss("PROOF_ERROR")}
         }
 
     private fun galleryStartupVerifiedWrite(basis:GalleryStartupBasis,stamp:PhoneStoreStamp):Boolean {

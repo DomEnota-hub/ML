@@ -89,6 +89,23 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
             galleryStartupEligible(visibility))GalleryStartupBasis(privacy,visibility,history,folders,epoch,generation,revision)
         else null
     }
+    // Report why the independent SQLite route is unavailable, rather than
+    // silently falling back to the full shared index. No names/URIs in logs.
+    val basisStatus = when {
+        privacy == null -> "PRIVACY_PENDING"
+        visibility == null -> "VISIBILITY_PENDING"
+        history == null -> "HISTORY_PENDING"
+        !archiveEmptyAndReady -> "ARCHIVE_NOT_ELIGIBLE"
+        moving != 0 -> "PRIVATE_MOVE"
+        recovering -> "RECOVERY"
+        !galleryStartupEligible(visibility) -> "VISIBILITY_NOT_ELIGIBLE"
+        else -> "ELIGIBLE"
+    }
+    LaunchedEffect(foreground,source,basisStatus) {
+        if (foreground && basisStatus != "ELIGIBLE")
+            com.domenota.medialoader.core.logging.AppLog.i("Library",
+                "Gallery startup cache deferred · source=$source · reason=$basisStatus")
+    }
     val latestBasis by rememberUpdatedState(basis)
     val latestInventory by rememberUpdatedState(inventory)
     val latestComplete by rememberUpdatedState(complete)
@@ -103,8 +120,17 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
         val proof=model.galleryStartupProof(expected,false)?:return@LaunchedEffect
         fun valid()=latestBasis==expected&&latestSource==source&&latestRevision==expectedRevision&&
             model.galleryStartupStillAllowed(expected)
-        val snapshot=cache.read(source,proof.fence,::valid)?:return@LaunchedEffect
-        if(!valid()||!model.galleryStartupProofCurrent(expected,proof))return@LaunchedEffect
+        val snapshot=cache.read(source,proof.fence,::valid)
+        if(snapshot==null) {
+            com.domenota.medialoader.core.logging.AppLog.i("Library",
+                "Gallery startup cache miss · source=$source · reason=NO_EXACT_SNAPSHOT_OR_REVOKED · ms=${android.os.SystemClock.elapsedRealtime()-started}")
+            return@LaunchedEffect
+        }
+        if(!valid()||!model.galleryStartupProofCurrent(expected,proof)) {
+            com.domenota.medialoader.core.logging.AppLog.i("Library",
+                "Gallery startup cache miss · source=$source · reason=PROOF_CHANGED")
+            return@LaunchedEffect
+        }
         display=GalleryStartupDisplay(snapshot,::valid){ media->
             valid()&&model.galleryStartupVerifyMedia(expected,proof,media)&&valid()
         }
@@ -136,8 +162,17 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
             if(rows.size!=inventory.media.size)null else rows to inventory.albums.map {
                 StartupAlbum(it.key,it.name,it.origin,it.count,it.cover?.id)
             }
-        }?:return@LaunchedEffect
-        if(valid())cache.write(source,proof.fence,payload.first,payload.second,::valid)
+        }
+        if(payload==null) {
+            com.domenota.medialoader.core.logging.AppLog.i("Library",
+                "Gallery startup cache write skipped · source=$source · reason=INCOMPLETE_PUBLIC_PAYLOAD")
+            return@LaunchedEffect
+        }
+        if(valid()) {
+            val written=cache.write(source,proof.fence,payload.first,payload.second,::valid)
+            com.domenota.medialoader.core.logging.AppLog.i("Library",
+                "Gallery startup cache write · source=$source · committed=$written · albums=${payload.second.size} · media=${payload.first.size}")
+        }
     }
     return display?.takeIf{foreground&&it.valid()}
 }

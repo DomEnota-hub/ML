@@ -4581,8 +4581,10 @@ private fun rememberGalleryReadModel(
     val galleryBrowse = com.domenota.medialoader.ui.components.backgroundLibraryProjection(
         GalleryBrowseInventory.EMPTY, publicProjectionGuard, galleryPublicItems, galleryFolderRefs,
         catalogFolders, catalogAssignments, galleryPublicRefs, galleryExternal, galleryBuckets, visibilityFolders,
-        accessGuard = galleryBrowseAccess, buildWhen = galleryRowsComplete,
-        retentionGuard = galleryRetentionAccess,
+        // No album/assignment/grid rebuild for an inactive gallery mode.
+        // Keep the last authenticated generation under its original fences.
+        accessGuard = galleryBrowseAccess, buildWhen = galleryRowsComplete && appMode == AppMode.GALLERY,
+        retentionGuard = galleryRetentionAccess, reuseExactInput = true,
         revalidateRetained = { previous ->
             previous.retainCurrentScopes(currentPublicRows.value, currentScopedRows.value)
         },
