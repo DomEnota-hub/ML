@@ -42,5 +42,14 @@ class GalleryOcrTaskUiTest {
         assertFalse(GalleryOcrProgress(GalleryOcrPhase.PARTIAL,2,2,failed=1).complete)
         assertTrue(GalleryOcrProgress(GalleryOcrPhase.COMPLETE,2,2).complete)
         assertFalse(GalleryOcrProgress(GalleryOcrPhase.COMPLETE,2,2,unverified=1).complete)
+        val settled=OcrSettledGeneration()
+        val generation=Any()
+        val partial=GalleryOcrProgress(GalleryOcrPhase.PARTIAL,10973,10974,failed=1)
+        settled.remember(generation,0L,partial)
+        assertNull(settled.restore(generation,0L,false))
+        assertEquals(partial,settled.restore(generation,0L,true))
+        assertNull(settled.restore(Any(),0L,true))
+        assertNull(settled.restore(generation,1L,true))
+        assertNull(settled.restore(null,0L,true))
     }
 }

@@ -34,6 +34,23 @@ internal data class GalleryOcrProgress(val phase: GalleryOcrPhase = GalleryOcrPh
     val fraction get() = total.takeIf { it > 0 && done in 0..it }?.let { done.toFloat()/it }
 }
 
+/** A settled generation is only reusable under the same live identity and manual retry.
+ * Temporary catalogue unavailability is not a new photo generation. No cached
+ * progress can authorize search, reads or writes while access is closed. */
+internal class OcrSettledGeneration {
+    private var generation: Any? = null
+    private var nonce: Long = -1
+    private var result: GalleryOcrProgress? = null
+    fun remember(token: Any, retry: Long, progress: GalleryOcrProgress) {
+        if (progress.phase != GalleryOcrPhase.COMPLETE && progress.phase != GalleryOcrPhase.PARTIAL) return
+        generation = token
+        nonce = retry
+        result = progress
+    }
+    fun restore(token: Any?, retry: Long, admitted: Boolean): GalleryOcrProgress? =
+        result.takeIf { admitted && token != null && generation === token && retry == nonce }
+}
+
 /** Single execution with durable checkpoints; future task center observes it. */
 internal class GalleryOcrController(context: Context) {
     private val prefs = context.getSharedPreferences("gallery-ocr-settings-v1", Context.MODE_PRIVATE)
@@ -61,7 +78,7 @@ internal class GalleryOcrController(context: Context) {
         prefs.edit().putBoolean("charge_only_v2", value).apply()
         AppLog.d("Settings","OCR_CHARGE_ONLY value=$value")
     }
-    fun retry() { revision++; if (!enabled) toggle() else retryNonce++ }
+    fun retry() { revision++; retryNonce++; if (!enabled) toggle() }
     internal var retryNonce by mutableLongStateOf(0L)
 }
 
@@ -82,14 +99,20 @@ internal fun rememberGalleryOcr(
     // prepared identity; actual access/privacy changes revoke it immediately.
     val fence = remember(blocked,epoch,galleryAccessEpoch,permissionTag,invalidation) { Any() }
     val preparation = backgroundLibraryProjection<GalleryOcrPreparedInputs?>(null,
-        blocked.takeIf { access != null }, refs, fingerprints,
-        accessGuard = fence.takeIf { access != null },
+        blocked, refs, fingerprints,
+        accessGuard = fence, buildWhen = access != null,
         equivalentContent = { old, next -> old != null && next != null && old.sameContent(next) }) {
         GalleryOcrPolicy.prepareInputs(refs, fingerprints)
     }
     val prepared = preparation.value
-    val token = remember(prepared,fence) { if (prepared != null && access != null) Any() else null }
+    // Keep the worker's immutable input through a transient catalogue wait.
+    // A real permission/privacy/invalidation change creates a different fence.
+    val token = remember(prepared,fence) { if (prepared != null) Any() else null }
+    val runReady = access != null && preparation.ready
+    val liveRunReady by rememberUpdatedState(runReady)
+    val liveAccess by rememberUpdatedState(access != null)
     val livePreparationReady by rememberUpdatedState(preparation.ready)
+    val settled = remember(fence) { OcrSettledGeneration() }
     val retryBudget = remember(fence,access!=null) { OcrRetryBudget() }
     var lastRetryNonce by remember(retryBudget) { mutableLongStateOf(controller.retryNonce) }
     var lastFence by remember(controller) { mutableStateOf<Any?>(null) }
@@ -100,8 +123,8 @@ internal fun rememberGalleryOcr(
     val liveInventoryBusy by rememberUpdatedState(inventoryBusy)
     val liveEnsure by rememberUpdatedState(ensureCatalog)
     var catalog by remember(token) { mutableStateOf<GalleryOcrCatalog?>(null) }
-    LaunchedEffect(token) {
-        if (token != null && prepared != null) {
+    LaunchedEffect(token,runReady) {
+        if (runReady && token != null && prepared != null && catalog == null) {
             delay(600)
             catalog = withContext(Dispatchers.Default) { GalleryOcrCatalog(prepared.photos,prepared.fingerprints,blocked) }
         }
@@ -109,10 +132,10 @@ internal fun rememberGalleryOcr(
     SideEffect {
         // Re-run the visible query when the worker publishes its current input
         // generation, without cancelling the OCR execution for equivalent photos.
-        controller.address = token?.let { it to preparation.ready }
+        controller.address = token?.takeIf { access != null }?.let { it to preparation.ready }
         controller.read = read@{ query ->
             val current = catalog ?: return@read OcrSearchResult(emptySet(),OcrSearchStatus.NOT_READY)
-            fun active() = token != null && liveToken === token && GalleryOcrIndex.invalidations.value == invalidation
+            fun active() = liveAccess && token != null && liveToken === token && GalleryOcrIndex.invalidations.value == invalidation
             if (!active()) return@read OcrSearchResult(emptySet(),OcrSearchStatus.BLOCKED)
             if(!withContext(Dispatchers.IO){store.exists()})return@read OcrSearchResult(emptySet(),OcrSearchStatus.NOT_READY)
             val hits = store.search(current,query,epoch,::active)
@@ -161,9 +184,9 @@ internal fun rememberGalleryOcr(
         })
     }
     LaunchedEffect(controller.enabled) { if (controller.enabled) liveEnsure() }
-    LaunchedEffect(token,catalog,controller.enabled,controller.retryNonce) {
+    LaunchedEffect(token,catalog,controller.enabled,controller.retryNonce,runReady) {
         val current = catalog
-        fun active() = token != null && liveToken === token && GalleryOcrIndex.invalidations.value == invalidation
+        fun active() = liveRunReady && token != null && liveToken === token && GalleryOcrIndex.invalidations.value == invalidation
         if(lastFence !== fence) {
             controller.progress = GalleryOcrProgress(phase=GalleryOcrPhase.WAITING_CATALOG)
             lastFence=fence
@@ -171,6 +194,14 @@ internal fun rememberGalleryOcr(
         if (current == null || !active()) {
             controller.progress = controller.progress.copy(phase=GalleryOcrPhase.WAITING_CATALOG)
             return@LaunchedEffect
+        }
+        // A terminal result for exactly the same photo input needs no SQL
+        // reconciliation, hashing, retry pass or new TaskCenter operation.
+        if (controller.enabled) {
+            settled.restore(token,controller.retryNonce,active())?.let {
+                controller.progress = it
+                return@LaunchedEffect
+            }
         }
         val total = current.candidates.size
         val manualRetry=lastRetryNonce != controller.retryNonce
@@ -293,6 +324,7 @@ internal fun rememberGalleryOcr(
                 delay(40)
             }
             publish(if (failed.isEmpty() && current.unverified == 0) GalleryOcrPhase.COMPLETE else GalleryOcrPhase.PARTIAL)
+            if (active() && token != null) settled.remember(token,controller.retryNonce,controller.progress)
         } catch (cancelled: CancellationException) {
             AppLog.d("OCR","OCR_RUN session=$run phase=CANCELLED ms=${SystemClock.elapsedRealtime()-started}")
             throw cancelled
