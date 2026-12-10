@@ -175,15 +175,18 @@ class PhoneMediaLibrary(context: Context) {
      * snapshot has arrived yet. Same path/stat identity as capture(), without
      * 1,000 individual provider round-trips. The caller rechecks store stamp,
      * privacy and access before admitting any aliases; all misses fall back. */
-    internal suspend fun batchVisualAppAliases(rows:List<DownloadEntity>,blocked:Set<String>):Map<String,Set<String>> =
+    internal suspend fun batchVisualAppAliases(rows:List<DownloadEntity>,blocked:Set<String>, budgetMs:Long=Long.MAX_VALUE):Map<String,Set<String>> =
         withContext(Dispatchers.IO) {
             if(accessLevel(MediaType.PHOTO)!=2||accessLevel(MediaType.VIDEO)!=2)return@withContext emptyMap()
             val targets=rows.filter{it.id !in blocked}.mapNotNull(::visualIdentityTarget)
                 .groupBy{it.uri}.values.mapNotNull{same->same.distinct().singleOrNull()}
             val result=mutableMapOf<String,Set<String>>()
-            for((collection,group) in targets.groupBy{it.collection}) {
+            val started=android.os.SystemClock.elapsedRealtime()
+            fun budgetExpired()=android.os.SystemClock.elapsedRealtime()-started>=budgetMs
+            batches@ for((collection,group) in targets.groupBy{it.collection}) {
                 for(batch in group.chunked(128)) {
                     coroutineContext.ensureActive()
+                    if(budgetExpired())break@batches
                     if(accessLevel(MediaType.PHOTO)!=2||accessLevel(MediaType.VIDEO)!=2)return@withContext emptyMap()
                     val byId=batch.associateBy{it.id}
                     val providerRows=mutableMapOf<Long,Pair<Long?,String?>?>()
@@ -205,6 +208,8 @@ class PhoneMediaLibrary(context: Context) {
                     // Bounded parallelism: no thousand-coroutine fan-out or
                     // serial FUSE round trips while holding the cursor.
                     for (groupRows in providerRows.entries.chunked(4)) {
+                        coroutineContext.ensureActive()
+                        if(budgetExpired())break@batches
                         val checked=coroutineScope {
                             groupRows.map { (id, fields) -> async {
                                 val target=byId.getValue(id)

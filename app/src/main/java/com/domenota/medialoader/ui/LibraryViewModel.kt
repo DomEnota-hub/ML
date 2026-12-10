@@ -718,18 +718,18 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                     val epoch=galleryAccessEpochState.value
                     val verified=if(pending.isEmpty())null else verifiedVisualIdentity.value?.takeIf {
                         it.matchesGeneration(wantedStamp,epoch,phonePrivacy)
-                    } ?: if(galleryScanInProgressState.value) withTimeoutOrNull(250L) {
-                        verifiedVisualIdentity.filterNotNull().first {
-                            it.matchesGeneration(wantedStamp,epoch,phonePrivacy)
-                        }
+                    } ?: if(galleryScanInProgressState.value) withTimeoutOrNull(1800L) {
+                        combine(verifiedVisualIdentity, galleryScanInProgressState) { snapshot, running ->
+                            snapshot?.takeIf { it.matchesGeneration(wantedStamp,epoch,phonePrivacy) } to running
+                        }.first { it.first != null || !it.second }.first
                     } else null
                     val matched=if(verified!=null)withContext(Dispatchers.IO){
                         verified.matchingAliases(pending,cacheBlocked)
                     }else emptyMap()
                     val missing=pending.filter{it.savedUri !in matched}
-                    val batched=if(missing.isNotEmpty())withTimeoutOrNull(3000L){
-                        phone.batchVisualAppAliases(missing,cacheBlocked)
-                    }.orEmpty()else emptyMap()
+                    val batched=if(missing.isNotEmpty())
+                        phone.batchVisualAppAliases(missing,cacheBlocked, budgetMs=3000L)
+                    else emptyMap()
                     val (aliases,reused)=rebindVisualCandidates(candidates.aliases,exact+matched+batched)
                     val captureStart=android.os.SystemClock.elapsedRealtime()
                     val refs=references(rows,true,aliases,freshTypedIdentity=true)
@@ -823,7 +823,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
         // last *complete* snapshot and re-check its privacy/visibility under
         // the live guards; never retain an unvalidated partial batch.
         update ?: previous?.takeIf { it.complete }
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, null)
     }
     private val appAudioReferences = referenceBatches(completedDownloads.map { rows ->
         rows.filter { it.mediaType == com.domenota.medialoader.core.model.MediaType.AUDIO }
