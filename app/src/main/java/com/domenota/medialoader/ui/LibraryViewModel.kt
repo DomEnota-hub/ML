@@ -484,7 +484,6 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
         }
     }
     private val appAudioIdentityCache=AppAudioIdentityCache(application)
-    private val appVisualIdentityCache=AppAudioIdentityCache(application,visual=true)
     internal suspend fun addressCollectionPhone(uri: String): AddressedFile {
         val guard = visibilityGuard.value ?: return AddressedFile(null,com.domenota.medialoader.data.storage.SavedFileStatus.UNCHECKED)
         val result = phone.lookupCollectionAddress(uri)
@@ -819,7 +818,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
         // Separate persistent identity caches: gallery startup must not reopen
         // every ML image/video on an unchanged, fully authorized store.
         val startedAt=android.os.SystemClock.elapsedRealtime()
-        val cache=if(audio)appAudioIdentityCache else appVisualIdentityCache
+        val cache=appAudioIdentityCache
         val cachePrivacy=if(rows.isNotEmpty())privateKeys.filterNotNull().first() else null
         // A cold start may briefly expose an unknown durable privacy checkpoint.
         // Never read the persistent cache under that checkpoint or wait indefinitely.
