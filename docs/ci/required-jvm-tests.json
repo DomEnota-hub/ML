@@ -11841,5 +11841,9 @@
   "com.domenota.medialoader.ui.GalleryColdStartModelTest#fullCatalogMatchesLegacyWithTwelveThousandRowsAndOneThousandHistoryLinks": {
     "skipped": false,
     "failed": false
+  },
+  "com.domenota.medialoader.data.library.VisualAppLinkCatalogTest#sqliteAndPreviousJsonAgreeForOneThousandSyntheticLinks": {
+    "skipped": false,
+    "failed": false
   }
 }

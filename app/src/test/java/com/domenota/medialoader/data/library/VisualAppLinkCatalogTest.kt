@@ -19,6 +19,35 @@ class VisualAppLinkCatalogTest {
         LibraryMediaRef(id, setOf("uri:$uri", "file:/synthetic/photo", "file-stat:1:2:12:3"),
             DownloadEntity(id, "device", "photo", MediaType.PHOTO, DownloadState.COMPLETED, uri, 12, 123), id)
 
+    @Test fun sqliteAndPreviousJsonAgreeForOneThousandSyntheticLinks() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val sql = VisualAppLinkCatalog(context)
+        val json = AppAudioIdentityCache(context, visual = true)
+        fun pathKeys(path: String) = setOf("file:$path", "file-stat:${path.substringAfterLast('/')}:1:12:3")
+        val refs = (1..1000).map { number ->
+            val uri = "content://media/external/images/media/$number"
+            ref("history-$number", uri).copy(aliases =
+                com.domenota.medialoader.data.playback.PublicMediaIdentity.uriKeys(uri) + pathKeys("/synthetic/$number"))
+        }
+        val rows = refs.map { it.item }
+        assertTrue(sql.write(refs, stamp, "bench", emptySet()) { true })
+        json.writeVisualCandidates(refs, stamp, "bench", emptySet()) { true }
+        val oldTimes = ArrayList<Double>()
+        val newTimes = ArrayList<Double>()
+        repeat(if (System.getProperty("ml.perfBenchmarks") == "true") 3 else 1) {
+            var started = System.nanoTime()
+            val old = json.readVisualCandidateSnapshot(rows, stamp, "bench", emptySet())
+                .exactAliases(rows, stamp, emptySet(), ::pathKeys)
+            oldTimes.add((System.nanoTime() - started) / 1_000_000.0)
+            started = System.nanoTime()
+            val current = sql.read(rows, stamp, "bench").exactAliases(rows, stamp, emptySet(), ::pathKeys)
+            newTimes.add((System.nanoTime() - started) / 1_000_000.0)
+            assertEquals(1000, current.size)
+            assertEquals(old, current)
+        }
+        println("GALLERY_LINK_HOST_BENCH rows=1000 jsonReadVerifyMs=$oldTimes sqlReadVerifyMs=$newTimes")
+    }
+
     @Test fun persistedLinksRequireExactHistoryAndPrivacyAndRetainCandidateGeneration() = runBlocking {
         val catalog = VisualAppLinkCatalog(RuntimeEnvironment.getApplication())
         val ref = ref()
