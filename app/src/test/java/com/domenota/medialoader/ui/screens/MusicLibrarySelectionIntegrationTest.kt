@@ -25,8 +25,8 @@ class MusicLibrarySelectionIntegrationTest {
     @get:Rule val compose=createAndroidComposeRule<ComponentActivity>()
 
     @Test fun unavailablePlaylistSummaryExpandsAndCollapsesWithoutDroppingMembership() {
-        val playlist = com.domenota.medialoader.data.library.MediaPlaylist("p", "Test", listOf("lost"),
-            trackLabels = mapOf("lost" to com.domenota.medialoader.data.library.PlaylistTrackLabel("Lost title", "Artist")))
+        var playlist by mutableStateOf(com.domenota.medialoader.data.library.MediaPlaylist("p", "Test", listOf("lost"),
+            trackLabels = mapOf("lost" to com.domenota.medialoader.data.library.PlaylistTrackLabel("Lost title", "Artist"))))
         var removed: String? = null
         var opened = 0
         compose.setContent { MaterialTheme {
@@ -37,6 +37,7 @@ class MusicLibrarySelectionIntegrationTest {
                 onOpen={ _,_-> opened++ },onOpenPrivate={},onCreate={ "created" },onRename={ _,_-> },
                 onDeletePlaylist={},onAddTracks={ _,_-> },onRemoveTrack={ _, id -> removed=id },onMoveTrack={ _,_,_-> },
                 onShare={},onDeleteFile={},tabOverride=1,playlistNavigation=nav,unavailableTrackBlockedKeys=emptySet(),
+                onDismissUnavailable={ _, ids -> playlist = playlist.copy(dismissedUnavailableIds = playlist.dismissedUnavailableIds + ids) },
             )
         } }
         compose.onNodeWithTag("music-library").performScrollToNode(hasTestTag("playlist-unavailable-toggle"))
@@ -56,6 +57,27 @@ class MusicLibrarySelectionIntegrationTest {
         compose.onNodeWithContentDescription("Убрать недоступный трек 1 из плейлиста").performClick()
         compose.waitForIdle()
         assertEquals("lost", removed)
+        compose.onNodeWithTag("music-library").performScrollToNode(hasTestTag("playlist-unavailable-dismiss"))
+        compose.onNodeWithTag("playlist-unavailable-dismiss").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("playlist-unavailable-toggle").assertDoesNotExist()
+        assertEquals(listOf("lost"), playlist.trackIds)
+        assertEquals(setOf("lost"), playlist.dismissedUnavailableIds)
+        compose.onNodeWithTag("music-library").performScrollToNode(hasContentDescription("Действия с плейлистом Test"))
+        compose.onNodeWithContentDescription("Действия с плейлистом Test").performClick()
+        compose.onNodeWithText("Недоступные треки").performClick()
+        compose.onNodeWithTag("music-library").performScrollToNode(hasTestTag("playlist-unavailable-row"))
+        compose.onNodeWithText("Lost title").assertExists()
+        compose.onNodeWithTag("music-library").performScrollToNode(hasTestTag("playlist-unavailable-dismiss"))
+        compose.onNodeWithTag("playlist-unavailable-dismiss").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("playlist-unavailable-toggle").assertDoesNotExist()
+        compose.runOnIdle { playlist = playlist.copy(trackIds = listOf("lost", "new")) }
+        compose.onNodeWithTag("music-library").performScrollToNode(hasTestTag("playlist-unavailable-toggle"))
+        compose.onNodeWithTag("playlist-unavailable-toggle").performClick()
+        compose.onNodeWithTag("music-library").performScrollToNode(hasTestTag("playlist-unavailable-row"))
+        compose.onNodeWithText("Трек №2").assertExists()
+        compose.onNodeWithText("Lost title").assertDoesNotExist()
     }
 
     @Test fun selectedAudioGoesToExistingCollectionPickerAndNotToPlayback() {

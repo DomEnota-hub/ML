@@ -62,13 +62,18 @@ class PlaylistRepositoryTest {
         repository.addTracks(id, listOf("phone:audio:42", "missing", "download-42", "other"))
         repository.rememberTrackLabels(id, mapOf("phone:audio:42" to PlaylistTrackLabel("Known", "Artist"),
             "missing" to PlaylistTrackLabel("Lost"), "not-member" to PlaylistTrackLabel("Ignore")))
+        repository.dismissUnavailableTracks(id, setOf("phone:audio:42", "missing", "not-member"))
         repository.reconcileAliases(mapOf("phone:audio:42" to "download-42"))
         assertEquals(listOf("download-42", "missing", "other"), repository.playlists.value.single().trackIds)
+        assertEquals(setOf("download-42", "missing"), repository.playlists.value.single().dismissedUnavailableIds)
         assertEquals(PlaylistTrackLabel("Known", "Artist"), repository.playlists.value.single().trackLabels["download-42"])
         repository.addTracksResolved(id, listOf("phone:audio:42", "new"), mapOf("phone:audio:42" to "download-42"))
         assertEquals(listOf("download-42", "missing", "other", "new"), repository.playlists.value.single().trackIds)
         val restored = withTimeout(5000) { PlaylistRepository(context).playlists.first { it.isNotEmpty() }.single() }
         assertEquals(listOf("download-42", "missing", "other", "new"), restored.trackIds)
+        assertEquals(setOf("download-42", "missing"), restored.dismissedUnavailableIds)
+        assertEquals(listOf("new"), restored.undismissedUnavailable(listOf("missing", "new")))
+        assertEquals(emptyList<String>(), restored.undismissedUnavailable(listOf("missing")))
         assertEquals(PlaylistTrackLabel("Lost"), restored.unavailableLabel("missing", emptySet()))
         assertEquals(PlaylistTrackLabel("Known", "Artist"), restored.unavailableLabel("download-42", emptySet()))
         assertNull(restored.unavailableLabel("download-42", setOf("phone:audio:42")))
@@ -84,6 +89,15 @@ class PlaylistRepositoryTest {
             .unavailableLabel("other", emptySet()))
         repository.removeTrack(id, "missing")
         assertFalse("missing" in repository.playlists.value.single().trackLabels)
+        assertFalse("missing" in repository.playlists.value.single().dismissedUnavailableIds)
+        repository.addTracks(id, listOf("missing"))
+        assertEquals(listOf("missing"), repository.playlists.value.single().undismissedUnavailable(listOf("missing")))
+        repository.addTracksResolved(id, listOf("missing"), mapOf("missing" to "renamed-missing"))
+        repository.dismissUnavailableTracks(id, setOf("missing"))
+        assertTrue("renamed-missing" in repository.playlists.value.single().dismissedUnavailableIds)
+        val raw = context.getSharedPreferences("media_playlists", 0).getString("playlists", null)
+        repository.dismissUnavailableTracks(id, setOf("missing"))
+        assertEquals(raw, context.getSharedPreferences("media_playlists", 0).getString("playlists", null))
     }
 
     @Test fun historyOnlyCleanupKeepsMergedPhoneTrackPlayableAfterRestart() = runBlocking {

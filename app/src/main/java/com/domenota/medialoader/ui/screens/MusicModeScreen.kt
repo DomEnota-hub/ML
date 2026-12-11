@@ -131,6 +131,7 @@ internal fun MusicModeScreen(
     playlistAvailabilityReady: Boolean = !loading,
     unavailableTrackHistory: List<DownloadEntity> = emptyList(),
     onRememberPlaylistLabels: (suspend (String, Map<String, PlaylistTrackLabel>) -> Unit)? = null,
+    onDismissUnavailable: (suspend (String, Set<String>) -> Unit)? = null,
 ) {
     var localTab by rememberSaveable { mutableIntStateOf(0) }
     var favoritesOnly by rememberSaveable { mutableStateOf(false) }
@@ -581,7 +582,14 @@ internal fun MusicModeScreen(
         else emptyList()
     }
     var missingExpanded by rememberSaveable(playlist?.id) { mutableStateOf(false) }
-    val missingRows = if (missingExpanded) missingIds else emptyList()
+    // Manual inspection of acknowledged entries is transient; do not restore it after restart.
+    var inspectDismissed by remember(playlist?.id) { mutableStateOf(false) }
+    val undismissedIds = remember(playlist?.dismissedUnavailableIds, missingIds) {
+        playlist?.undismissedUnavailable(missingIds).orEmpty()
+    }
+    val visibleMissingIds = if (inspectDismissed) missingIds else undismissedIds
+    val hasDismissedMissing = missingIds.size > undismissedIds.size
+    val missingRows = if (missingExpanded) visibleMissingIds else emptyList()
     val missingHistory = remember(missingExpanded, unavailableTrackHistory, unavailableTrackBlockedKeys) {
         val blocked = unavailableTrackBlockedKeys
         if (!missingExpanded || blocked == null) emptyMap()
@@ -792,7 +800,11 @@ internal fun MusicModeScreen(
                     if (playlist == null) header() else Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                         IconButton({ selectedId = null }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Все плейлисты") }
                         Text(playlist.name, Modifier.weight(1f), fontSize = 24.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        PlaylistActions(playlist, { renameTarget = playlist }, { deleteTarget = playlist })
+                        PlaylistActions(playlist, { renameTarget = playlist }, { deleteTarget = playlist },
+                            onInspectUnavailable = if (hasDismissedMissing) ({
+                                inspectDismissed = true
+                                missingExpanded = true
+                            }) else null)
                     }
                     if (searchVisible != false && playlist == null) OutlinedTextField(search, { search = it },
                         Modifier.fillMaxWidth().padding(horizontal = 17.dp).padding(bottom = 12.dp), singleLine = true,
@@ -969,16 +981,33 @@ internal fun MusicModeScreen(
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface)) {
                         Icon(Icons.Rounded.Add, "Добавить треки"); Spacer(Modifier.width(8.dp)); Text("Добавить треки")
                     }
-                    if (missingIds.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(horizontal = 17.dp)
-                        .testTag("playlist-unavailable-toggle").clickable { missingExpanded = !missingExpanded }
-                        .heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Rounded.MusicOff, null, Modifier.size(19.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(if (missingExpanded) "Недоступные треки: ${missingIds.size}" else missingIds.size.toString(),
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Icon(if (missingExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
-                            if (missingExpanded) "Скрыть недоступные треки" else "Показать недоступные треки: ${missingIds.size}",
-                            Modifier.size(20.dp))
+                    if (visibleMissingIds.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(horizontal = 17.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(Modifier.weight(1f).testTag("playlist-unavailable-toggle")
+                            .clickable { missingExpanded = !missingExpanded }.heightIn(min = 40.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Rounded.MusicOff, null, Modifier.size(19.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(if (missingExpanded) "Недоступные треки: ${visibleMissingIds.size}" else visibleMissingIds.size.toString(),
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Icon(if (missingExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                                if (missingExpanded) "Свернуть недоступные треки" else "Показать недоступные треки: ${visibleMissingIds.size}",
+                                Modifier.size(20.dp))
+                        }
+                        if (onDismissUnavailable != null) IconButton(onClick = {
+                            val ids = visibleMissingIds.toSet()
+                            if (ids.all { it in playlist.dismissedUnavailableIds }) {
+                                inspectDismissed = false
+                                missingExpanded = false
+                            } else mutate {
+                                onDismissUnavailable(playlist.id, ids)
+                                inspectDismissed = false
+                                missingExpanded = false
+                            }
+                        }, modifier = Modifier.testTag("playlist-unavailable-dismiss")) {
+                            Icon(Icons.Rounded.Close, "Больше не показывать это уведомление",
+                                Modifier.size(19.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 }
                 if (playlist != null) items(missingRows, key = { "unavailable-playlist:$it" }) { id ->
@@ -1179,12 +1208,15 @@ private fun UnavailablePlaylistTrackRow(position: Int, label: PlaylistTrackLabel
 }
 
 @Composable
-private fun PlaylistActions(playlist: MediaPlaylist, onRename: () -> Unit, onDelete: () -> Unit) {
+private fun PlaylistActions(playlist: MediaPlaylist, onRename: () -> Unit, onDelete: () -> Unit,
+    onInspectUnavailable: (() -> Unit)? = null) {
     var menu by remember { mutableStateOf(false) }
     com.domenota.medialoader.ui.components.ReportDrawerOverlay(menu)
     Box {
         IconButton({ menu = true }) { Icon(Icons.Rounded.MoreVert, "Действия с плейлистом ${playlist.name}") }
         DropdownMenu(menu, { menu = false }) {
+            if (onInspectUnavailable != null) DropdownMenuItem({ Text("Недоступные треки") },
+                { menu = false; onInspectUnavailable() }, leadingIcon = { Icon(Icons.Rounded.MusicOff, null) })
             DropdownMenuItem({ Text("Переименовать плейлист") }, { menu = false; onRename() }, leadingIcon = { Icon(com.domenota.medialoader.ui.components.MediaEditOutline, null) })
             DropdownMenuItem({ Text("Удалить плейлист", color = MaterialTheme.colorScheme.error) }, { menu = false; onDelete() },
                 leadingIcon = { Icon(Icons.Rounded.Delete, null, tint = MaterialTheme.colorScheme.error) })

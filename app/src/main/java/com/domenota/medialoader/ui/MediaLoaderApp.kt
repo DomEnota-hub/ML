@@ -2499,6 +2499,7 @@ fun MediaLoaderApp(
                                 libraryIndex.musicRevision == phoneMusic.revision)),
                     unavailableTrackHistory = publicDownloads,
                     onRememberPlaylistLabels = libraryModel.playlistRepository::rememberTrackLabels,
+                    onDismissUnavailable = libraryModel.playlistRepository::dismissUnavailableTracks,
                     analyticsItems = analyticsProjection.value.items,
                     analyticsAccess = analyticsGuard,
                     analyticsReady = analyticsProjection.usable,
