@@ -57,7 +57,7 @@ object AppLog {
                 i(
                     "App",
                     "Session started · MediaLoader ${BuildConfig.VERSION_NAME} " +
-                        "(${BuildConfig.VERSION_CODE}) · Android ${Build.VERSION.RELEASE}",
+                        "(${BuildConfig.VERSION_CODE}) · Android ${Build.VERSION.RELEASE} · build=${BuildConfig.SOURCE_ID}",
                 )
             }
         }
@@ -163,6 +163,7 @@ object AppLog {
             appendLine()
             appendLine("- Создан: $now")
             appendLine("- Версия: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+            appendLine("- Исходники сборки: ${BuildConfig.SOURCE_ID}")
             appendLine("- Android: ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
             appendLine("- Устройство: ${Build.MANUFACTURER} ${Build.MODEL}")
             appendLine("- Расширенный журнал на момент экспорта: ${if (extended) "включён" else "выключен"}")

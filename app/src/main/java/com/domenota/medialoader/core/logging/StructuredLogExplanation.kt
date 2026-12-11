@@ -150,11 +150,21 @@ internal object StructuredLogExplanation {
                 "Gallery startup cache ready" -> join("Восстановлен сохранённый каталог галереи",
                     f.label("source", mapOf("APP" to "Файлы приложения", "PHONE" to "Файлы телефона")),
                     metric("albums", "Альбомов"), metric("media", "Медиафайлов"), ms())
+                "Gallery stage" -> join("Этап подготовки галереи", f.label("stage", mapOf(
+                    "FIRST_FRAME" to "Первый кадр", "PROVIDER_READ" to "Чтение постоянного каталога",
+                    "PROVIDER_VALIDATE" to "Проверка актуальности каталога", "VISUAL_INDEX" to "Публикация визуальной модели",
+                    "CATALOG" to "Полный список альбомов", "ALBUM_CONTENT" to "Содержимое альбома",
+                    "THUMBNAIL_DRAW" to "Отрисована первая миниатюра", "PREVIEW_DRAW" to "Отрисована предварительная миниатюра",
+                    "VIEWER_SELECTION" to "Подтверждён выбранный файл", "ACTIONS_VERIFIED" to "Проверены адреса файловых действий")),
+                    ms(), metric("processAgeMs", "От запуска процесса", " мс"), metric("rows", "Записей"))
                 "Gallery albums ready" -> join("Подготовлен каталог альбомов галереи",
                     f.label("source", mapOf("APP" to "Файлы приложения", "PHONE" to "Файлы телефона")),
                     metric("albums", "Альбомов"), metric("media", "Медиафайлов"), ms())
                 "Audio catalog ready" -> join("Каталог аудиофайлов подготовлен", metric("count", "Записей"))
-                "App identity index ready" -> join("Индекс связей файлов приложения подготовлен", metric("count", "Записей"))
+                "App identity index ready" -> join("Индекс связей файлов приложения подготовлен", metric("count", "Записей"),
+                    metric("linkReadMs", "Чтение связей", " мс"), metric("exactVerifyMs", "Проверка сохранённых связей", " мс"),
+                    metric("providerReadMs", "Чтение каталога телефона", " мс"), metric("providerMatchMs", "Сопоставление", " мс"),
+                    metric("batchLookupMs", "Пакетная проверка", " мс"), metric("captureMs", "Получение идентичностей", " мс"))
                 else -> if (key == "RECOVERY_CATALOG_RESULT") join("Результат проверки каталога после восстановления", f.bool("verified", "Проверка подтверждена", "Проверка не подтверждена")) else null
             }
             "LyricsAlignment" -> when (event) {

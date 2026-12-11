@@ -26,6 +26,22 @@ if (project.hasProperty('officialQa')) {
     }
 }
 
+// Build provenance is local metadata. No credentials enter the identifier.
+def gitOutput = { List<String> arguments ->
+    def output = new ByteArrayOutputStream()
+    def result = exec {
+        workingDir rootProject.projectDir
+        commandLine(['git'] + arguments)
+        standardOutput output
+        errorOutput new ByteArrayOutputStream()
+        ignoreExitValue true
+    }
+    result.exitValue == 0 ? output.toString('UTF-8').trim() : ''
+}
+def sourceCommit = gitOutput(['rev-parse', 'HEAD'])
+def sourceDirty = gitOutput(['status', '--porcelain', '--untracked-files=normal'])
+def buildSourceId = sourceCommit ==~ /[0-9a-f]{40}/ ? sourceCommit + (sourceDirty ? '-dirty' : '') : 'unavailable'
+
 android {
     namespace 'com.domenota.medialoader'
     compileSdk 35
@@ -46,6 +62,7 @@ android {
     defaultConfig {
         applicationId 'com.domenota.medialoader'
         buildConfigField 'String', 'GAPI_BUILTIN_KEYS_JSON', gapiKeysLiteral
+        buildConfigField 'String', 'SOURCE_ID', groovy.json.JsonOutput.toJson(buildSourceId)
         // Fail closed: no on-device reflection mode unless the REAL, independently
         // verified pretrained DExNet+VGG19 ONNX and SHA256 are injected at build.
         // Neither model weights nor signing secrets are ever committed to Git.

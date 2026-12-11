@@ -12,6 +12,7 @@ import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
@@ -166,5 +167,9 @@ private fun StartupThumbnail(display:GalleryStartupDisplay,media:StartupMedia?,g
         if(display.valid())bitmap=quick
     }
     val shown=bitmap
-    if(shown!=null&&display.valid())Image(shown.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
+    if(shown!=null&&display.valid())Image(shown.asImageBitmap(),null,Modifier.fillMaxSize().drawWithContent {
+        drawContent()
+        com.domenota.medialoader.core.logging.GalleryStartupTrace.report(
+            com.domenota.medialoader.core.logging.GalleryStartupTrace.Stage.PREVIEW_DRAW, once = true)
+    },contentScale=ContentScale.Crop)
 }
