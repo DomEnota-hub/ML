@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.collect
@@ -1219,6 +1220,13 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
         LibraryIndexInput(app, pictures, audio, private, recovering)
     }.combine(visibilityGuard) { input, visibility -> input to visibility }
     .combine(visualCatalog) { input, visual -> Triple(input.first, input.second, visual) }
+    .filter { (input, visibility, visual) ->
+        // Waiting for a coherent visual generation is not an access revocation
+        // for unrelated music. Readers still apply live per-kind epochs/denials.
+        input.privateKeys == null || visibility == null || visibility.policy.unknownPending ||
+            (visual.matches(input.gallery, input.privateKeys, visibility, input.app?.refs.orEmpty()) &&
+                input.app?.complete == true)
+    }
     .map { (input, visibility, visual) ->
         if (input.privateKeys == null || visibility == null || visibility.policy.unknownPending) {
             audioKindWorker.clear()
@@ -1229,8 +1237,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
             // audio revoke must not discard unrelated authenticated photos.
             input.privateKeys,
             input.recovering, visibility?.policy?.pendingFolder != null,
-            input.privateKeys != null && visibility != null && !visibility.policy.unknownPending &&
-                visual.matches(input.gallery, input.privateKeys, visibility, input.app?.refs.orEmpty()) && input.app?.complete == true,
+            input.privateKeys != null && visibility != null && !visibility.policy.unknownPending,
             bootstrapKey(input.app, input.gallery, input.music))
     }.materializeLibraryReadModel(LibraryIndex()) { (input, visibility, visual) ->
         val (app, pictures, audio, private, _) = input
