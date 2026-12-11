@@ -49,6 +49,13 @@ class AudioPlaybackService : MediaSessionService() {
         internal fun reorderSource(sourceId:String,desired:List<Pair<String,String>>,permit:AudioQueueReadPermit?):Boolean =
             liveSession?.player?.let{AudioQueuePlayback.reorderSource(it,sourceId,desired,permit)}?:true
 
+        /** Shuffle priority must be applied to the real ExoPlayer, not the
+         * controller's physical playlist order or its optimistic timeline. */
+        internal fun enqueueShuffledNext(item: androidx.media3.common.MediaItem, permit: AudioQueueReadPermit?): Boolean? {
+            val player = liveSession?.player as? MusicPreviousPlayer ?: return false
+            return player.enqueueShuffledNext(item, permit)
+        }
+
         /** Membership-only operation: never touches a file or a playlist record. */
         internal fun removeArchivedFromQueue(uris: List<String>) = removeTrashedFromQueue(uris)
 

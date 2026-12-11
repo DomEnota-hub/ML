@@ -2,6 +2,8 @@ package com.domenota.medialoader.data.playback
 
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.ShuffleOrder
 import java.util.WeakHashMap
 import com.domenota.medialoader.core.logging.DetailedPerformance
 import com.domenota.medialoader.core.logging.PerfWork
@@ -10,6 +12,59 @@ import com.domenota.medialoader.core.logging.PerfWork
 internal object AudioQueuePlayback {
     private data class NextBatch(val anchorId: String, val inserted: MutableList<String>)
     private val nextBatches = WeakHashMap<Player, NextBatch>()
+    private data class ShuffledNextBatch(val anchor: Int, val items: List<MediaItem>,
+        val order: List<Int>, val requested: List<Int>)
+    private val shuffledNextBatches = WeakHashMap<ExoPlayer, ShuffledNextBatch>()
+
+    /** Native shuffle traverses window indices, not physical playlist neighbours.
+     * Keep the original playlist order and modify only the shuffled traversal. */
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private fun shuffleTraversal(player: ExoPlayer): List<Int>? {
+        val count = player.mediaItemCount
+        val timeline = player.currentTimeline
+        if (count == 0 || timeline.windowCount != count) return null
+        val seen = HashSet<Int>()
+        val order = ArrayList<Int>(count)
+        var index = timeline.getFirstWindowIndex(true)
+        while (index in 0 until count && seen.add(index)) {
+            order.add(index)
+            index = timeline.getNextWindowIndex(index, Player.REPEAT_MODE_OFF, true)
+        }
+        return order.takeIf { it.size == count && index == androidx.media3.common.C.INDEX_UNSET }
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private fun enqueueShuffledNext(player: ExoPlayer, item: MediaItem, existing: Int?,
+        permit: AudioQueueReadPermit?): Boolean {
+        val count = player.mediaItemCount
+        val current = player.currentMediaItemIndex
+        if (current !in 0 until count || !player.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)) return false
+        val before = (0 until count).map(player::getMediaItemAt)
+        if (before.any(PrivatePlaybackPolicy::isPrivate)) return false
+        val order = shuffleTraversal(player) ?: return false
+        val batch = shuffledNextBatches[player]?.takeIf {
+            it.anchor == current && it.order == order && it.items.size == before.size &&
+                before.indices.all { i -> sameQueueItem(it.items[i], before[i]) }
+        }
+        val requested = batch?.requested.orEmpty()
+        if (existing != null && existing in requested) return true
+        val selected = existing ?: count
+        val remaining = order.filterNot { it == selected }.toMutableList()
+        val insertAt = remaining.indexOf(current) + 1 + requested.size
+        if (insertAt !in 1..remaining.size) return false
+        remaining.add(insertAt, selected)
+        val expected = if (existing == null) before + item else before
+        if (existing == null) player.addMediaItem(count, item)
+        // Service privacy listeners may synchronously remove an invalid item.
+        // Never install indices against a different timeline or revoked queue.
+        if (player.currentMediaItemIndex != current || !player.shuffleModeEnabled ||
+            !sameOrderedQueue(player, expected)) return false
+        requireAudioQueueRead(expected, permit)
+        player.setShuffleOrder(ShuffleOrder.DefaultShuffleOrder(remaining.toIntArray(), kotlin.random.Random.nextLong()))
+        if (shuffleTraversal(player) != remaining || !sameOrderedQueue(player, expected)) return false
+        shuffledNextBatches[player] = ShuffledNextBatch(current, expected, remaining.toList(), requested + selected)
+        return true
+    }
 
     // "Play next" is FIFO: first requested track plays first; later selections go
     // immediately after the previously requested ones, never ahead of them.
@@ -129,6 +184,12 @@ internal object AudioQueuePlayback {
         val count = player.mediaItemCount
         val existing = (0 until count).firstOrNull { isSameFile(item, player.getMediaItemAt(it)) }
         if (existing == player.currentMediaItemIndex) return true
+        if (next && count > 0 && player.shuffleModeEnabled) {
+            // A MediaController cannot set ExoPlayer's native shuffle order.
+            // Production dispatches this operation to the service-owned player.
+            return enqueueShuffledNext(player as? ExoPlayer ?: return false, item, existing, permit)
+        }
+        if (player is ExoPlayer) shuffledNextBatches.remove(player)
         val target = if (next && count > 0) nextTarget(player).coerceIn(0, count) else count
         if (existing != null) {
             player.moveMediaItem(existing, (target - if (existing < target) 1 else 0).coerceIn(0, count - 1))
@@ -152,6 +213,7 @@ internal object AudioQueuePlayback {
         val start = if(requestedId!=null) public.indexOfFirst { it.mediaId==requestedId || it.mediaMetadata.extras?.getStringArrayList(PublicMediaIdentity.EXTRA_KEYS)?.contains(requestedId)==true } else if(shuffle) kotlin.random.Random.nextInt(public.size) else 0
         if(start<0)return false
         nextBatches.remove(player)
+        if (player is ExoPlayer) shuffledNextBatches.remove(player)
         player.shuffleModeEnabled = shuffle
         if(shuffle && startAtShuffleHead && requestedId==null) {
             // Keep the physical timeline in playlist order. Start at the first
@@ -208,6 +270,7 @@ internal object AudioQueuePlayback {
         if(PrivatePlaybackPolicy.isPrivate(current) ||
             current.mediaMetadata.extras?.getString(AudioPlaybackMetadata.PLAYLIST_ID)!=playlistId)return false
         player.shuffleModeEnabled=false
+        if (player is ExoPlayer) shuffledNextBatches.remove(player)
         return true
     }
     /** A deliberate resume never toggles/replaces by a stale UI index. */

@@ -175,7 +175,8 @@ internal class LibraryAudioPreview(context: Context,
         withContext(Dispatchers.Main.immediate) {
             val active = controller()
             requireAudioQueueRead(listOf(item), permit)
-            check(AudioQueuePlayback.enqueue(active, item, next, permit)) { "Трек недоступен" }
+            val shuffled = if (next) AudioPlaybackService.enqueueShuffledNext(item, permit) else null
+            check(shuffled ?: AudioQueuePlayback.enqueue(active, item, next, permit)) { "Трек недоступен" }
             sync(active)
         }
     }
