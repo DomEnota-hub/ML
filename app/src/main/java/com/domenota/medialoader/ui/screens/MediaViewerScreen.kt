@@ -101,6 +101,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asImageBitmap
@@ -400,6 +401,7 @@ internal fun LocalVideoPlayer(
     onSwipeVideo: ((Int) -> Unit)? = null,
     onSwipePausedMedia: ((Int) -> Unit)? = null,
 ) {
+    val videoStarted = remember(itemId, uri) { android.os.SystemClock.elapsedRealtime() }
     val context = LocalContext.current
     val gestureThresholdPx = with(LocalDensity.current) { 24.dp.toPx() }
     val playButtonHalfPx = with(LocalDensity.current) { 32.dp.toPx() }
@@ -616,6 +618,10 @@ internal fun LocalVideoPlayer(
             override fun onEvents(player: Player, events: Player.Events) { publishGestureOwnership() }
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) { updateAudioTracks(tracks) }
             override fun onRenderedFirstFrame() {
+                if (gallerySelectionSession != null && allowExternal)
+                    com.domenota.medialoader.core.logging.GalleryStartupTrace.report(
+                        com.domenota.medialoader.core.logging.GalleryStartupTrace.Stage.VIDEO_FRAME,
+                        videoStarted, 1, once = true)
                 renderedFirstFrame = true
                 posterView?.visibility = android.view.View.GONE
             }
@@ -1762,6 +1768,7 @@ internal fun ZoomablePhoto(
     active: Boolean = true,
     rotationDegrees:Int=0,
 ) {
+    val photoStarted = remember(uri, active) { android.os.SystemClock.elapsedRealtime() }
     val context = LocalContext.current
     var decoded by remember(uri) { mutableStateOf(photoCache?.get(uri.toString())) }
     var failed by remember(uri) { mutableStateOf(false) }
@@ -1852,6 +1859,13 @@ internal fun ZoomablePhoto(
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxSize()
+                        .drawWithContent {
+                            drawContent()
+                            if (active && !item.isPrivate)
+                                com.domenota.medialoader.core.logging.GalleryStartupTrace.report(
+                                    com.domenota.medialoader.core.logging.GalleryStartupTrace.Stage.PHOTO_FRAME,
+                                    photoStarted, 1, once = true)
+                        }
                         .then(if(rotationDegrees!=0)Modifier.semantics { stateDescription="Поворот: $rotationDegrees°" } else Modifier)
                         .graphicsLayer {
                             val fit=com.domenota.medialoader.ui.screens.gallery.galleryPhotoFitCorrection(
