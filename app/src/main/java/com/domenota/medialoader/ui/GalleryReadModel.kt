@@ -62,6 +62,8 @@ internal fun rememberGalleryReadModel(
     catalogFolders: List<CatalogFolderEntity>,
     libraryModel: LibraryViewModel,
     archive: List<SimpleArchiveRecord>?,
+    historySnapshot: CollectionHistorySnapshot?,
+    visualAppComplete: Boolean,
 ): GalleryReadModel {
     // remember uses structural equality: preserve the same immutable visual
     // inputs for the referential-key background projection on audio-only updates.
@@ -149,9 +151,17 @@ internal fun rememberGalleryReadModel(
         }
     }
     val galleryForeground = appMode == AppMode.GALLERY && currentRoute == AppDestination.Home.route
-    val startup = rememberVisualProviderPreview(
-        gallerySource == LibrarySource.PHONE && galleryForeground && !galleryCatalogComplete,
+    // The durable album summary is independent of the current in-memory merge.
+    // Always invoke both effects; a provider-only preview is a fallback, never
+    // a source of album counts or a grant for media actions.
+    val savedStartup = rememberGalleryStartupDisplay(gallerySource, galleryForeground,
+        libraryModel, libraryPrivateKeys, visibilityGuard, historySnapshot, catalogFolders,
+        archive, galleryAccessEpoch, phoneGallery, galleryBrowse.value,
+        galleryCatalogComplete, visualAppComplete, galleryPublicRefs)
+    val providerStartup = rememberVisualProviderPreview(
+        gallerySource == LibrarySource.PHONE && galleryForeground && !galleryCatalogComplete && savedStartup == null,
         libraryModel, phoneGallery, libraryPrivateKeys, visibilityGuard, archive)
+    val startup = savedStartup ?: providerStartup
     return GalleryReadModel(galleryBrowse, galleryRetentionAccess, galleryCatalogComplete,
         galleryForegroundPending, galleryReadyReported, galleryAssignments, galleryBuckets, startup)
 }

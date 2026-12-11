@@ -1056,7 +1056,8 @@ fun MediaLoaderApp(
         visualAccess, visibilityGuard, visibilityFolders,
         galleryItems, visualDisplay.refs, visualDisplay.deviceAlbums, visualFolderRefs,
         visualQueries.assignments, catalogFolders, libraryModel,
-        archivedRecords.takeIf { simpleArchiveLoaded && !archiveSession.busy && archiveSession.error == null })
+        archivedRecords.takeIf { simpleArchiveLoaded && !archiveSession.busy && archiveSession.error == null },
+        historySnapshot, visualCatalog.visualAppComplete)
     // Folder metadata is shared between Gallery and Downloads, but external
     // phone media must not appear as missing download-history rows.
     val galleryOnlyFolderIds = remember(libraryCatalogAssignments, catalogAssignments) {
