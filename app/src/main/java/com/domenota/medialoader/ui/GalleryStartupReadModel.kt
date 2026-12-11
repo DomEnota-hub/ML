@@ -335,44 +335,44 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
         // Sequential revision observation: a provider notification retries a
         // miss, but cannot cancel a valid in-flight first-screen SQL read.
         snapshotFlow { latestRevision }.collect {
-        val prior=admittedProof
-        if(display?.valid()==true&&prior!=null&&model.galleryStartupProofCurrent(expected,prior))
-            return@collect
-        display=null
-        admittedProof=null
-        val started=android.os.SystemClock.elapsedRealtime()
-        fun valid()=latestBasis==expected&&latestSource==source&&
-            latestForeground&&model.galleryStartupStillAllowed(expected)
-        val prepared=coroutineScope {
-            val settings=async(Dispatchers.IO) {
-                com.domenota.medialoader.ui.screens.gallery.GalleryAlbumSettingsStore(context)
-                    .load(source.name).excludedFromMedia
+            val prior=admittedProof
+            if(display?.valid()==true&&prior!=null&&model.galleryStartupProofCurrent(expected,prior))
+                return@collect
+            display=null
+            admittedProof=null
+            val started=android.os.SystemClock.elapsedRealtime()
+            fun valid()=latestBasis==expected&&latestSource==source&&
+                latestForeground&&model.galleryStartupStillAllowed(expected)
+            val prepared=coroutineScope {
+                val settings=async(Dispatchers.IO) {
+                    com.domenota.medialoader.ui.screens.gallery.GalleryAlbumSettingsStore(context)
+                        .load(source.name).excludedFromMedia
+                }
+                val proof=model.galleryStartupProof(expected,false)
+                if(proof==null) { settings.cancel(); null } else proof to settings.await()
+            }?:return@collect
+            val (proof,excluded)=prepared
+            val snapshot=cache.read(source,proof.fence,excluded,::valid)
+            if(snapshot==null) {
+                com.domenota.medialoader.core.logging.AppLog.i("Library",
+                    "Gallery startup cache miss · source=$source · reason=NO_EXACT_SNAPSHOT_OR_REVOKED · ms=${android.os.SystemClock.elapsedRealtime()-started}")
+                return@collect
             }
-            val proof=model.galleryStartupProof(expected,false)
-            if(proof==null) { settings.cancel(); null } else proof to settings.await()
-        }?:return@collect
-        val (proof,excluded)=prepared
-        val snapshot=cache.read(source,proof.fence,excluded,::valid)
-        if(snapshot==null) {
+            if(!valid()||!model.galleryStartupProofCurrent(expected,proof)) {
+                com.domenota.medialoader.core.logging.AppLog.i("Library",
+                    "Gallery startup cache miss · source=$source · reason=PROOF_CHANGED")
+                return@collect
+            }
+            admittedProof=proof
+            display=GalleryStartupDisplay(snapshot,::valid,verify={ media->
+                valid()&&model.galleryStartupVerifyPublicMedia(expected,media)&&valid()
+            },page={ selection,offset->
+                if(!valid()||!model.galleryStartupProofCurrent(expected,proof))null
+                else cache.readPage(source,proof.fence,selection,offset,excluded,::valid)
+                    ?.takeIf{valid()&&model.galleryStartupProofCurrent(expected,proof)}
+            },excludedFromMedia=excluded)
             com.domenota.medialoader.core.logging.AppLog.i("Library",
-                "Gallery startup cache miss · source=$source · reason=NO_EXACT_SNAPSHOT_OR_REVOKED · ms=${android.os.SystemClock.elapsedRealtime()-started}")
-            return@collect
-        }
-        if(!valid()||!model.galleryStartupProofCurrent(expected,proof)) {
-            com.domenota.medialoader.core.logging.AppLog.i("Library",
-                "Gallery startup cache miss · source=$source · reason=PROOF_CHANGED")
-            return@collect
-        }
-        admittedProof=proof
-        display=GalleryStartupDisplay(snapshot,::valid,verify={ media->
-            valid()&&model.galleryStartupVerifyPublicMedia(expected,media)&&valid()
-        },page={ selection,offset->
-            if(!valid()||!model.galleryStartupProofCurrent(expected,proof))null
-            else cache.readPage(source,proof.fence,selection,offset,excluded,::valid)
-                ?.takeIf{valid()&&model.galleryStartupProofCurrent(expected,proof)}
-        },excludedFromMedia=excluded)
-        com.domenota.medialoader.core.logging.AppLog.i("Library",
-            "Gallery startup cache ready · source=$source · albums=${snapshot.albums.size} · media=${snapshot.total} · ms=${android.os.SystemClock.elapsedRealtime()-started}")
+                "Gallery startup cache ready · source=$source · albums=${snapshot.albums.size} · media=${snapshot.total} · ms=${android.os.SystemClock.elapsedRealtime()-started}")
         }
     }
     LaunchedEffect(basis,source,pictures.revision,inventory,complete,appComplete,scanning,foreground) {

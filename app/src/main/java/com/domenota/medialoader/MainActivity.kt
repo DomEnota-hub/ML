@@ -106,37 +106,37 @@ class MainActivity : ComponentActivity() {
             }
         }
         lifecycleScope.launch {
-        val initialLibrarySettings=launchSettings.await()
-        if(isFinishing||isDestroyed)return@launch
-        setContent {
-            com.domenota.medialoader.ui.model.FileNameDisplayProvider {
-                MediaLoaderTheme {
-                    MediaLoaderApp(
-                        initialLibrarySettings = initialLibrarySettings,
-                        floatingVideoRequest = floatingVideoRequest,
-                        onFloatingVideoRequestConsumed = { token -> if (floatingVideoRequest == token) floatingVideoRequest = null },
-                        currentPlayerRequest = currentPlayerRequests.pending,
-                        onCurrentPlayerRequestConsumed = { request -> currentPlayerRequests=currentPlayerRequests.consume(request) },
-                        shortcutMode = shortcutMode,
-                        shortcutGeneration = shortcutGeneration,
-                        shortcutDuplicates = openDuplicates,
-                        onShortcutConsumed = { shortcutMode = null },
-                        sharedText = sharedText,
-                        sharedTextGeneration = sharedTextGeneration,
-                        onSharedTextConsumed = { sharedText = null },
-                    )
+            val initialLibrarySettings=launchSettings.await()
+            if(isFinishing||isDestroyed)return@launch
+            setContent {
+                com.domenota.medialoader.ui.model.FileNameDisplayProvider {
+                    MediaLoaderTheme {
+                        MediaLoaderApp(
+                            initialLibrarySettings = initialLibrarySettings,
+                            floatingVideoRequest = floatingVideoRequest,
+                            onFloatingVideoRequestConsumed = { token -> if (floatingVideoRequest == token) floatingVideoRequest = null },
+                            currentPlayerRequest = currentPlayerRequests.pending,
+                            onCurrentPlayerRequestConsumed = { request -> currentPlayerRequests=currentPlayerRequests.consume(request) },
+                            shortcutMode = shortcutMode,
+                            shortcutGeneration = shortcutGeneration,
+                            shortcutDuplicates = openDuplicates,
+                            onShortcutConsumed = { shortcutMode = null },
+                            sharedText = sharedText,
+                            sharedTextGeneration = sharedTextGeneration,
+                            onSharedTextConsumed = { sharedText = null },
+                        )
+                    }
                 }
             }
-        }
-        window.decorView.doOnPreDraw {
-            com.domenota.medialoader.core.logging.PerformanceLog.end("activity_first_pre_draw", startupAt)
-            com.domenota.medialoader.core.logging.GalleryStartupTrace.report(
-                com.domenota.medialoader.core.logging.GalleryStartupTrace.Stage.FIRST_FRAME, once = true)
-            lifecycleScope.launch(Dispatchers.IO) {
-                runCatching { AudioWaveformPrecompute.schedule(applicationContext) }
-                    .onFailure { AppLog.w("AudioWaveform", "Background scan deferred: ${it.javaClass.simpleName}") }
+            window.decorView.doOnPreDraw {
+                com.domenota.medialoader.core.logging.PerformanceLog.end("activity_first_pre_draw", startupAt)
+                com.domenota.medialoader.core.logging.GalleryStartupTrace.report(
+                    com.domenota.medialoader.core.logging.GalleryStartupTrace.Stage.FIRST_FRAME, once = true)
+                lifecycleScope.launch(Dispatchers.IO) {
+                    runCatching { AudioWaveformPrecompute.schedule(applicationContext) }
+                        .onFailure { AppLog.w("AudioWaveform", "Background scan deferred: ${it.javaClass.simpleName}") }
+                }
             }
-        }
         }
     }
 

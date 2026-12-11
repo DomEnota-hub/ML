@@ -34,6 +34,10 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.foundation.gestures.scrollBy
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -303,7 +307,30 @@ internal fun GalleryModeScreen(
         val cached=remember(browse,gridKey,canPrepare){if(canPrepare)browse.cachedGrid(gridKey) else null}
         var retained by remember(gridKey,canPrepare,preparedBrowseAccess){mutableStateOf(cached,referentialEqualityPolicy())}
         LaunchedEffect(browse,gridKey,canPrepare,preparedBrowseAccess){
-            if(canPrepare)retained=cached?:withContext(Dispatchers.Default){browse.prepareGrid(gridKey)}
+            if(canPrepare) {
+                val prepared=cached?:withContext(Dispatchers.Default){browse.prepareGrid(gridKey)}
+                // While the admitted startup grid is still painting, prime
+                // matching canonical first-screen frames from memory/disk.
+                // No original decode, no stale token reuse, no wait on misses.
+                if(cached==null&&tab==0&&!detailOpen&&selection=="all"&&search.isBlank()&&startup?.valid()==true) {
+                    val started=android.os.SystemClock.elapsedRealtime()
+                    val candidates=prepared.ordered.take(8).mapNotNull { row ->
+                        val uri=row.savedUri?:return@mapNotNull null
+                        val version=thumbnailVersion(row)?:return@mapNotNull null
+                        Triple(uri,row.toUi().kind,version)
+                    }
+                    val hits=withTimeoutOrNull(120L) {
+                        coroutineScope {
+                            candidates.map { (uri,kind,version) -> async {
+                                if(startup.valid())primeCachedGalleryQuickThumbnail(context,uri,kind,version) else false
+                            } }.awaitAll().count { it }
+                        }
+                    }
+                    com.domenota.medialoader.core.logging.AppLog.verboseSampled("Library","gallery-handoff-prime",
+                        "Gallery handoff prime · candidates=${candidates.size} · ready=${hits?:-1} · ms=${android.os.SystemClock.elapsedRealtime()-started}")
+                }
+                retained=prepared
+            }
         }
         // A current prepared grid needs no whole-catalog retention scan.
         // Keep the synchronous removal guard for an older grid.

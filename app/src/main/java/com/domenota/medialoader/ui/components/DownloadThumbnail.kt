@@ -396,6 +396,14 @@ private suspend fun cachedFrameThumbnail(context: Context, uri: String, kind: Me
     }
 }
 
+/** Prime the existing quick tier only. Never decode original media during
+ * the preview -> canonical grid handoff or create a different identity key. */
+internal suspend fun primeCachedGalleryQuickThumbnail(context:Context,uri:String,kind:MediaKind,
+    identity:String):Boolean=withContext(Dispatchers.IO) {
+    cachedFrameThumbnail(context,uri,kind,GALLERY_QUICK_SIDE,identity,
+        kind==MediaKind.IMAGE&&Build.VERSION.SDK_INT>=28)!=null
+}
+
 /** Persistent 96px tier, independently bounded from costly detailed decodes. */
 internal suspend fun prepareGalleryQuickThumbnail(context: Context, uri: String, kind: MediaKind,
     identity: String): Bitmap? = prepareFrameThumbnail(context, uri, kind, GALLERY_QUICK_SIDE, identity,

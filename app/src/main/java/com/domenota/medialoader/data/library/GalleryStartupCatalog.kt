@@ -55,6 +55,11 @@ internal class GalleryStartupCatalog(context:Context) {
             db.execSQL("CREATE INDEX IF NOT EXISTS media_position ON media(source,pos)")
             db.execSQL("CREATE INDEX IF NOT EXISTS media_bucket ON media(source,bucket,pos)")
             db.execSQL("CREATE INDEX IF NOT EXISTS media_folder ON media(source,folder,pos)")
+            // Cover/count queries should not sort the entire public catalogue.
+            // Existing snapshots remain readable before the next maintenance write.
+            db.execSQL("CREATE INDEX IF NOT EXISTS media_created ON media(source,created DESC,pos)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS media_kind_created ON media(source,kind,created DESC,pos)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS media_favorite_created ON media(source,favorite,created DESC,pos)")
             db.execSQL("CREATE TABLE IF NOT EXISTS albums (source TEXT NOT NULL, album_key TEXT NOT NULL, pos INTEGER NOT NULL, name TEXT NOT NULL, origin TEXT NOT NULL, count INTEGER NOT NULL, cover_id TEXT, PRIMARY KEY(source,album_key))")
             return db
         } catch(e:Exception) { db.close(); throw e }
