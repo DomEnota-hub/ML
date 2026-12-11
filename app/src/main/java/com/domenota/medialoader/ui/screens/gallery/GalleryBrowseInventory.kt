@@ -120,12 +120,12 @@ internal class GalleryBrowseInventory private constructor(
             deviceAlbums: Map<String, DeviceAlbum>, hiddenFolders: Set<String>,
             index: GalleryAlbumDeltaIndex, admission: Any): GalleryBrowseInventory {
             val buckets = bucketsFor(items, source, deviceAlbums)
-            val public = hiddenFolders.isEmpty() && items.none { it.isPrivate || it.hidden }
-            val update = if (public) index.update(admission, items, folders, assignments, buckets)
+            val publicScope = hiddenFolders.isEmpty() && items.none { it.isPrivate || it.hidden }
+            val update = if (publicScope) index.update(admission, items, folders, assignments, buckets)
                 else { index.clear(); null }
             val inventory = assemble(items, folders, assignments, buckets, hiddenFolders,
                 preparedAlbums = update?.albums)
-            if (public && update == null) index.seed(admission, items, folders, assignments, buckets, inventory.albums)
+            if (publicScope && update == null) index.seed(admission, items, folders, assignments, buckets, inventory.albums)
             val work = when {
                 update == null -> com.domenota.medialoader.core.logging.LibraryWork.GALLERY_ALBUM_FULL
                 update.affectedAlbums == 0 -> com.domenota.medialoader.core.logging.LibraryWork.GALLERY_ALBUM_REUSE
