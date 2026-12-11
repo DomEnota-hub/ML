@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Bundle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import org.junit.Assert.*
 import org.junit.Test
@@ -292,6 +293,36 @@ class AudioQueuePlaybackTest {
             assertTrue(AudioQueuePlayback.enqueue(player, item("third"), next = true))
             assertEquals(listOf("now", "first", "second", "third", "original-next"),
                 (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId })
+
+            // Native shuffle is deliberately different from the physical list.
+            player.setMediaItems(listOf(item("a"), item("b"), item("c"), item("d"), item("e")))
+            val servicePlayer = MusicPreviousPlayer(player)
+            assertNull(servicePlayer.enqueueShuffledNext(item("c"), null))
+            player.setShuffleOrder(androidx.media3.exoplayer.source.ShuffleOrder.DefaultShuffleOrder(intArrayOf(3, 1, 4, 0, 2), 1L))
+            player.shuffleModeEnabled = true
+            player.repeatMode = Player.REPEAT_MODE_OFF
+            player.seekTo(1, 4567L)
+            player.playWhenReady = true
+            assertEquals(true, servicePlayer.enqueueShuffledNext(item("c"), null))
+            assertTrue(AudioQueuePlayback.enqueue(player, item("d"), next = true))
+            assertTrue(AudioQueuePlayback.enqueue(player, item("new"), next = true))
+            assertTrue(AudioQueuePlayback.enqueue(player, item("c"), next = true))
+            assertTrue(AudioQueuePlayback.enqueue(player, item("b"), next = true))
+            assertFalse(AudioQueuePlayback.enqueue(player, item("secret", true), next = true))
+            assertEquals(listOf("a", "b", "c", "d", "e", "new"),
+                (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId })
+            assertEquals(listOf("b", "c", "d", "new", "e", "a"),
+                AudioQueuePlayback.playlistSnapshot(player).map { it.mediaId })
+            assertEquals("b", player.currentMediaItem?.mediaId)
+            assertEquals(4567L, player.currentPosition)
+            assertTrue(player.playWhenReady)
+            assertTrue(player.shuffleModeEnabled)
+            assertEquals("c", player.getMediaItemAt(player.nextMediaItemIndex).mediaId)
+            player.seekToNextMediaItem()
+            assertEquals("c", player.currentMediaItem?.mediaId)
+            assertEquals("d", player.getMediaItemAt(player.nextMediaItemIndex).mediaId)
+            assertTrue(AudioQueuePlayback.enqueue(player, item("a"), next = true))
+            assertEquals("a", player.getMediaItemAt(player.nextMediaItemIndex).mediaId)
         } finally { player.release() }
     }
 

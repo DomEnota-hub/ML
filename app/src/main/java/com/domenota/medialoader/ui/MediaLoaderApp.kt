@@ -1024,8 +1024,8 @@ fun MediaLoaderApp(
             privateNavigation = false
         }
     }
-    if (privateMoveBusy && currentRoute != PRIVATE_ROUTE)
-        com.domenota.medialoader.ui.components.PrivateMoveProgressDialog(viewModel.privateMoveProgress)
+    if (currentRoute != PRIVATE_ROUTE)
+        com.domenota.medialoader.ui.components.PrivateMoveProgressDialog(viewModel.privateMoveProgress, privateMoveBusy)
     val catalogFolders by viewModel.catalogFolders.collectAsStateWithLifecycle()
     val catalogAssignments by viewModel.catalogAssignments.collectAsStateWithLifecycle()
     val catalogAssignmentProjection = com.domenota.medialoader.ui.components.backgroundLibraryProjection(
@@ -2541,6 +2541,17 @@ fun MediaLoaderApp(
                     browseAccess = musicSourceOrderAccess,
                     retainedSourceOrders=musicSourceOrders,
                     preparedBrowse = musicBrowse,
+                    unavailableTrackBlockedKeys = publicProjectionGuard.takeIf {
+                        musicBrowseAccess != null && !recoveryRunning && !privateMoveBusy
+                    },
+                    playlistAvailabilityReady = libraryIndex.ready && libraryIndex.appComplete &&
+                        (!hasPhoneLibraryAccess(context, AppMode.MUSIC) ||
+                            (phoneMusic.loaded && phoneMusic.complete && !phoneMusic.loading && phoneMusic.message == null &&
+                                phoneMusic.accessEpoch == musicAccessEpoch && libraryIndex.musicAccessEpoch == musicAccessEpoch &&
+                                libraryIndex.musicRevision == phoneMusic.revision)),
+                    unavailableTrackHistory = publicDownloads,
+                    onRememberPlaylistLabels = libraryModel.playlistRepository::rememberTrackLabels,
+                    onDismissUnavailable = libraryModel.playlistRepository::dismissUnavailableTracks,
                     analyticsItems = analyticsProjection.value.items,
                     analyticsAccess = analyticsGuard,
                     analyticsReady = analyticsProjection.usable,

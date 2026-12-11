@@ -7,6 +7,7 @@ internal enum class VideoGestureMode { NONE, SEEK, BRIGHTNESS, VOLUME }
 internal enum class GalleryHorizontalMode { NONE, SEEK, SWITCH_VIDEO }
 
 internal object VideoGesturePolicy {
+    private const val VERTICAL_EDGE_FRACTION = 0.40f
     fun inlineGallerySeekFraction(): Float = .45f
 
     fun galleryHorizontalMode(startY: Float, height: Float, navigationReady: Boolean): GalleryHorizontalMode {
@@ -45,8 +46,8 @@ internal object VideoGesturePolicy {
         if (abs(deltaX) >= abs(deltaY)) return if (height > 0f && startY >= height * 0.5f)
             VideoGestureMode.SEEK else VideoGestureMode.NONE
         return when {
-            startX < width * 0.15f -> VideoGestureMode.BRIGHTNESS
-            startX > width * 0.85f -> VideoGestureMode.VOLUME
+            startX < width * VERTICAL_EDGE_FRACTION -> VideoGestureMode.BRIGHTNESS
+            startX > width * (1f - VERTICAL_EDGE_FRACTION) -> VideoGestureMode.VOLUME
             else -> VideoGestureMode.NONE
         }
     }

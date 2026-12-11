@@ -74,6 +74,31 @@ class TaskRegistryTest {
         assertTrue(events.isEmpty())
         r.publish(TaskOwner.DOWNLOADS,listOf(old))
         assertTrue(events.isEmpty())
+        val ocr=TaskSnapshot(taskId(TaskOwner.OCR,"restored"),TaskKind.OCR,TaskStatus.PARTIAL,
+            files=TaskProgress(10973,10974),errors=1,commands=setOf(TaskCommand.RETRY),
+            updatedAt=System.currentTimeMillis(),historyEligible=false)
+        var retried=0
+        repeat(5) {
+            r.record(TaskOwner.OCR,ocr.copy(status=TaskStatus.WAITING,wait=TaskWait.CATALOG))
+            r.record(TaskOwner.OCR,ocr){retried++}
+        }
+        assertTrue(events.isEmpty())
+        assertEquals(listOf(old.id),r.history.value.rows.map{it.id})
+        assertEquals(ocr,r.liveTasks.value.single())
+        assertTrue(r.dispatch(ocr.id,TaskCommand.RETRY))
+        assertEquals(1,retried)
+        val actual=ocr.copy(historyEligible=true,details=TaskDetails(TaskCorrelation.create(),System.currentTimeMillis()))
+        r.record(TaskOwner.OCR,actual)
+        assertEquals(1,r.history.value.rows.count{it.kind==TaskKind.OCR})
+        assertEquals(TaskEvent.PARTIAL,events.single().event)
+        val history=r.history.value
+        r.record(TaskOwner.OCR,ocr)
+        assertEquals(history,r.history.value)
+        assertEquals(1,events.size)
+        r.clearHistory()
+        r.record(TaskOwner.OCR,ocr)
+        assertTrue(r.history.value.rows.isEmpty())
+        assertEquals(ocr,r.liveTasks.value.single())
     }
     @Test fun journalRecordsTransitionsNotEveryProgressAndDoesNotReplayOldHistory(){
         val events=mutableListOf<TaskJournalEvent>()

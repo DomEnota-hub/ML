@@ -154,7 +154,10 @@ internal fun TaskCenterContent(tasks:List<TaskSnapshot>,live:List<TaskSnapshot>,
             else->emptyList()
         },focus)
     }
-    fun openTask(row:TaskSnapshot){if(row.idle)return;focus=row.id;filter=0;historyFilter=0;tab=if(row.status.terminal)2 else 1}
+    fun openTask(row:TaskSnapshot){
+        if(row.idle || row.status.terminal && !row.historyEligible)return
+        focus=row.id;filter=0;historyFilter=0;tab=if(row.status.terminal)2 else 1
+    }
     val taskListState=rememberLazyListState()
     var consumedNotification by rememberSaveable{mutableLongStateOf(-1L)}
     LaunchedEffect(initialTaskId,notificationSequence,tasks) {
@@ -255,13 +258,13 @@ internal fun TaskCenterContent(tasks:List<TaskSnapshot>,live:List<TaskSnapshot>,
                                     }
                                 } else {
                                     rows.take(2).forEach { row->
-                                        Row(Modifier.fillMaxWidth().then(if(!row.idle)Modifier.clickable{openTask(row)}else Modifier).padding(vertical=3.dp),verticalAlignment=Alignment.Top,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                                        Row(Modifier.fillMaxWidth().then(if(!row.idle && (!row.status.terminal || row.historyEligible))Modifier.clickable{openTask(row)}else Modifier).padding(vertical=3.dp),verticalAlignment=Alignment.Top,horizontalArrangement=Arrangement.spacedBy(10.dp)){
                                             Icon(kindIcon(kind),null,Modifier.padding(top=2.dp).size(20.dp),tint=color)
                                             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
                                                 Text(TaskCenterPresentation.title(row),style=MaterialTheme.typography.bodyMedium)
                                                 TaskRowContent(row,true,command)
                                             }
-                                            if(!row.idle)Icon(Icons.Rounded.ChevronRight,"К задаче",tint=MaterialTheme.colorScheme.onSurfaceVariant)
+                                            if(!row.idle && (!row.status.terminal || row.historyEligible))Icon(Icons.Rounded.ChevronRight,"К задаче",tint=MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                     }
                                     if(rows.size>2)TextButton({focus=null;filter=0;tab=1}){Text("Все задачи ("+rows.size+")")}

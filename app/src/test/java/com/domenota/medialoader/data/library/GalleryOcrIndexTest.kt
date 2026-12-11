@@ -83,9 +83,15 @@ class GalleryOcrIndexTest {
         assertEquals(2,GalleryOcrIndex(context,name).recordReadFailure(candidates[0],epoch){true})
         val restored=GalleryOcrIndex(context,name).readFailures(catalog,epoch,{true})
         assertEquals(mapOf(candidates[0].key to 2),restored)
+        // Temporary absence (e.g. filtered scope) must not reset an exact receipt.
+        assertTrue(store.readFailures(catalog(b),epoch,{true}).isEmpty())
+        assertEquals(restored,GalleryOcrIndex(context,name).readFailures(catalog,epoch,{true}))
         val budget=OcrRetryBudget()
         budget.restoreReadFailure(candidates[0],restored.getValue(candidates[0].key))
         assertFalse(budget.canTry(candidates[0]))
+        val changed=catalog(ref("a",stat="file-stat:changed"),b)
+        assertTrue(store.readFailures(changed,epoch,{true}).isEmpty())
+        assertEquals(1,store.recordReadFailure(changed.candidates.first(),epoch){true})
         assertTrue(store.readFailures(catalog,epoch,{true},reset=true).isEmpty())
         assertEquals(1,store.recordReadFailure(candidates[0],epoch){true})
         assertEquals(2,store.checkpoint(listOf(candidates[0] to "ПрИвЕт\nWORLD", candidates[1] to ""),epoch){true}.size)
@@ -149,9 +155,15 @@ class GalleryOcrIndexTest {
         assertEquals(4,all.candidates.size)
         val store=GalleryOcrIndex(context)
         store.checkpoint(all.candidates.map{it to "recognized"},epoch){true}
+        all.candidates.forEach {
+            store.recordReadFailure(it,epoch){true}
+            store.recordReadFailure(it,epoch){true}
+        }
         synchronized(DuplicatePrivacyGuard.lock) {
             GalleryOcrIndex.clearForPrivacy(context,"moving",setOf("file-stat:1:101:100:1"))
         }
+        assertEquals(mapOf(all.candidates.single{it.ref==other}.key to 2),
+            GalleryOcrIndex(context).readFailures(all,epoch,{true}))
         assertEquals(listOf(other),GalleryOcrIndex(context).search(all,"recognized",epoch){true}.map{it.ref})
         assertEquals(setOf(all.candidates.single{it.ref==other}.key),store.reconcile(all,epoch){true})
         // An unknown source cannot prove any saved row unrelated.
@@ -170,13 +182,19 @@ class GalleryOcrIndexTest {
         android.database.sqlite.SQLiteDatabase.deleteDatabase(path)
         android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(path,null).use { db ->
             db.execSQL("CREATE TABLE image_ocr(k TEXT PRIMARY KEY, v TEXT NOT NULL, body TEXT NOT NULL)")
-            all.candidates.forEach { db.execSQL("INSERT INTO image_ocr VALUES(?,?,?)",arrayOf(it.key,it.version,"legacy")) }
+            db.execSQL("CREATE TABLE image_ocr_read_failure(k TEXT PRIMARY KEY, v TEXT NOT NULL, attempts INTEGER NOT NULL)")
+            all.candidates.forEach {
+                db.execSQL("INSERT INTO image_ocr VALUES(?,?,?)",arrayOf(it.key,it.version,"legacy"))
+                db.execSQL("INSERT INTO image_ocr_read_failure VALUES(?,?,?)",arrayOf(it.key,it.version,2))
+            }
         }
         val store=GalleryOcrIndex(context)
         assertEquals(all.candidates.map{it.key}.toSet(),store.reconcile(all,epoch){true})
+        assertEquals(all.candidates.associate { it.key to 2 }, store.readFailures(all,epoch,{true}))
         synchronized(DuplicatePrivacyGuard.lock) {
             GalleryOcrIndex.clearForPrivacy(context,a.item.id,a.aliases)
         }
+        assertEquals(mapOf(all.candidates.single { it.ref == b }.key to 2),store.readFailures(all,epoch,{true}))
         assertEquals(listOf(b),store.search(all,"legacy",epoch){true}.map{it.ref})
         // Missing/corrupt identity metadata is discarded, not trusted.
         android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(path,null).use { db ->

@@ -33,6 +33,7 @@ class PrivateMoveSessionTest {
             assertFalse(session.state.value.busy)
             assertEquals(1, session.state.value.result?.failed)
             assertFalse(session.progress.value.currentCompleted)
+            assertEquals(0, session.progress.value.lastCompletedFile)
             assertTrue(session.start(listOf("good")))
             assertEquals(listOf("good"), moved)
             assertEquals(1, session.state.value.result?.succeeded)
@@ -85,6 +86,8 @@ class PrivateMoveSessionTest {
             assertEquals(1, session.progress.value.failed)
             assertEquals(3, session.progress.value.current)
             assertEquals(PrivateMovePhase.COPY, session.progress.value.phase)
+            // The failed second file and the next start must not erase file one's success.
+            assertEquals(1, session.progress.value.lastCompletedFile)
             assertFalse(session.progress.value.currentCompleted)
             assertTrue(session.state.value.busy)
             release.complete(Unit); yield()
@@ -92,6 +95,7 @@ class PrivateMoveSessionTest {
             assertEquals(2, session.state.value.result?.succeeded)
             assertEquals(1, session.state.value.result?.failed)
             assertEquals(3, session.progress.value.processed)
+            assertEquals(3, session.progress.value.lastCompletedFile)
             assertTrue(session.progress.value.currentCompleted)
             assertEquals(0, batch.active.value)
             assertEquals(3, metrics?.processed)
@@ -115,6 +119,7 @@ class PrivateMoveSessionTest {
         assertFalse(session.state.value.busy)
         assertNull(session.state.value.result)
         assertEquals(0, session.progress.value.processed)
+        assertEquals(0, session.progress.value.lastCompletedFile)
 
         val closedOwner = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         closedOwner.cancel()

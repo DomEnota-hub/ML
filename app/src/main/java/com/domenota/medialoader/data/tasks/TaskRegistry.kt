@@ -58,6 +58,8 @@ internal data class TaskSnapshot(
     val media: TaskMedia? = null,
     val idle: Boolean = false,
     val details: TaskDetails? = null,
+    /** Live OCR state restored from checkpoints is not a new history event. */
+    val historyEligible: Boolean = true,
 ) {
     init {
         require(id.matches(Regex("[a-f0-9]{64}")))
@@ -65,6 +67,7 @@ internal data class TaskSnapshot(
         require(errors >= 0 && updatedAt >= 0)
         require(wait == null || status == TaskStatus.WAITING)
         require(!idle || status == TaskStatus.PAUSED)
+        require(historyEligible || kind == TaskKind.OCR)
         require(children.map { it.id }.distinct().size == children.size)
     }
     val active get() = status == TaskStatus.RUNNING
@@ -140,7 +143,7 @@ internal class TaskRegistry(private val eventSink:(TaskJournalEvent)->Unit = {})
         val nested=live.flatMap{it.children}.mapTo(hashSetOf()){it.id}
         val archive=saved.value.rows.filter { it.updatedAt>cutoff && it.id !in nested }.associateBy { it.id }.toMutableMap()
         for(row in live) {
-            if(row.idle) { seen.remove(row.id); started.remove(row.id); continue }
+            if(row.idle || !row.historyEligible) { seen.remove(row.id); started.remove(row.id); continue }
             val before=seen.put(row.id,row.status)
             if(!row.status.terminal) {
                 archive.remove(row.id)
@@ -158,7 +161,7 @@ internal class TaskRegistry(private val eventSink:(TaskJournalEvent)->Unit = {})
         val rows=archive.values.sortedByDescending { it.updatedAt }
         saved.value=TaskHistoryData(saved.value.clearedAt,rows)
         val allowed=archive.keys
-        val shown=live.filter { !it.idle && (!it.status.terminal || it.id in allowed) }
+        val shown=live.filter { !it.idle && (!it.status.terminal || it.historyEligible && it.id in allowed) }
         val liveKeys=live.mapTo(hashSetOf()){it.id}
         seen.keys.retainAll(liveKeys); started.keys.retainAll(liveKeys); rowHandlers.keys.retainAll(liveKeys); observed.keys.retainAll(liveKeys)
         val liveIds=shown.mapTo(hashSetOf()) { it.id }
@@ -171,7 +174,7 @@ internal class TaskRegistry(private val eventSink:(TaskJournalEvent)->Unit = {})
         TaskJournalEvent.from(event,row,now,command,forwarded)?.let { runCatching { eventSink(it) } }
     }
     private fun observe(raw:TaskSnapshot,now:Long,archivedRow:TaskSnapshot?):TaskSnapshot {
-        if(raw.idle) { observed.remove(raw.id);return raw }
+        if(raw.idle || !raw.historyEligible) { observed.remove(raw.id);return raw }
         val previous=observed[raw.id]
         val restarted=previous?.status?.terminal==true&&!raw.status.terminal
         val archived=archivedRow?.takeIf{it.status==raw.status}
