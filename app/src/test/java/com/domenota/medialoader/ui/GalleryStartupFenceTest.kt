@@ -60,9 +60,11 @@ class GalleryStartupFenceTest {
             snapshot=FolderVisibilitySnapshot(setOf("f"),listOf(receipt))))
         assertTrue(galleryStartupEligible(committed))
         assertNotEquals(tag,galleryStartupFence(stamp,start.copy(visibility=committed)))
+        val changedReceipt=receipt.copy(destinationToken="changed")
+        val changedSnapshot=committed.policy.snapshot.copy(receipts=listOf(changedReceipt))
+        val changedGuard=committed.copy(policy=committed.policy.copy(snapshot=changedSnapshot))
         assertNotEquals(galleryStartupFence(stamp,start.copy(visibility=committed)),
-            galleryStartupFence(stamp,start.copy(visibility=committed.copy(policy=committed.policy.copy(
-                snapshot=committed.policy.snapshot.copy(receipts=listOf(receipt.copy(destinationToken="changed"))))))))
+            galleryStartupFence(stamp,start.copy(visibility=changedGuard)))
         assertFalse(galleryStartupEligible(committed.copy(policy=committed.policy.copy(pendingMembers=listOf(receipt)))))
         val hidden=row.copy(id="hidden",savedUri="file:///hidden/secret.jpg")
         val assignments=listOf(CatalogAssignmentEntity(hidden.id,"f",false))
