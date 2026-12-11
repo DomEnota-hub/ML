@@ -25,6 +25,7 @@ import com.domenota.medialoader.ui.components.BackgroundLibraryValue
 import com.domenota.medialoader.ui.components.backgroundLibraryProjection
 import com.domenota.medialoader.ui.navigation.AppDestination
 import com.domenota.medialoader.ui.screens.gallery.DeviceAlbum
+import com.domenota.medialoader.ui.screens.gallery.GalleryAlbumDeltaIndex
 import com.domenota.medialoader.ui.screens.gallery.GalleryBrowseInventory
 import kotlinx.coroutines.delay
 
@@ -79,6 +80,7 @@ internal fun rememberGalleryReadModel(
     // The index already prepared the visual references on its worker. Do not
     // filter the mixed 12k-row canonical list again on every Compose frame.
     val galleryPublicRefs = remember(visualRefs) { visualRefs }
+    val albumIndex = remember(gallerySource) { GalleryAlbumDeltaIndex() }
     val currentPublicRows = remember(galleryPublicItems) {
         lazy(LazyThreadSafetyMode.NONE) { galleryPublicItems.associate { it.id to it.savedUri } }
     }
@@ -118,7 +120,8 @@ internal fun rememberGalleryReadModel(
         equivalentContent = { old, next -> old.equivalentContent(next) },
         kind = LibraryProjectionKind.GALLERY_BROWSE) {
         val (items, assignments) = prepareInputs()
-        GalleryBrowseInventory.build(items, catalogFolders, assignments, gallerySource, galleryBuckets, visibilityFolders)
+        GalleryBrowseInventory.buildIncremental(items, catalogFolders, assignments, gallerySource,
+            galleryBuckets, visibilityFolders, albumIndex, requireNotNull(galleryRetentionAccess))
     }
     val galleryAssignments = galleryBrowse.value.assignments
     val galleryCatalogComplete = galleryRowsComplete && galleryBrowse.ready

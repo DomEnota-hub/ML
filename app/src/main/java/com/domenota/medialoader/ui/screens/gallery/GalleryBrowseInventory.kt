@@ -114,6 +114,27 @@ internal class GalleryBrowseInventory private constructor(
             deviceAlbums: Map<String, DeviceAlbum>, hiddenFolders: Set<String>): GalleryBrowseInventory =
             assemble(items, folders, assignments, bucketsFor(items, source, deviceAlbums), hiddenFolders)
 
+        /** Reuse warm album summaries without reading or hashing a second disk catalog. */
+        fun buildIncremental(items: List<DownloadEntity>, folders: List<CatalogFolderEntity>,
+            assignments: List<CatalogAssignmentEntity>, source: LibrarySource,
+            deviceAlbums: Map<String, DeviceAlbum>, hiddenFolders: Set<String>,
+            index: GalleryAlbumDeltaIndex, admission: Any): GalleryBrowseInventory {
+            val buckets = bucketsFor(items, source, deviceAlbums)
+            val public = hiddenFolders.isEmpty() && items.none { it.isPrivate || it.hidden }
+            val update = if (public) index.update(admission, items, folders, assignments, buckets)
+                else { index.clear(); null }
+            val inventory = assemble(items, folders, assignments, buckets, hiddenFolders,
+                preparedAlbums = update?.albums)
+            if (public && update == null) index.seed(admission, items, folders, assignments, buckets, inventory.albums)
+            val work = when {
+                update == null -> com.domenota.medialoader.core.logging.LibraryWork.GALLERY_ALBUM_FULL
+                update.affectedAlbums == 0 -> com.domenota.medialoader.core.logging.LibraryWork.GALLERY_ALBUM_REUSE
+                else -> com.domenota.medialoader.core.logging.LibraryWork.GALLERY_ALBUM_DELTA
+            }
+            com.domenota.medialoader.core.logging.LibraryWorkCounters.increment(work)
+            return inventory
+        }
+
         suspend fun buildCached(items: List<DownloadEntity>, folders: List<CatalogFolderEntity>,
             assignments: List<CatalogAssignmentEntity>, source: LibrarySource,
             deviceAlbums: Map<String, DeviceAlbum>, hiddenFolders: Set<String>,
@@ -128,11 +149,12 @@ internal class GalleryBrowseInventory private constructor(
 
         private fun assemble(items: List<DownloadEntity>, folders: List<CatalogFolderEntity>,
             assignments: List<CatalogAssignmentEntity>, buckets: Map<String, DeviceAlbum>, hiddenFolders: Set<String>,
-            restored: GalleryAlbumSnapshotCache.Restored? = null): GalleryBrowseInventory {
+            restored: GalleryAlbumSnapshotCache.Restored? = null,
+            preparedAlbums: List<GalleryAlbum>? = null): GalleryBrowseInventory {
             val catalog = assignments.associateBy { it.downloadId }
             val media = GalleryLibraryState.filter(items, assignments, "all", "", buckets, hiddenFolders)
             return GalleryBrowseInventory(items, assignments, catalog, buckets, media,
-                restored?.albums ?: GalleryLibraryState.albums(items, folders, assignments, buckets, hiddenFolders),
+                preparedAlbums ?: restored?.albums ?: GalleryLibraryState.albums(items, folders, assignments, buckets, hiddenFolders),
                 media.filter { it.mediaType == com.domenota.medialoader.core.model.MediaType.VIDEO },
                 media.filter { catalog[it.id]?.isFavorite == true }, hiddenFolders, restored?.receipt)
         }
