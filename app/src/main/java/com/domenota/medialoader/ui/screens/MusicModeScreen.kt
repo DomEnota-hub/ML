@@ -21,7 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import com.domenota.medialoader.data.playback.SourceQueueOrder
@@ -793,7 +793,7 @@ internal fun MusicModeScreen(
             onAnalyticsPreview,onAnalyticsOpen,onSaveFrequent,{addTrack=it},onShare,onDeleteFile,onEnqueue,onFavorite,onAddCollection,onPassport,onRecognize=onRecognize)
     } else Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
-        val fastLabels=if(playlist!=null)listOf("","")+List(missingRows.size){""}+displayedIds.map{id->available[id]?.let{musicGroupLetter(musicDisplayTitle(it))}.orEmpty()}
+        val fastLabels=if(playlist!=null)listOf("","")+List(if (visibleMissingIds.isEmpty()) 0 else 1){""}+List(missingRows.size){""}+displayedIds.map{id->available[id]?.let{musicGroupLetter(musicDisplayTitle(it))}.orEmpty()}
             else browseRows.value.fastLabels
         LazyColumn(Modifier.fillMaxSize().padding(end = if (tab == 0 && displayed.size > 5 || playlist != null && displayedIds.size > 5) musicFastScrollLaneWidth else 0.dp).testTag("music-library"), state = contentListState, contentPadding = PaddingValues(bottom = 12.dp)) {
             item(key = "music-controls") {
@@ -982,19 +982,28 @@ internal fun MusicModeScreen(
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface)) {
                         Icon(Icons.Rounded.Add, "Добавить треки"); Spacer(Modifier.width(8.dp)); Text("Добавить треки")
                     }
-                    if (visibleMissingIds.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(horizontal = 17.dp),
+                }
+                // The notification is an independent lazy item with a real Material button.
+                // Do not share a multi-root summary item with its interactive hit target.
+                if (playlist != null && visibleMissingIds.isNotEmpty()) item(key = "playlist-unavailable-controls") {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 17.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(Modifier.weight(1f).heightIn(min = 40.dp)
-                            .testTag("playlist-unavailable-toggle")
-                            .clickable(role = Role.Button) { missingExpanded = !missingExpanded },
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        androidx.compose.material3.TextButton(
+                            onClick = { missingExpanded = !missingExpanded },
+                            modifier = Modifier.weight(1f).testTag("playlist-unavailable-toggle").semantics {
+                                stateDescription = if (missingExpanded) "Развёрнуто" else "Свёрнуто"
+                            },
+                            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
+                        ) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(Icons.Rounded.MusicOff, null, Modifier.size(19.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(if (missingExpanded) "Недоступные треки: ${visibleMissingIds.size}" else visibleMissingIds.size.toString(),
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Icon(if (missingExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
                                 if (missingExpanded) "Свернуть недоступные треки" else "Показать недоступные треки: ${visibleMissingIds.size}",
                                 Modifier.size(20.dp))
+                            }
                         }
                         if (onDismissUnavailable != null) IconButton(onClick = {
                             val ids = visibleMissingIds.toSet()
@@ -1012,8 +1021,8 @@ internal fun MusicModeScreen(
                         }
                     }
                 }
-                // Read the expansion state in the lazy item provider itself.
-                // A click in the summary item must invalidate its sibling rows too.
+                // Keep expanded tracks as individual lazy items; large playlists must not
+                // materialize every unavailable row inside the notification.
                 if (playlist != null && missingExpanded) items(
                     if (inspectDismissed) missingIds else undismissedIds,
                     key = { "unavailable-playlist:$it" }) { id ->

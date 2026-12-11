@@ -44,6 +44,8 @@ class MusicLibrarySelectionIntegrationTest {
         compose.onNodeWithTag("playlist-unavailable-toggle").assertExists()
         compose.onNodeWithText("Lost title").assertDoesNotExist()
         compose.onNodeWithTag("playlist-unavailable-toggle").performClick()
+        compose.onNodeWithTag("playlist-unavailable-toggle").assert(SemanticsMatcher.expectValue(
+            androidx.compose.ui.semantics.SemanticsProperties.StateDescription, "Развёрнуто"))
         compose.onNodeWithTag("music-library").performScrollToNode(hasTestTag("playlist-unavailable-row"))
         compose.onNodeWithText("Lost title").assertExists()
         compose.onNodeWithText("Artist").assertExists()
@@ -53,6 +55,8 @@ class MusicLibrarySelectionIntegrationTest {
         assertEquals(null, removed)
         assertEquals(0, opened)
         compose.onNodeWithTag("playlist-unavailable-toggle").performClick()
+        compose.onNodeWithTag("playlist-unavailable-toggle").assert(SemanticsMatcher.expectValue(
+            androidx.compose.ui.semantics.SemanticsProperties.StateDescription, "Развёрнуто"))
         compose.onNodeWithTag("music-library").performScrollToNode(hasTestTag("playlist-unavailable-row"))
         compose.onNodeWithContentDescription("Убрать недоступный трек 1 из плейлиста").performClick()
         compose.waitForIdle()
@@ -75,6 +79,8 @@ class MusicLibrarySelectionIntegrationTest {
         compose.runOnIdle { playlist = playlist.copy(trackIds = listOf("lost", "new")) }
         compose.onNodeWithTag("music-library").performScrollToNode(hasTestTag("playlist-unavailable-toggle"))
         compose.onNodeWithTag("playlist-unavailable-toggle").performClick()
+        compose.onNodeWithTag("playlist-unavailable-toggle").assert(SemanticsMatcher.expectValue(
+            androidx.compose.ui.semantics.SemanticsProperties.StateDescription, "Развёрнуто"))
         compose.onNodeWithTag("music-library").performScrollToNode(hasTestTag("playlist-unavailable-row"))
         compose.onNodeWithText("Трек №2").assertExists()
         compose.onNodeWithText("Lost title").assertDoesNotExist()

@@ -187,6 +187,8 @@ class LibraryModeScreensTest {
         compose.onNodeWithTag("music-library").performScrollToNode(hasTestTag("playlist-unavailable-toggle"))
         compose.onNodeWithTag("playlist-unavailable-toggle").assertIsDisplayed()
         compose.onNodeWithTag("playlist-unavailable-toggle").performClick()
+        compose.onNodeWithTag("playlist-unavailable-toggle").assert(SemanticsMatcher.expectValue(
+            androidx.compose.ui.semantics.SemanticsProperties.StateDescription, "Развёрнуто"))
         compose.onNodeWithTag("music-library").performScrollToNode(hasTestTag("playlist-unavailable-row"))
         compose.onNodeWithText("Трек №2").assertIsDisplayed()
         compose.onNodeWithTag("music-library").performScrollToNode(hasTestTag("playlist-unavailable-toggle"))
@@ -286,6 +288,8 @@ class LibraryModeScreensTest {
         compose.onNodeWithText("Mix").performClick()
         compose.onNodeWithTag("music-library").performScrollToNode(hasTestTag("playlist-unavailable-toggle"))
         compose.onNodeWithTag("playlist-unavailable-toggle").performClick()
+        compose.onNodeWithTag("playlist-unavailable-toggle").assert(SemanticsMatcher.expectValue(
+            androidx.compose.ui.semantics.SemanticsProperties.StateDescription, "Развёрнуто"))
         compose.onNodeWithTag("music-library").performScrollToNode(hasTestTag("playlist-unavailable-row"))
         compose.onNodeWithText("Трек №1").assertIsDisplayed()
         compose.onNodeWithText("Secret.mp3").assertDoesNotExist()
