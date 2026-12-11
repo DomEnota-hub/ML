@@ -169,6 +169,7 @@ internal object StructuredLogExplanation {
                     "PROVIDER_VALIDATE" to "Проверка актуальности каталога", "VISUAL_INDEX" to "Публикация визуальной модели",
                     "CATALOG" to "Полный список альбомов", "ALBUM_CONTENT" to "Содержимое альбома",
                     "THUMBNAIL_DRAW" to "Отрисована первая миниатюра", "PREVIEW_DRAW" to "Отрисована предварительная миниатюра",
+                    "QUICK_DRAW" to "Отрисована быстрая миниатюра 96 px", "DETAIL_DRAW" to "Отрисована детальная миниатюра",
                     "VIEWER_SELECTION" to "Подтверждён выбранный файл", "VIEWER_READY" to "Очередь и управление просмотрщиком готовы",
                     "PHOTO_FRAME" to "Отрисовано фото просмотрщика", "VIDEO_FRAME" to "Показан первый кадр видео",
                     "ACTIONS_READY" to "Действия выбранного файла доступны", "ACTIONS_VERIFIED" to "Проверены адреса файловых действий")),
@@ -434,8 +435,12 @@ internal object StructuredLogExplanation {
             "Thumbnail" -> when (event) {
                 "Local preview unavailable" -> join("Локальная миниатюра недоступна", f.bool("remoteFallback", "Допускается удалённый источник", "Удалённый источник не используется"))
                 "Local thumbnail decode failed" -> "Не удалось декодировать локальную миниатюру."
-                "Gallery quick thumbnail cache" -> join("Дисковый кеш быстрых миниатюр",
-                    f.label("result", mapOf("DISK_HIT" to "Миниатюра прочитана", "DISK_MISS" to "Сохранённая миниатюра не найдена")))
+                "Gallery quick thumbnail cache" -> join("Кеш быстрых миниатюр",
+                    f.label("result", mapOf("DISK_HIT" to "Миниатюра прочитана с диска", "DISK_MISS" to "Сохранённая миниатюра не найдена", "MEMORY_HIT" to "Миниатюра получена из памяти")))
+                "Gallery quick thumbnail" -> join("Быстрая миниатюра", f.label("result",mapOf("READY" to "Готова","MISSING" to "Недоступна")),
+                    metric("waitMs","Ожидание очереди"," мс"),metric("workMs","Загрузка"," мс"))
+                "Gallery preview thumbnail" -> join("Предварительная миниатюра", f.label("result",mapOf("READY" to "Готова","MISSING" to "Недоступна","DENIED" to "Доступ не подтверждён")),
+                    metric("proofMs","Проверка доступа"," мс"),metric("quickMs","Загрузка"," мс"))
                 "Fetch" -> when (f.number("status")) {
                     200L -> "Сервер изображения ответил успешно; показ миниатюры проверяется отдельно."
                     403L -> "Сервер изображения отказал в доступе (HTTP 403)."

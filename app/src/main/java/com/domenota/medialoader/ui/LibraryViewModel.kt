@@ -1732,6 +1732,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                 }
                 val protectedPhysicalKeys = keys.filterTo(mutableSetOf()) { it.startsWith("file-stat:") }
                 var visualReconciliationSeed: PhoneMediaSnapshot? = null
+                var visualReconciliationStamp: PhoneStoreStamp? = null
                 if (coldStart && fullVisualAccess && !partial && !bootstrapDuringTransfer &&
                     mode !in privateMovePrivacyPending && stamp.generation != null) {
                     val sqlReadStart = android.os.SystemClock.elapsedRealtime()
@@ -1766,7 +1767,10 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                     }
                     if (cached != null && cached.stamp.versions == afterRead.versions && stamp == afterRead) {
                         visualReconciliationSeed = cached.snapshot
+                        visualReconciliationStamp = cached.stamp
                     }
+                    com.domenota.medialoader.core.logging.AppLog.i("Library",
+                        "Gallery provider seed · result=${if(visualReconciliationSeed!=null)"READY" else "MISS"} · rows=${visualReconciliationSeed?.items?.size?:0} · protected=${protectedPhysicalKeys.size} · generationChanged=${stamp!=afterRead}")
                     stamp = afterRead
                 }
                 if (mode == AppMode.MUSIC && coldStart && !bootstrapDuringTransfer) {
@@ -1812,8 +1816,16 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                 }?.let {
                     PhoneMediaSnapshot(it.items, it.identities, it.fingerprints)
                 } ?: visualReconciliationSeed
-                val catalogBaseline = previous.takeIf { !blocking && state.value.complete &&
+                val liveBaseline = previous.takeIf { !blocking && state.value.complete &&
                     state.value.message == null && previousStamp?.generation != null }
+                // A verified, same-provider durable seed can take the same delta
+                // route as the live snapshot. Never extend stale reconciliation
+                // to protected physical identities or partial permission grants.
+                val coldBaseline = visualReconciliationSeed.takeIf {
+                    blocking && protectedPhysicalKeys.isEmpty() && visualReconciliationStamp?.generation != null
+                }
+                val catalogBaseline = liveBaseline ?: coldBaseline
+                val baselineStamp = if(liveBaseline!=null)previousStamp else visualReconciliationStamp
                 val startedAt = android.os.SystemClock.elapsedRealtime()
                 val scanTiming=com.domenota.medialoader.core.logging.DetailedPerformance.begin()
                 val recoveryTiming=if (scanReason == PhoneScanReason.RECOVERY)
@@ -1839,10 +1851,12 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                 } else null
                 var scanMetrics=com.domenota.medialoader.data.library.PhoneScanMetrics()
                 val delta = if (fullVisualAccess && !partial && !bootstrapDuringTransfer &&
-                    catalogBaseline != null && previousStamp != null) {
-                    phone.scanVisualDelta(catalogBaseline, previousStamp, stamp, visualAddresses, protectedPhysicalKeys,
+                    catalogBaseline != null && baselineStamp != null) {
+                    phone.scanVisualDelta(catalogBaseline, baselineStamp, stamp, visualAddresses, protectedPhysicalKeys,
                         onMetrics = { scanMetrics = it }, valid = { stillAllowed() && phone.storeStamp() == stamp })
                 } else null
+                if(mode==AppMode.GALLERY)com.domenota.medialoader.core.logging.AppLog.i("Library",
+                    "Gallery scan strategy · result=${if(delta!=null)"DELTA" else if(previous!=null)"FULL_REUSE" else "FULL_COLD"} · baseline=${catalogBaseline?.items?.size?:0} · seed=${visualReconciliationSeed?.items?.size?:0} · protected=${protectedPhysicalKeys.size}")
                 val snapshot = delta ?: phone.scanSnapshotMeasured(mode, previous, protectedPhysicalKeys, progress) { scanMetrics=it }
                 com.domenota.medialoader.core.logging.DetailedPerformance.end(com.domenota.medialoader.core.logging.PerfWork.PHONE_SCAN,scanTiming)
                 com.domenota.medialoader.core.logging.DetailedPerformance.end(com.domenota.medialoader.core.logging.PerfWork.PHONE_SCAN_RECOVERY,recoveryTiming)
@@ -1890,8 +1904,11 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                 if (!bootstrapDuringTransfer && !partial && (!unchanged || previousStamp != stamp)) {
                     try {
                         if (fullVisualAccess && stamp.generation != null) {
-                            visualProviderCatalog.replaceKnownSnapshot(accessKey, privacy, previousStamp, stamp,
+                            val savedAt=android.os.SystemClock.elapsedRealtime()
+                            val committed=visualProviderCatalog.replaceKnownSnapshot(accessKey, privacy, baselineStamp, stamp,
                                 catalogBaseline, snapshot, ::stillAllowed)
+                            com.domenota.medialoader.core.logging.AppLog.i("Library",
+                                "Gallery provider cache write · committed=$committed · rows=${snapshot.items.size} · ms=${android.os.SystemClock.elapsedRealtime()-savedAt}")
                         } else if (mode == AppMode.MUSIC) {
                             phoneCache.write(mode, accessKey, privacy, stamp, snapshot)
                         }

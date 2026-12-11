@@ -324,7 +324,7 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
     var admittedProof by remember(basis,source,foreground){mutableStateOf<GalleryStartupProof?>(null)}
     // Keep an admitted preview through the catalogue -> prepared-grid handoff.
     // The screen stops displaying it as soon as the canonical grid can draw.
-    var lastCommitted by remember(cache,source){mutableStateOf<Pair<GalleryStartupProof,GalleryBrowseInventory>?>(null)}
+    var lastCommitted by remember(cache,source,basis){mutableStateOf<Pair<GalleryStartupProof,GalleryBrowseInventory>?>(null)}
     // A provider revision retries a missed early read, but does not discard an
     // admitted frame or repeat the snapshot query on a routine refresh.
     LaunchedEffect(basis,source,foreground,complete,pictures.revision) {
@@ -367,7 +367,11 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
     }
     LaunchedEffect(basis,source,pictures.revision,inventory,complete,appComplete,scanning,foreground) {
         val expected=basis?:return@LaunchedEffect
-        if(!foreground||!complete||!appComplete||scanning)return@LaunchedEffect
+        if(!foreground||!complete||!appComplete||scanning) {
+            if(foreground)com.domenota.medialoader.core.logging.AppLog.verboseSampled("Library","gallery-startup-writer-wait",
+                "Gallery startup writer deferred · complete=$complete · appComplete=$appComplete · scanning=$scanning")
+            return@LaunchedEffect
+        }
         // Restore the 267 first-paint quiet period. Don't start speculative
         // maintenance while the viewer or another mode is active.
         delay(400L)
@@ -418,7 +422,7 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
             }
             if(!payload.complete) {
                 com.domenota.medialoader.core.logging.AppLog.i("Library",
-                    "Gallery startup cache write skipped · source=$source · reason=INCOMPLETE_PUBLIC_PAYLOAD")
+                    "Gallery startup cache write skipped · source=$source · reason=INCOMPLETE_PUBLIC_PAYLOAD · rows=${payload.rows.size} · expectedRows=${inventory.media.size} · albums=${payload.albums.size}")
                 return@coroutineScope
             }
             val proof=model.galleryStartupProof(expected,true)?:return@coroutineScope

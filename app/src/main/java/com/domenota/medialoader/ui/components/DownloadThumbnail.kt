@@ -212,7 +212,7 @@ fun DownloadThumbnail(
                 kotlinx.coroutines.delay(180L)
                 val refined = if (gallerySquare) prepareFrameThumbnail(context, savedUri, kind, requestedSide, galleryVersion, true)
                     else prepareDownloadThumbnail(context, savedUri, kind, previewUrl, requestedSide, galleryVersion,
-                        publishFallback = { if (local == null && current()) local = it })
+                        publishFallback = { if (local == null && quickBitmap == null && current()) local = it })
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 if (refined != null && current()) local = refined
             }

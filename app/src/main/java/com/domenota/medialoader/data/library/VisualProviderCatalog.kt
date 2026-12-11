@@ -40,21 +40,26 @@ internal class VisualProviderCatalog(context: Context) {
         access: String, privacy: String, stamp: PhoneStoreStamp, forReconciliation: Boolean,
         addresses: Set<String>? = null,
     ): CachedPhoneLibrary? = withContext(Dispatchers.IO) {
-            val version = stamp.versions ?: return@withContext null
-            val generation = stamp.generation ?: return@withContext null
+            fun miss(reason:String):CachedPhoneLibrary? {
+                com.domenota.medialoader.core.logging.AppLog.verboseSampled("Library","gallery-provider-read:$reason",
+                    "Gallery provider SQL read · result=$reason · reconcile=$forReconciliation · addressed=${addresses!=null}")
+                return null
+            }
+            val version = stamp.versions ?: return@withContext miss("VERSION_UNAVAILABLE")
+            val generation = stamp.generation ?: return@withContext miss("GENERATION_UNAVAILABLE")
             GalleryStartupCatalog.databaseMutex.withLock {
-                if (!file.isFile) return@withLock null
+                if (!file.isFile) return@withLock miss("FILE_MISSING")
                 try {
                     SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
                         val (total, storedGeneration) = db.rawQuery(
                             "SELECT total, generation FROM visual_provider_stamp WHERE slot=1 AND access=? AND privacy=? AND version=?",
                             arrayOf(access, privacy, version)
                         ).use { cursor ->
-                            if (!cursor.moveToFirst()) return@withLock null
+                            if (!cursor.moveToFirst()) return@withLock miss("ACCESS_PRIVACY_OR_VERSION_MISMATCH")
                             cursor.getInt(0) to cursor.getString(1)
                         }
                         if (storedGeneration != generation &&
-                            !(forReconciliation && generationsAdvance(storedGeneration, generation))) return@withLock null
+                            !(forReconciliation && generationsAdvance(storedGeneration, generation))) return@withLock miss("GENERATION_MISMATCH")
                         require(total in 0..MAX_ROWS)
                         val rows = ArrayList<DownloadEntity>(minOf(total, addresses?.size ?: total))
                         val identities = HashMap<String, Set<String>>()
@@ -88,9 +93,9 @@ internal class VisualProviderCatalog(context: Context) {
                     throw e
                 } catch (_: SQLiteDatabaseCorruptException) {
                     SQLiteDatabase.deleteDatabase(file)
-                    null
-                } catch (_: Exception) {
-                    null
+                    miss("CORRUPT")
+                } catch (e: Exception) {
+                    miss("READ_ERROR_${e.javaClass.simpleName}")
                 }
             }
         }
