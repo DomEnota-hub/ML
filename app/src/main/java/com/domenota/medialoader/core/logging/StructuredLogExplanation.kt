@@ -150,6 +150,10 @@ internal object StructuredLogExplanation {
                 "Gallery startup cache ready" -> join("Восстановлен сохранённый каталог галереи",
                     f.label("source", mapOf("APP" to "Файлы приложения", "PHONE" to "Файлы телефона")),
                     metric("albums", "Альбомов"), metric("media", "Медиафайлов"), ms())
+                "Gallery admission deferred" -> join("Подготовка допуска галереи", f.label("reason", mapOf(
+                    "PRIVACY" to "Ожидается проверка приватности", "VISIBILITY" to "Ожидаются правила видимости",
+                    "VISUAL_LINKS" to "Ожидаются визуальные связи истории", "COLLISION_FACTS" to "Ожидаются факты межтиповых коллизий",
+                    "PROVIDER" to "Ожидается подтверждение каталога телефона")))
                 "Gallery stage" -> join("Этап подготовки галереи", f.label("stage", mapOf(
                     "FIRST_FRAME" to "Первый кадр", "PROVIDER_READ" to "Чтение постоянного каталога",
                     "PROVIDER_VALIDATE" to "Проверка актуальности каталога", "VISUAL_INDEX" to "Публикация визуальной модели",

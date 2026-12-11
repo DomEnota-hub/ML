@@ -22,6 +22,8 @@ class VisualCatalogQueriesTest {
         val row = ref("audio").let { it.copy(item = it.item.copy(mediaType = MediaType.AUDIO)) }
         val tags = row.copy(item = row.item.copy(originalName = "edited", sourceAudioTitle = "new title"))
         assertTrue(sameVisualCollisionFacts(listOf(row), listOf(tags)))
+        assertTrue(sameVisualHistoryIdentity(listOf(row.item), listOf(tags.item)))
+        assertFalse(sameVisualHistoryIdentity(listOf(row.item), listOf(tags.item.copy(sizeBytes = 999))))
         assertFalse(sameVisualCollisionFacts(listOf(row), listOf(tags.copy(aliases = row.aliases + "physical:new"))))
         assertFalse(sameVisualCollisionFacts(listOf(row), listOf(tags.copy(item = tags.item.copy(savedUri = "other")))))
         assertFalse(sameVisualCollisionFacts(listOf(row), null))

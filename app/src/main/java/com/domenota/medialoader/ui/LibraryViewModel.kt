@@ -1174,6 +1174,18 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
     }.combine(visualAudioCollisions) { input, audio -> input to audio }
     .combine(visibilityGuard) { input, visibility -> Triple(input.first, input.second, visibility) }
         .map { (input, audio, visibility) ->
+            if (com.domenota.medialoader.core.logging.AppLog.isDetailedPerformance()) {
+                val reason = when {
+                    input.privateKeys == null -> "PRIVACY"
+                    visibility == null || visibility.policy.unknownPending -> "VISIBILITY"
+                    input.app?.complete != true -> "VISUAL_LINKS"
+                    audio == null -> "COLLISION_FACTS"
+                    !input.gallery.loaded || !input.gallery.complete -> "PROVIDER"
+                    else -> null
+                }
+                if (reason != null) com.domenota.medialoader.core.logging.AppLog.verboseSampled(
+                    "Library", "gallery-admission:$reason", "Gallery admission deferred · reason=$reason")
+            }
             LibraryMaterializationRequest(Triple(input, audio, visibility), input.privateKeys,
                 input.recovering, visibility?.policy?.pendingFolder != null,
                 input.privateKeys != null && visibility != null && !visibility.policy.unknownPending && audio != null,
