@@ -312,7 +312,7 @@ internal fun GalleryModeScreen(
                 // While the admitted startup grid is still painting, prime
                 // matching canonical first-screen frames from memory/disk.
                 // No original decode, no stale token reuse, no wait on misses.
-                if(cached==null&&tab==0&&!detailOpen&&selection=="all"&&search.isBlank()&&startup?.valid()==true) {
+                if(cached==null&&tab==0&&!detailOpen&&selection=="all"&&search.isBlank()&&startup!=null&&startup.valid()) {
                     val started=android.os.SystemClock.elapsedRealtime()
                     val candidates=prepared.ordered.take(8).mapNotNull { row ->
                         val uri=row.savedUri?:return@mapNotNull null
