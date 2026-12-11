@@ -74,9 +74,10 @@ class GalleryArchiveDisplayTest {
         assertEquals(2, queries.display.items.size)
         compose.runOnIdle { records.value = restored }
         compose.waitForIdle()
-        println("ARCHIVE_TEST restored=${records.value.size} current=${current.get()} frames=$frames")
+        println("ARCHIVE_TEST restored=${records.value.size} frames=$frames")
         compose.waitUntil(10_000) { current.get()?.display?.items?.size == 2 }
         compose.runOnIdle { privacy.value = setOf("new-private-epoch") }
+        compose.waitForIdle()
         compose.waitUntil(10_000) { current.get()?.access == null }
         assertTrue(frames.isNotEmpty())
         assertTrue(frames.filter { it.first }.all { archived.key !in it.third })
