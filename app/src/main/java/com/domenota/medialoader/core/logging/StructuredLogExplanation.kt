@@ -146,7 +146,7 @@ internal object StructuredLogExplanation {
                     f.label("reason", mapOf("READY" to "Разрешено", "REVOKED" to "Доступ изменился",
                         "SCOPE" to "Другой раздел", "SEARCH" to "Поиск", "MODE" to "Другой режим",
                         "EXCLUSION_CHANGED" to "Изменились исключения из Медиа",
-                        "ERROR" to "Ошибка каталога", "SORT_OR_ALBUM" to "Другой альбом или сортировка"))),
+                        "ERROR" to "Ошибка каталога", "SORT_OR_ALBUM" to "Другой альбом или сортировка")))
                 "Gallery startup cache miss" -> join("Сохранённый каталог галереи не принят", f.label("reason", startupReasons), ms())
                 "Gallery startup cache write skipped" -> join("Сохранение каталога галереи пропущено", f.label("reason", startupReasons))
                 "Gallery startup cache write" -> join("Результат сохранения каталога галереи",
