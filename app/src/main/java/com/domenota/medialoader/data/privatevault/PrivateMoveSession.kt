@@ -53,7 +53,8 @@ class PrivateMoveSession(private val scope: CoroutineScope,
                         enter(PrivateMovePhase.WAITING)
                         try {
                             move(id, ::enter)
-                            mutableProgress.update { it.copy(processed = it.processed + 1, currentCompleted = true) }
+                            mutableProgress.update { it.copy(processed = it.processed + 1, currentCompleted = true,
+                                lastCompletedFile = it.current) }
                         } catch (cancelled: CancellationException) {
                             privateDiagnosticSession.technical(operation,"CANCELLED","id=$id phase=$phase",cancelled)
                             throw cancelled

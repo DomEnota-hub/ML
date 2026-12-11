@@ -1006,8 +1006,8 @@ fun MediaLoaderApp(
             privateNavigation = false
         }
     }
-    if (privateMoveBusy && currentRoute != PRIVATE_ROUTE)
-        com.domenota.medialoader.ui.components.PrivateMoveProgressDialog(viewModel.privateMoveProgress)
+    if (currentRoute != PRIVATE_ROUTE)
+        com.domenota.medialoader.ui.components.PrivateMoveProgressDialog(viewModel.privateMoveProgress, privateMoveBusy)
     val catalogFolders by viewModel.catalogFolders.collectAsStateWithLifecycle()
     val catalogAssignments by viewModel.catalogAssignments.collectAsStateWithLifecycle()
     val catalogAssignmentProjection = com.domenota.medialoader.ui.components.backgroundLibraryProjection(

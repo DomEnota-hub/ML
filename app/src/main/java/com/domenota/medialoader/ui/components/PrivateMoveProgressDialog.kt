@@ -28,11 +28,35 @@ import kotlinx.coroutines.flow.StateFlow
 
 /** A modal input shield exists immediately; only its visible progress waits. */
 @Composable
-internal fun PrivateMoveProgressDialog(progress: StateFlow<PrivateMoveProgress>) {
-    val status by progress.collectAsStateWithLifecycle()
+internal fun PrivateMoveProgressDialog(progress: StateFlow<PrivateMoveProgress>, busy: Boolean) {
+    val observed by progress.collectAsStateWithLifecycle()
+    // The session publishes its final progress before releasing busy. Use that
+    // snapshot at completion even if lifecycle-aware collection has not caught up.
+    val status = if (busy) observed else progress.value
     var visible by remember(status.run) { mutableStateOf(false) }
     var details by remember(status.run) { mutableStateOf(false) }
-    LaunchedEffect(status.run) { delay(300); visible = true }
+    var confirmedFile by remember(status.run) { mutableIntStateOf(0) }
+    val holdFinal = !busy && details && status.currentCompleted &&
+        status.total > 0 && status.processed == status.total
+    LaunchedEffect(status.run, busy, holdFinal) {
+        if (busy) {
+            delay(300)
+            visible = true
+        } else {
+            // Only keep an already-visible expanded success checklist briefly.
+            // Fast transfers must still finish without flashing a dialog.
+            if (visible && holdFinal) delay(650)
+            visible = false
+        }
+    }
+    LaunchedEffect(status.run, status.lastCompletedFile, visible) {
+        confirmedFile = if (visible) status.lastCompletedFile else 0
+        if (confirmedFile > 0) {
+            delay(650)
+            confirmedFile = 0
+        }
+    }
+    if (!busy && !(visible && holdFinal)) return
     val showProgress = visible && status.total > 0 && (status.processed < status.total || status.currentCompleted)
     DisposableEffect(Unit) {
         AppLog.d("Navigation", "PRIVATE_MOVE_SHIELD mounted=true")
@@ -67,11 +91,19 @@ internal fun PrivateMoveProgressDialog(progress: StateFlow<PrivateMoveProgress>)
                     Icon(if (details) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown, null)
                 }
                 if (details) {
-                    val copied = status.currentCompleted || status.phase.ordinal >= PrivateMovePhase.VERIFY.ordinal
-                    val verified = status.currentCompleted || status.phase.ordinal >= PrivateMovePhase.PRIVACY.ordinal
+                    // A StateFlow collector may skip the short currentCompleted
+                    // emission between files. Display the durable success receipt,
+                    // explicitly naming its file instead of marking the next one.
+                    val previousConfirmed = !status.currentCompleted &&
+                        confirmedFile > 0 && confirmedFile < status.current
+                    if (previousConfirmed) Text("Файл $confirmedFile из ${status.total} · перенесён",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    val completed = status.currentCompleted || previousConfirmed
+                    val copied = completed || status.phase.ordinal >= PrivateMovePhase.VERIFY.ordinal
+                    val verified = completed || status.phase.ordinal >= PrivateMovePhase.PRIVACY.ordinal
                     PrivateMoveStep("Копия файла сохранена", copied)
                     PrivateMoveStep("Проверяем целостность копии", verified)
-                    PrivateMoveStep("Удаление из общего доступа", status.currentCompleted)
+                    PrivateMoveStep("Удаление из общего доступа", completed)
                 }
             }
         }

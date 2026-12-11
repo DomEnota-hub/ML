@@ -7,6 +7,8 @@ data class PrivateMoveProgress(
     val current: Int = 0, val phase: PrivateMovePhase = PrivateMovePhase.WAITING,
     /** True only after the current move returns successfully, including public source cleanup. */
     val currentCompleted: Boolean = false,
+    /** Last successfully completed file number; survives conflation and the next file's start. */
+    val lastCompletedFile: Int = 0,
 )
 
 data class PrivateMoveMetrics(val total: Int, val processed: Int, val failed: Int, val phaseMillis: Map<PrivateMovePhase, Long>)
