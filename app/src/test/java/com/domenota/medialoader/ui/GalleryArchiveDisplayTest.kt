@@ -1,10 +1,7 @@
 package com.domenota.medialoader.ui
 
 import android.os.Environment
-import android.os.Process
-import android.os.storage.StorageManager
-import org.robolectric.Shadows.shadowOf
-import org.robolectric.shadows.StorageVolumeBuilder
+import org.robolectric.shadows.ShadowEnvironment
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
@@ -28,10 +25,20 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.*
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [34], shadows = [GalleryArchiveDisplayTest.NoAllFilesEnvironment::class])
 @LooperMode(LooperMode.Mode.PAUSED)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class GalleryArchiveDisplayTest {
+    // Android 34 calls an unmodelled StorageManager overload in Robolectric 4.14.
+    // Model the ordinary denied all-files permission; production access guards run unchanged.
+    @Implements(Environment::class)
+    class NoAllFilesEnvironment : ShadowEnvironment() {
+        companion object {
+            @JvmStatic @Implementation(minSdk = 30)
+            fun isExternalStorageManager(): Boolean = false
+        }
+    }
+
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test fun asynchronousArchiveDisplayNeverPublishesArchivedRowsAndRevokesOnPrivacyChange() {
@@ -41,11 +48,6 @@ class GalleryArchiveDisplayTest {
         val archived = ref("1")
         val ordinary = ref("2")
         val context = RuntimeEnvironment.getApplication()
-        val storage = context.getSystemService(StorageManager::class.java)
-        shadowOf(storage).resetStorageVolumeList()
-        shadowOf(storage).addStorageVolume(StorageVolumeBuilder("primary", context.cacheDir,
-            "Synthetic", Process.myUserHandle(), Environment.MEDIA_MOUNTED)
-            .setIsPrimary(true).setIsEmulated(true).build())
         val store = SimpleArchiveStore(context)
         val records = mutableStateOf(runBlocking { store.archive(listOf(archived.item), ArchiveEntrySource.GALLERY) })
         val session = SimpleArchiveSession(store, records)
