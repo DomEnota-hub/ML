@@ -14,8 +14,7 @@ internal data class GalleryVisualState(
 
 @Composable
 internal fun rememberGalleryVisualState(queries: VisualCatalogQueries, visibilityGuard: FolderVisibilityLibraryGuard?,
-    libraryPrivateKeys: Set<String>?, phoneGallery: PhoneLibraryState, archiveSession: SimpleArchiveSession,
-    publicProjectionGuard: Set<String>?): GalleryVisualState {
+    libraryPrivateKeys: Set<String>?, phoneGallery: PhoneLibraryState, archiveSession: SimpleArchiveSession): GalleryVisualState {
     val visualCatalog = queries.index
     val simpleArchiveLoaded = archiveSession.loaded
     val archivedRecords = archiveSession.records
@@ -36,8 +35,18 @@ internal fun rememberGalleryVisualState(queries: VisualCatalogQueries, visibilit
         }
     }
     val visualAccess = visibilityGuard.takeIf { guardedVisualRefs != null && simpleArchiveLoaded }
-    val visualGuard = remember(libraryPrivateKeys, visualAccess, publicProjectionGuard) {
-        publicProjectionGuard?.takeIf { visualAccess != null }
+    val visualGuard = remember(libraryPrivateKeys, visualAccess, archivedRecords, guardedVisualRefs) {
+        libraryPrivateKeys?.takeIf { visualAccess != null }?.let { privacy ->
+            buildSet {
+                addAll(privacy)
+                addAll(requireNotNull(visualAccess).blockedKeys())
+                guardedVisualRefs.orEmpty().filter { archiveSession.isArchived(it.item) }.forEach { ref ->
+                    add(ref.key)
+                    addAll(ref.aliases)
+                    ref.item.savedUri?.let { add("uri:$it") }
+                }
+            }
+        }
     }
     val visualFolderRefs = if (visualAccess != null && visualCatalog.visibility == visibilityGuard &&
         visualCatalog.privacyKeys == libraryPrivateKeys && visualCatalog.galleryAccessEpoch == phoneGallery.accessEpoch &&

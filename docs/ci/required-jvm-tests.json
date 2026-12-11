@@ -11817,5 +11817,29 @@
   "com.domenota.medialoader.ui.VisualCatalogQueriesTest#hiddenVisualCandidatesKeepMixedPrecedenceForEveryQualification": {
     "skipped": false,
     "failed": false
+  },
+  "com.domenota.medialoader.data.library.VisualAppLinkCatalogTest#persistedLinksRequireExactHistoryAndPrivacyAndRetainCandidateGeneration": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.library.VisualAppLinkCatalogTest#interruptedReplacementRollsBackAndExplicitClearRevokesLinks": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.library.VisualAppLinkCatalogTest#blockedLinksAndAmbiguousSameAddressAreNeverReused": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.VisualCatalogQueriesTest#audioTagsCannotRestartVisualCollisionChecksButChangedAliasesMust": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.VisualCatalogQueriesTest#mixedConsumerAcceptsOnlyMatchingVisualHistoryAndPermissionGeneration": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.GalleryColdStartModelTest#fullCatalogMatchesLegacyWithTwelveThousandRowsAndOneThousandHistoryLinks": {
+    "skipped": false,
+    "failed": false
   }
 }
