@@ -149,7 +149,7 @@ internal object StructuredLogExplanation {
                     metric("albums", "Альбомов"), metric("media", "Медиафайлов"))
                 "Gallery startup thumbnails" -> join("Подготовка быстрых миниатюр",
                     metric("candidates", "Кандидатов"), metric("attempted", "Проверено и запрошено"),
-                    metric("ready", "Готово"), f.bool("completed", "Проход завершён", "Лимит времени")),
+                    metric("ready", "Готово"), f.bool("completed", "Проход завершён", "Лимит времени"))
                 "Gallery startup proof miss" -> join("Не подтверждена актуальность быстрого каталога",
                     f.bool("write", "При сохранении", "При чтении"), f.label("reason", startupReasons), ms())
                 "Gallery startup cache ready" -> join("Восстановлен сохранённый каталог галереи",
