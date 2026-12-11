@@ -16,6 +16,7 @@ import com.domenota.medialoader.ui.screens.gallery.GalleryBrowseInventory
 import com.domenota.medialoader.ui.components.prepareGalleryQuickThumbnail
 import com.domenota.medialoader.ui.model.toUi
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -336,13 +337,17 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
         display=null
         admittedProof=null
         val started=android.os.SystemClock.elapsedRealtime()
-        val proof=model.galleryStartupProof(expected,false)?:return@LaunchedEffect
         fun valid()=latestBasis==expected&&latestSource==source&&
             latestForeground&&model.galleryStartupStillAllowed(expected)
-        val excluded=withContext(Dispatchers.IO) {
-            com.domenota.medialoader.ui.screens.gallery.GalleryAlbumSettingsStore(context)
-                .load(source.name).excludedFromMedia
-        }
+        val prepared=coroutineScope {
+            val settings=async(Dispatchers.IO) {
+                com.domenota.medialoader.ui.screens.gallery.GalleryAlbumSettingsStore(context)
+                    .load(source.name).excludedFromMedia
+            }
+            val proof=model.galleryStartupProof(expected,false)
+            if(proof==null) { settings.cancel(); null } else proof to settings.await()
+        }?:return@LaunchedEffect
+        val (proof,excluded)=prepared
         val snapshot=cache.read(source,proof.fence,excluded,::valid)
         if(snapshot==null) {
             com.domenota.medialoader.core.logging.AppLog.i("Library",
@@ -425,13 +430,25 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
                     "Gallery startup cache write skipped · source=$source · reason=INCOMPLETE_PUBLIC_PAYLOAD · rows=${payload.rows.size} · expectedRows=${inventory.media.size} · albums=${payload.albums.size}")
                 return@coroutineScope
             }
-            val proof=model.galleryStartupProof(expected,true)?:return@coroutineScope
-            if(valid()&&model.galleryStartupProofCurrent(expected,proof,writing=true)) {
-                val writeStarted=android.os.SystemClock.elapsedRealtime()
-                val written=cache.write(source,proof.fence,payload.rows,payload.albums,::valid)
-                if(written&&valid())lastCommitted=proof to inventory
-                com.domenota.medialoader.core.logging.AppLog.i("Library",
-                    "Gallery startup cache write · source=$source · committed=$written · albums=${payload.albums.size} · media=${payload.rows.size} · ms=${android.os.SystemClock.elapsedRealtime()-writeStarted}")
+            // A MediaStore generation can settle after the canonical screen
+            // becomes ready. Retry only while the identical public inventory
+            // and every existing guard remain current; never certify stale rows.
+            for(attempt in 1..3) {
+                if(!valid())break
+                val proof=model.galleryStartupProof(expected,true)
+                if(proof!=null&&valid()&&model.galleryStartupProofCurrent(expected,proof,writing=true)) {
+                    val writeStarted=android.os.SystemClock.elapsedRealtime()
+                    val written=cache.write(source,proof.fence,payload.rows,payload.albums,::valid)
+                    if(written&&valid())lastCommitted=proof to inventory
+                    com.domenota.medialoader.core.logging.AppLog.i("Library",
+                        "Gallery startup cache write · source=$source · committed=$written · albums=${payload.albums.size} · media=${payload.rows.size} · ms=${android.os.SystemClock.elapsedRealtime()-writeStarted} · attempt=$attempt")
+                    if(written)break
+                }
+                if(attempt<3&&valid()) {
+                    com.domenota.medialoader.core.logging.AppLog.verboseSampled("Library","gallery-startup-write-retry",
+                        "Gallery startup cache retry · source=$source · attempt=${attempt+1}")
+                    delay(attempt*350L)
+                }
             }
         }
     }

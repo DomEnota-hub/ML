@@ -229,6 +229,7 @@ fun MediaLoaderApp(
     currentPlayerRequest: Int = 0,
     onCurrentPlayerRequestConsumed: (Int) -> Unit = {},
     viewModel: MediaLoaderViewModel = viewModel(),
+    initialLibrarySettings: com.domenota.medialoader.data.library.LibraryLaunchSettings? = null,
 ) {
     val downloads by viewModel.downloads.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -280,7 +281,7 @@ fun MediaLoaderApp(
         onDispose { libraryModel.holdAutomaticMediaIndexing(false) }
     }
     val libraryPreferences = remember(context) { LibraryPreferences(context) }
-    var appMode by rememberSaveable { mutableStateOf(shortcutMode ?: libraryPreferences.mode) }
+    var appMode by rememberSaveable { mutableStateOf(shortcutMode ?: initialLibrarySettings?.mode ?: libraryPreferences.mode) }
     val collectionsObserved = collectionViewerActive || HomeOrganizationPolicy.observeCollections(currentRoute, appMode, showHomeOrganization)
     val collectionsFlow = remember(organization, collectionsObserved) {
         if (collectionsObserved) organization.collections else kotlinx.coroutines.flow.flowOf(emptyList())
@@ -304,8 +305,8 @@ fun MediaLoaderApp(
     var musicTopRequest by rememberSaveable { mutableIntStateOf(0) }
     var musicDetailOpen by remember { mutableStateOf(false) }
     var libraryPreviewJob by remember { mutableStateOf<Job?>(null) }
-    var gallerySource by rememberSaveable { mutableStateOf(libraryPreferences.source(AppMode.GALLERY)) }
-    var musicLibrarySource by rememberSaveable { mutableStateOf(libraryPreferences.source(AppMode.MUSIC)) }
+    var gallerySource by rememberSaveable { mutableStateOf(initialLibrarySettings?.gallery ?: libraryPreferences.source(AppMode.GALLERY)) }
+    var musicLibrarySource by rememberSaveable { mutableStateOf(initialLibrarySettings?.music ?: libraryPreferences.source(AppMode.MUSIC)) }
     val librarySource = if (appMode == AppMode.GALLERY) gallerySource else musicLibrarySource
     // Each module keeps its own search visibility (and the SaveableStateHolder
     // keeps query, filter, tab-local position) while the other mode is open.

@@ -8,6 +8,7 @@ import androidx.core.view.doOnPreDraw
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -63,6 +64,14 @@ class MainActivity : ComponentActivity() {
         AppLog.d("App","ACTIVITY_CREATE restored=${savedInstanceState!=null} effectiveTheme=${if(com.domenota.medialoader.ui.theme.appThemeIsDark(this))"dark" else "light"}")
         com.domenota.medialoader.core.logging.PerformanceLog.begin("activity_create")
         super.onCreate(savedInstanceState)
+        // Start loading the saved library selection off main while the rest of
+        // the Activity is initialized. Never paint a guessed mode or source.
+        val launchSettings = lifecycleScope.async(Dispatchers.IO) {
+            val started=android.os.SystemClock.elapsedRealtime()
+            com.domenota.medialoader.data.library.LibraryPreferences(applicationContext).launchSettings().also {
+                AppLog.i("App","Library launch settings · result=READY · ms=${android.os.SystemClock.elapsedRealtime()-started}")
+            }
+        }
         // Deny at startup; the public-frame policy grants Recents only after a safe rendered frame.
         if(android.os.Build.VERSION.SDK_INT>=33)setRecentsScreenshotEnabled(false)
         currentPlayerRequests=com.domenota.medialoader.data.playback.CurrentPlayerRequestState.restore(savedInstanceState)
@@ -96,10 +105,14 @@ class MainActivity : ComponentActivity() {
                 sharedTextGeneration++
             }
         }
+        lifecycleScope.launch {
+        val initialLibrarySettings=launchSettings.await()
+        if(isFinishing||isDestroyed)return@launch
         setContent {
             com.domenota.medialoader.ui.model.FileNameDisplayProvider {
                 MediaLoaderTheme {
                     MediaLoaderApp(
+                        initialLibrarySettings = initialLibrarySettings,
                         floatingVideoRequest = floatingVideoRequest,
                         onFloatingVideoRequestConsumed = { token -> if (floatingVideoRequest == token) floatingVideoRequest = null },
                         currentPlayerRequest = currentPlayerRequests.pending,
@@ -123,6 +136,7 @@ class MainActivity : ComponentActivity() {
                 runCatching { AudioWaveformPrecompute.schedule(applicationContext) }
                     .onFailure { AppLog.w("AudioWaveform", "Background scan deferred: ${it.javaClass.simpleName}") }
             }
+        }
         }
     }
 
