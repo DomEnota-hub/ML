@@ -17,8 +17,10 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /** A rebuildable, app-private presentation database, not an access certificate.
- * The current privacy/visibility, catalog and exact MediaStore stamp must be
- * verified by the caller before a snapshot can be displayed. No migration of
+ * Current privacy/visibility and database identity must be verified by the
+ * caller. Ordinary generation changes may leave last-known counts while the
+ * canonical gallery refreshes; a visible frame still needs addressed proof.
+ * No migration of
  * download history; a broken cache simply falls back to the canonical gallery.
  */
 internal data class StartupMedia(
@@ -147,11 +149,31 @@ internal class GalleryStartupCatalog(context:Context) {
             getString(offset+9),getString(offset+10)).also { require(it.type!=MediaType.AUDIO) }
     }
 
+    // Exclusions here are presentation settings, not storage restrictions.
+    // Only the aggregate All Files grid is filtered; explicit album, video
+    // and favorites views keep their normal canonical semantics.
+    private fun allMediaFilter(excluded:Set<String>,prefix:String):Pair<String,Array<String>> {
+        val folders=excluded.filter{it.startsWith("folder:")}.map{it.removePrefix("folder:")}.sorted()
+        val buckets=excluded.filter{it.startsWith("device:")}.map{it.removePrefix("device:")}.sorted()
+        val args=ArrayList<String>()
+        val clause=buildString {
+            fun exclude(column:String,values:List<String>) {
+                if(values.isEmpty())return
+                append(" AND (").append(prefix).append(column).append(" IS NULL OR ")
+                    .append(prefix).append(column).append(" NOT IN (")
+                    .append(values.joinToString(","){"?"}).append("))")
+                args.addAll(values)
+            }
+            exclude("folder",folders);exclude("bucket",buckets)
+        }
+        return clause to args.toTypedArray()
+    }
+
     /** Small startup read: all album summaries, their cover addresses and two
      * bounded first pages. Never materialize the complete 12k-row database in RAM.
      * Each cover address still needs fresh physical verification before decoding.
      */
-    suspend fun read(source:LibrarySource,fence:String,valid:()->Boolean):StartupGallery?=withContext(Dispatchers.IO){
+    suspend fun read(source:LibrarySource,fence:String,excludedFromMedia:Set<String> = emptySet(),valid:()->Boolean):StartupGallery?=withContext(Dispatchers.IO){
         databaseMutex.withLock {
             if(!file.isFile||fence.isBlank()||!valid())return@withLock null
             try {
@@ -178,13 +200,15 @@ internal class GalleryStartupCatalog(context:Context) {
                         db.rawQuery("SELECT $columns FROM media m WHERE m.source=? $where ORDER BY $order LIMIT $limit",arrayOf(name,*args)).use {
                             buildList { while(it.moveToNext()) add(requireNotNull(it.media())) }
                         }
-                    fun count(where:String):Int=db.rawQuery("SELECT COUNT(*) FROM media WHERE source=? $where",arrayOf(name)).use{it.moveToFirst();it.getInt(0)}
+                    fun count(where:String,args:Array<String> = emptyArray()):Int=
+                        db.rawQuery("SELECT COUNT(*) FROM media m WHERE m.source=? $where",arrayOf(name,*args)).use{it.moveToFirst();it.getInt(0)}
+                    val (allClause,allArgs)=allMediaFilter(excludedFromMedia,"m.")
                     val camera=albums.firstOrNull{isCameraAlbum(it.album.key,it.album.name)}?.album?.key
-                    val snapshot=StartupGallery(albums,total,count("AND kind='VIDEO'"),count("AND favorite=1"),
-                        page("",emptyArray(),1,"m.created DESC,m.pos").firstOrNull(),
+                    val snapshot=StartupGallery(albums,if(allArgs.isEmpty())total else count(allClause,allArgs),count("AND kind='VIDEO'"),count("AND favorite=1"),
+                        page(allClause,allArgs,1,"m.created DESC,m.pos").firstOrNull(),
                         page("AND m.kind='VIDEO'",emptyArray(),1,"m.created DESC,m.pos").firstOrNull(),
                         page("AND m.favorite=1",emptyArray(),1,"m.created DESC,m.pos").firstOrNull(),
-                        page("",emptyArray(),PAGE),
+                        page(allClause,allArgs,PAGE),
                         camera,camera?.let{page("AND m.bucket=?",arrayOf(it.removePrefix("device:")),PAGE)}.orEmpty())
                     snapshot.takeIf{valid()}
                 }
@@ -199,11 +223,11 @@ internal class GalleryStartupCatalog(context:Context) {
     /** Read one bounded page under the same committed generation as the album
      * summaries. Arbitrary SQL is never supplied by a caller. */
     suspend fun readPage(source:LibrarySource,fence:String,selection:String,offset:Int,
-        valid:()->Boolean):List<StartupMedia>?=withContext(Dispatchers.IO){
+        excludedFromMedia:Set<String> = emptySet(),valid:()->Boolean):List<StartupMedia>?=withContext(Dispatchers.IO){
         databaseMutex.withLock {
             if(!file.isFile || fence.isBlank() || offset !in 0..MAX_ROWS || !valid())return@withLock null
             val (clause,args)=when {
-                selection=="all" -> "" to emptyArray<String>()
+                selection=="all" -> allMediaFilter(excludedFromMedia,"")
                 selection=="videos" -> "AND kind='VIDEO'" to emptyArray()
                 selection=="favorites" -> "AND favorite=1" to emptyArray()
                 selection.startsWith("device:") && selection.length>7 -> "AND bucket=?" to arrayOf(selection.removePrefix("device:"))

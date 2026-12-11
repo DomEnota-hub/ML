@@ -32,7 +32,10 @@ class GalleryStartupPreviewTest {
         val snapshot=StartupGallery(listOf(StartupAlbumView(StartupAlbum("device:camera","Камера","Телефон",77,"a"),row)),
             123,4,0,row,null,null,listOf(row),"device:camera",listOf(row))
         val allowed=mutableStateOf(true)
-        val preview=GalleryStartupDisplay(snapshot,{allowed.value},{false})
+        val excluded=setOf("device:other")
+        assertTrue(GalleryAlbumSettingsStore(compose.activity).save(LibrarySource.PHONE.name,
+            GalleryAlbumSettings(excludedFromMedia=excluded)))
+        val preview=GalleryStartupDisplay(snapshot,{allowed.value},{false},excludedFromMedia=excluded)
         var opened=0
         compose.setContent{MaterialTheme{
             GalleryModeScreen(emptyList(),LibrarySource.PHONE,true,null,emptyList(),emptyList(),

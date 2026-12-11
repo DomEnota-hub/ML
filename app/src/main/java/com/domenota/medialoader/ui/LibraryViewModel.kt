@@ -596,7 +596,8 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
 
     /** This fence is independent of the canonical visual index. It does not
      * authorize actions; only the exact previously committed public snapshot
-     * may paint while that index is rebuilt. */
+     * may paint while that index is rebuilt. Ordinary generation changes
+     * refresh its counts rather than revoking its public scope. */
     internal fun galleryStartupStillAllowed(basis: GalleryStartupBasis): Boolean {
         val context=getApplication<Application>()
         return galleryStartupEligible(basis.visibility) && basis.privacy==privateKeys.value && basis.visibility==visibilityGuard.value &&
@@ -682,7 +683,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                     HistoricalRecoverySignals.hasPendingJournal(context) ||
                     !basis.privacy.containsAll(DuplicatePrivacyGuard.currentBlockedKeys()))return@withContext miss("ACCESS_OR_PRIVACY")
                 val stamp=phone.storeStamp()
-                if(stamp.versions==null||stamp.generation==null)return@withContext miss("STORE_STAMP_UNAVAILABLE")
+                if(stamp.versions==null||(writing&&stamp.generation==null))return@withContext miss("STORE_STAMP_UNAVAILABLE")
                 if(writing&&!galleryStartupVerifiedWrite(basis,stamp))return@withContext miss("CANONICAL_GENERATION_UNVERIFIED")
                 // Read durable metadata, not the initial empty Flow emissions.
                 val rows=mediaRepository.downloads.first().filter {
@@ -696,7 +697,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                     com.domenota.medialoader.data.archive.SimpleArchiveStore(context).refresh()!=basis.archive)
                     return@withContext miss("DURABLE_METADATA_CHANGED")
                 val tag=galleryStartupFence(stamp,basis)
-                if(phone.storeStamp()!=stamp || !galleryStartupStillAllowed(basis) ||
+                if(!galleryStartupStampCompatible(stamp,phone.storeStamp(),writing) || !galleryStartupStillAllowed(basis) ||
                     (writing&&!galleryStartupVerifiedWrite(basis,stamp)))miss("PROOF_CHANGED")
                 else GalleryStartupProof(tag,stamp)
             }catch(e:CancellationException){throw e}
@@ -716,8 +717,9 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
             current.galleryRevision==pictures.revision&&current.galleryAccessEpoch==basis.epoch
     }
 
-    internal suspend fun galleryStartupProofCurrent(basis:GalleryStartupBasis,proof:GalleryStartupProof):Boolean =
-        galleryStartupStillAllowed(basis)&&phone.storeStamp()==proof.stamp&&galleryStartupStillAllowed(basis)
+    internal suspend fun galleryStartupProofCurrent(basis:GalleryStartupBasis,proof:GalleryStartupProof,
+        writing:Boolean=false):Boolean = galleryStartupStillAllowed(basis)&&
+        galleryStartupStampCompatible(proof.stamp,phone.storeStamp(),writing)&&galleryStartupStillAllowed(basis)
 
     /** Fresh addressed public proof. No persisted preview can exempt a hidden
      * folder, retired alias or Archive entry. Independent from a cache write. */
@@ -739,10 +741,6 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                     (archived.fileSizeBytes==null||media.size==null||archived.fileSizeBytes==media.size)
             }&&galleryStartupStillAllowed(basis)
     }
-
-    internal suspend fun galleryStartupVerifyMedia(basis:GalleryStartupBasis,proof:GalleryStartupProof,
-        media:StartupMedia):Boolean =
-        galleryStartupVerifyPublicMedia(basis,media)&&galleryStartupProofCurrent(basis,proof)
 
     val privateKeys = mediaRepository.privateMediaIds
         .mapLatest<Set<String>, Set<String>?> { it }

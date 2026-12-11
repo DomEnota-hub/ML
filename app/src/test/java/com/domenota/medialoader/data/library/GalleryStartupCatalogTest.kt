@@ -17,7 +17,7 @@ class GalleryStartupCatalogTest {
     private fun row(i:Int,bucket:String="camera")=StartupMedia("r$i","content://media/external/images/media/$i",
         "photo$i.jpg",MediaType.PHOTO,100L+i,i.toLong(),null,bucket,i==2,"gallery-v1:$i","file-stat:$i")
     @Test fun exactGenerationRestoresCountsAndBoundedPagesAcrossInstances()=runBlocking {
-        val rows=(1..48).map{row(it,if(it<=40)"camera" else "other")}
+        val rows=(1..48).map{row(it,if(it<=40)"camera" else "other").copy(folder=if(it==1)"manual" else null)}
         val albums=listOf(StartupAlbum("device:other","Other","Телефон",8,"r41"),
             StartupAlbum("device:camera","Камера","Телефон",40,"r1"))
         assertTrue(GalleryStartupCatalog(context).write(LibrarySource.PHONE,"stamp",rows,albums){true})
@@ -46,6 +46,20 @@ class GalleryStartupCatalogTest {
         assertEquals(2,cache.read(LibrarySource.APP,"app-stamp"){true}?.total)
         assertEquals(appRows,cache.readPage(LibrarySource.APP,"app-stamp","all",0){true})
         assertEquals(48,cache.read(LibrarySource.PHONE,"stamp"){true}?.total)
+        val excluded=setOf("folder:manual","device:other")
+        val filtered=requireNotNull(cache.read(LibrarySource.PHONE,"stamp",excluded){true})
+        val visible=rows.subList(1,40)
+        assertEquals(39,filtered.total)
+        assertEquals("r40",filtered.allCover?.id)
+        assertEquals(visible.take(36),filtered.first)
+        assertEquals(visible.drop(36),cache.readPage(LibrarySource.PHONE,"stamp","all",36,excluded){true})
+        assertEquals(rows.take(36),filtered.cameraFirst)
+        assertEquals(40,filtered.albums.single{it.album.key=="device:camera"}.album.count)
+        assertEquals(rows.drop(40),cache.readPage(LibrarySource.PHONE,"stamp","device:other",0,excluded){true})
+        assertEquals(listOf(rows[1]),cache.readPage(LibrarySource.PHONE,"stamp","favorites",0,excluded){true})
+        val overlap=cache.read(LibrarySource.PHONE,"stamp",setOf("folder:manual","device:camera")){true}
+        assertEquals(8,overlap?.total)
+        assertEquals(rows.drop(40),overlap?.first)
         assertNull(cache.read(LibrarySource.PHONE,"app-stamp"){true})
         assertNull(cache.read(LibrarySource.APP,"app-stamp"){false})
         val warmup = com.domenota.medialoader.ui.startupThumbnailCandidates(rows, albums)

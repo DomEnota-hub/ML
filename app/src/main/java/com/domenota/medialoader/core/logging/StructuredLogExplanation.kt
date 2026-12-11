@@ -142,6 +142,11 @@ internal object StructuredLogExplanation {
                 "Phone scan skipped" -> join("Повторное сканирование пропущено", mode(), f.label("reason", scanReasons), if (f["stamp"] == "unchanged") "Отметка изменений прежняя" else null)
                 "Phone scan cancelled" -> join("Сканирование файлов отменено", mode(), f.label("reason", scanReasons))
                 "Gallery startup cache deferred" -> join("Быстрая загрузка галереи отложена", f.label("reason", startupReasons))
+                "Gallery startup presentation" -> join("Отображение сохранённой галереи",
+                    f.label("reason", mapOf("READY" to "Разрешено", "REVOKED" to "Доступ изменился",
+                        "SCOPE" to "Другой раздел", "SEARCH" to "Поиск", "MODE" to "Другой режим",
+                        "EXCLUSION_CHANGED" to "Изменились исключения из Медиа",
+                        "ERROR" to "Ошибка каталога", "SORT_OR_ALBUM" to "Другой альбом или сортировка"))),
                 "Gallery startup cache miss" -> join("Сохранённый каталог галереи не принят", f.label("reason", startupReasons), ms())
                 "Gallery startup cache write skipped" -> join("Сохранение каталога галереи пропущено", f.label("reason", startupReasons))
                 "Gallery startup cache write" -> join("Результат сохранения каталога галереи",
@@ -149,7 +154,7 @@ internal object StructuredLogExplanation {
                     metric("albums", "Альбомов"), metric("media", "Медиафайлов"))
                 "Gallery startup thumbnails" -> join("Подготовка быстрых миниатюр",
                     metric("candidates", "Кандидатов"), metric("attempted", "Проверено и запрошено"),
-                    metric("ready", "Готово"), f.bool("completed", "Проход завершён", "Лимит времени"))
+                    metric("ready", "Готово"), f.bool("completed", "Проход завершён", "Проход прерван"))
                 "Gallery startup proof miss" -> join("Не подтверждена актуальность быстрого каталога",
                     f.bool("write", "При сохранении", "При чтении"), f.label("reason", startupReasons), ms())
                 "Gallery startup cache ready" -> join("Восстановлен сохранённый каталог галереи",

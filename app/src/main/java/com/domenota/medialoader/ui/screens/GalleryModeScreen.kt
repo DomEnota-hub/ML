@@ -545,15 +545,25 @@ internal fun GalleryModeScreen(
                     IconButton(::closeAlbum) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Все альбомы") }
                     Text(selectionTitle, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                val preview = startup?.takeIf { it.valid() &&
-                    (it.hasAlbumSummary || (tab == 0 && selection == "all" && !detailOpen)) &&
-                    search.isBlank() && searchVisible!=true &&
-                    !selecting && !archiveOpen && albumSettings.excludedFromMedia.isEmpty() &&
-                    message==null && settingsError==null && error==null &&
-                    (tab==1 || (!detailOpen && selection=="all") ||
-                        (albumFileSort==GalleryAlbumFileSort.DATE_NEW &&
-                            (selection=="all" || selection=="videos" || selection=="favorites" ||
-                                it.snapshot.albums.any{album->album.album.key==selection}))) }
+                val previewBlock = when {
+                    startup==null -> "NO_SNAPSHOT"
+                    !startup.valid() -> "REVOKED"
+                    !startup.hasAlbumSummary && (tab!=0 || selection!="all" || detailOpen) -> "SCOPE"
+                    search.isNotBlank() || searchVisible==true -> "SEARCH"
+                    selecting || archiveOpen -> "MODE"
+                    startup.excludedFromMedia!=albumSettings.excludedFromMedia -> "EXCLUSION_CHANGED"
+                    message!=null || settingsError!=null || error!=null -> "ERROR"
+                    tab==1 || (!detailOpen && selection=="all") -> null
+                    albumFileSort==GalleryAlbumFileSort.DATE_NEW &&
+                        (selection=="all" || selection=="videos" || selection=="favorites" ||
+                            startup.snapshot.albums.any{album->album.album.key==selection}) -> null
+                    else -> "SORT_OR_ALBUM"
+                }
+                LaunchedEffect(startup!=null,previewBlock,source,tab) {
+                    if(startup!=null)com.domenota.medialoader.core.logging.AppLog.i("Library",
+                        "Gallery startup presentation · source=$source · reason=${previewBlock?:"READY"}")
+                }
+                val preview = startup?.takeIf { previewBlock==null && it.valid() }
                 if(preview!=null) GalleryStartupPreview(preview,tab,selection,albumSettings,
                     if(tab==1)albumGridState else mediaGridState,::openAlbum,
                     Modifier.weight(1f),bottomPadding=with(density){galleryOverlayHeightPx.toDp()})
