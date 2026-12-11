@@ -139,6 +139,11 @@ internal fun MusicModeScreen(
     val tab = tabOverride ?: localTab
     val navigation = playlistNavigation ?: rememberMusicPlaylistNavigationState()
     var selectedId by navigation.selection
+    // Notification state belongs to the selected playlist route, not a lazy
+    // item or the saveable registry of the changing detail content.
+    val missingExpandedState = remember(selectedId, tab) { mutableStateOf(false) }
+    var missingExpanded by missingExpandedState
+    var inspectDismissed by remember(selectedId, tab) { mutableStateOf(false) }
     fun selectTab(value: Int) {
         if (value == 0) selectedId = null
         localTab = value
@@ -582,9 +587,6 @@ internal fun MusicModeScreen(
             playlist.trackIds.filterNot { it in available }
         else emptyList()
     }
-    var missingExpanded by rememberSaveable(playlist?.id) { mutableStateOf(false) }
-    // Manual inspection of acknowledged entries is transient; do not restore it after restart.
-    var inspectDismissed by remember(playlist?.id) { mutableStateOf(false) }
     val undismissedIds = remember(playlist?.dismissedUnavailableIds, missingIds) {
         playlist?.undismissedUnavailable(missingIds).orEmpty()
     }
@@ -955,6 +957,7 @@ internal fun MusicModeScreen(
 
             } else {
                 if (playlist != null) item(key = "playlist-summary") {
+                    Column(Modifier.fillMaxWidth()) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 19.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(17.dp)) {
                         PlaylistCover(playlist, available, Modifier.size(100.dp))
@@ -982,6 +985,7 @@ internal fun MusicModeScreen(
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface)) {
                         Icon(Icons.Rounded.Add, "Добавить треки"); Spacer(Modifier.width(8.dp)); Text("Добавить треки")
                     }
+                    }
                 }
                 // The notification is an independent lazy item with a real Material button.
                 // Do not share a multi-root summary item with its interactive hit target.
@@ -989,7 +993,7 @@ internal fun MusicModeScreen(
                     Row(Modifier.fillMaxWidth().padding(horizontal = 17.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         androidx.compose.material3.TextButton(
-                            onClick = { missingExpanded = !missingExpanded },
+                            onClick = { missingExpandedState.value = !missingExpandedState.value },
                             modifier = Modifier.weight(1f).testTag("playlist-unavailable-toggle").semantics {
                                 stateDescription = if (missingExpanded) "Развёрнуто" else "Свёрнуто"
                             },
@@ -1023,8 +1027,8 @@ internal fun MusicModeScreen(
                 }
                 // Keep expanded tracks as individual lazy items; large playlists must not
                 // materialize every unavailable row inside the notification.
-                if (playlist != null && missingExpanded) items(
-                    if (inspectDismissed) missingIds else undismissedIds,
+                if (playlist != null) items(
+                    missingRows,
                     key = { "unavailable-playlist:$it" }) { id ->
                     val historyLabel = remember(id, playlist.trackReferences, missingHistory) {
                         (playlist.trackReferences[id].orEmpty() + id).mapNotNull { key ->

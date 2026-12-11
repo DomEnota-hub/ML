@@ -43,9 +43,22 @@ class MusicLibrarySelectionIntegrationTest {
         compose.onNodeWithTag("music-library").performScrollToNode(hasTestTag("playlist-unavailable-toggle"))
         compose.onNodeWithTag("playlist-unavailable-toggle").assertExists()
         compose.onNodeWithText("Lost title").assertDoesNotExist()
-        compose.onNodeWithTag("playlist-unavailable-toggle").performClick()
-        compose.onNodeWithTag("playlist-unavailable-toggle").assert(SemanticsMatcher.expectValue(
-            androidx.compose.ui.semantics.SemanticsProperties.StateDescription, "Развёрнуто"))
+        val toggle = compose.onNodeWithTag("playlist-unavailable-toggle")
+        toggle.performClick()
+        try {
+            toggle.assert(SemanticsMatcher.expectValue(
+                androidx.compose.ui.semantics.SemanticsProperties.StateDescription, "Развёрнуто"))
+        } catch (failure: AssertionError) {
+            // Distinguish hit testing from a lost state write. This is diagnostic
+            // only: never let the semantic fallback turn a failed touch green.
+            val before = toggle.fetchSemanticsNode().config[
+                androidx.compose.ui.semantics.SemanticsProperties.StateDescription]
+            toggle.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) { it() }
+            compose.waitForIdle()
+            val after = toggle.fetchSemanticsNode().config[
+                androidx.compose.ui.semantics.SemanticsProperties.StateDescription]
+            throw AssertionError("Physical touch did not expand: before semantic action=$before; after semantic action=$after", failure)
+        }
         compose.onNodeWithTag("music-library").performScrollToNode(hasTestTag("playlist-unavailable-row"))
         compose.onNodeWithText("Lost title").assertExists()
         compose.onNodeWithText("Artist").assertExists()
