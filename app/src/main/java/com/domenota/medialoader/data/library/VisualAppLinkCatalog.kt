@@ -22,14 +22,14 @@ internal class VisualAppLinkCatalog(context: Context) {
             val empty = VisualCandidateSnapshot(null, emptyMap())
             val version = stamp.versions ?: return@withContext empty
             if (stamp.generation == null) return@withContext empty
-            GalleryStartupCatalog.databaseMutex.withLock {
-                if (!file.isFile) return@withLock empty
+            GalleryStartupCatalog.withReadLock("links") {
+                if (!file.isFile) return@withReadLock empty
                 try {
                     SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
                         val generation = db.rawQuery(
                             "SELECT generation FROM visual_app_link_stamp WHERE slot=1 AND version=? AND privacy=?",
                             arrayOf(version, privacy)
-                        ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else return@withLock empty }
+                        ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else return@withReadLock empty }
                         val wanted = rows.associateBy { it.id }
                         val aliases = HashMap<String, Set<String>>()
                         val ambiguous = HashSet<String>()
@@ -61,8 +61,8 @@ internal class VisualAppLinkCatalog(context: Context) {
         blocked: Set<String>, valid: () -> Boolean): Boolean = withContext(Dispatchers.IO) {
         val version = stamp.versions ?: return@withContext false
         val generation = stamp.generation ?: return@withContext false
-        GalleryStartupCatalog.databaseMutex.withLock {
-            if (!valid()) return@withLock false
+        GalleryStartupCatalog.withWriteLock {
+            if (!valid()) return@withWriteLock false
             try {
                 SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
                     db.beginTransaction()
@@ -115,7 +115,7 @@ internal class VisualAppLinkCatalog(context: Context) {
                             put("privacy", privacy)
                         })
                         currentCoroutineContext().ensureActive()
-                        if (!valid()) return@withLock false
+                        if (!valid()) return@withWriteLock false
                         db.setTransactionSuccessful()
                     } finally {
                         db.endTransaction()

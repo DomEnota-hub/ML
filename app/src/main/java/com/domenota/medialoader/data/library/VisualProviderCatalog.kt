@@ -47,19 +47,19 @@ internal class VisualProviderCatalog(context: Context) {
             }
             val version = stamp.versions ?: return@withContext miss("VERSION_UNAVAILABLE")
             val generation = stamp.generation ?: return@withContext miss("GENERATION_UNAVAILABLE")
-            GalleryStartupCatalog.databaseMutex.withLock {
-                if (!file.isFile) return@withLock miss("FILE_MISSING")
+            GalleryStartupCatalog.withReadLock("provider") {
+                if (!file.isFile) return@withReadLock miss("FILE_MISSING")
                 try {
                     SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
                         val (total, storedGeneration) = db.rawQuery(
                             "SELECT total, generation FROM visual_provider_stamp WHERE slot=1 AND access=? AND privacy=? AND version=?",
                             arrayOf(access, privacy, version)
                         ).use { cursor ->
-                            if (!cursor.moveToFirst()) return@withLock miss("ACCESS_PRIVACY_OR_VERSION_MISMATCH")
+                            if (!cursor.moveToFirst()) return@withReadLock miss("ACCESS_PRIVACY_OR_VERSION_MISMATCH")
                             cursor.getInt(0) to cursor.getString(1)
                         }
                         if (storedGeneration != generation &&
-                            !(forReconciliation && generationsAdvance(storedGeneration, generation))) return@withLock miss("GENERATION_MISMATCH")
+                            !(forReconciliation && generationsAdvance(storedGeneration, generation))) return@withReadLock miss("GENERATION_MISMATCH")
                         require(total in 0..MAX_ROWS)
                         val rows = ArrayList<DownloadEntity>(minOf(total, addresses?.size ?: total))
                         val identities = HashMap<String, Set<String>>()
@@ -92,8 +92,7 @@ internal class VisualProviderCatalog(context: Context) {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: SQLiteDatabaseCorruptException) {
-                    SQLiteDatabase.deleteDatabase(file)
-                    miss("CORRUPT")
+                    miss("CORRUPT") // Exclusive writer/clear owns recovery.
                 } catch (e: Exception) {
                     miss("READ_ERROR_${e.javaClass.simpleName}")
                 }
@@ -110,8 +109,8 @@ internal class VisualProviderCatalog(context: Context) {
         val version = stamp.versions ?: return@withContext false
         val generation = stamp.generation ?: return@withContext false
         if (snapshot.items.size > MAX_ROWS) return@withContext false
-        GalleryStartupCatalog.databaseMutex.withLock {
-            if (!valid()) return@withLock false
+        GalleryStartupCatalog.withWriteLock {
+            if (!valid()) return@withWriteLock false
             try {
                 val incoming = LinkedHashMap<String, Record>()
                 for (row in snapshot.items) {
@@ -154,7 +153,7 @@ internal class VisualProviderCatalog(context: Context) {
                             put("total", snapshot.items.size)
                         })
                         currentCoroutineContext().ensureActive()
-                        if (!valid()) return@withLock false
+                        if (!valid()) return@withWriteLock false
                         db.setTransactionSuccessful()
                     } finally {
                         db.endTransaction()
@@ -208,8 +207,8 @@ internal class VisualProviderCatalog(context: Context) {
         val generation = after.generation ?: return@withContext false
         if (before.versions != version || before.generation == null ||
             !generationsAdvance(before.generation, generation)) return@withContext false
-        GalleryStartupCatalog.databaseMutex.withLock {
-            if (!valid() || !file.isFile) return@withLock false
+        GalleryStartupCatalog.withWriteLock {
+            if (!valid() || !file.isFile) return@withWriteLock false
             try {
                 val incoming = LinkedHashMap<String, Record>()
                 for (row in upserts.items) {
@@ -228,7 +227,7 @@ internal class VisualProviderCatalog(context: Context) {
                             "SELECT total FROM visual_provider_stamp WHERE slot=1 AND access=? AND privacy=? AND version=? AND generation=?",
                             arrayOf(access, privacy, version, before.generation)
                         ).use { cursor ->
-                            if (!cursor.moveToFirst()) return@withLock false
+                            if (!cursor.moveToFirst()) return@withWriteLock false
                             cursor.getInt(0)
                         }
                         require(total in 0..MAX_ROWS && total == expectedTotal)
@@ -249,7 +248,7 @@ internal class VisualProviderCatalog(context: Context) {
                             put("total", total)
                         }, "slot=1", null) == 1)
                         currentCoroutineContext().ensureActive()
-                        if (!valid()) return@withLock false
+                        if (!valid()) return@withWriteLock false
                         db.setTransactionSuccessful()
                     } finally {
                         db.endTransaction()

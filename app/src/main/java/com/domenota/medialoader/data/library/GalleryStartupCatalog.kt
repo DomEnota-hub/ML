@@ -9,6 +9,7 @@ import com.domenota.medialoader.core.model.DownloadState
 import com.domenota.medialoader.core.model.MediaType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
@@ -65,8 +66,8 @@ internal class GalleryStartupCatalog(context:Context) {
      */
     suspend fun write(source:LibrarySource,fence:String,rows:List<StartupMedia>,albums:List<StartupAlbum>,
         valid:()->Boolean):Boolean=withContext(Dispatchers.IO) {
-        databaseMutex.withLock {
-            if(fence.isBlank()||rows.size>MAX_ROWS||albums.size>MAX_ALBUMS||!valid())return@withLock false
+        withWriteLock {
+            if(fence.isBlank()||rows.size>MAX_ROWS||albums.size>MAX_ALBUMS||!valid())return@withWriteLock false
             try {
                 require(rows.mapTo(HashSet()){it.id}.size==rows.size && albums.mapTo(HashSet()){it.key}.size==albums.size)
                 require(rows.all{it.id.isNotBlank()&&it.uri.isNotBlank()&&it.type!=MediaType.AUDIO})
@@ -128,7 +129,7 @@ internal class GalleryStartupCatalog(context:Context) {
                         db.insertWithOnConflict("generations",null,ContentValues().apply{
                             put("source",name);put("fence",fence);put("total",rows.size)
                         },SQLiteDatabase.CONFLICT_REPLACE).also { check(it!=-1L) }
-                        if(!valid())return@withLock false
+                        if(!valid())return@withWriteLock false
                         db.setTransactionSuccessful()
                     } finally { db.endTransaction() }
                     true
@@ -174,19 +175,19 @@ internal class GalleryStartupCatalog(context:Context) {
      * Each cover address still needs fresh physical verification before decoding.
      */
     suspend fun read(source:LibrarySource,fence:String,excludedFromMedia:Set<String> = emptySet(),valid:()->Boolean):StartupGallery?=withContext(Dispatchers.IO){
-        databaseMutex.withLock {
+        withReadLock("presentation") {
             fun miss(reason:String):StartupGallery? {
                 com.domenota.medialoader.core.logging.AppLog.verboseSampled("Library","gallery-sql-read:$reason",
                     "Gallery startup SQL read · source=$source · result=$reason")
                 return null
             }
-            if(!file.isFile)return@withLock miss("FILE_MISSING")
-            if(fence.isBlank()||!valid())return@withLock miss("GUARD_REVOKED")
+            if(!file.isFile)return@withReadLock miss("FILE_MISSING")
+            if(fence.isBlank()||!valid())return@withReadLock miss("GUARD_REVOKED")
             try {
                 SQLiteDatabase.openDatabase(file.path,null,SQLiteDatabase.OPEN_READONLY).use { db ->
                     val name=source.name
                     val total=db.rawQuery("SELECT total FROM generations WHERE source=? AND fence=?",arrayOf(name,fence)).use {
-                        if(it.moveToFirst())it.getInt(0) else return@withLock miss("FENCE_OR_SOURCE_MISMATCH")
+                        if(it.moveToFirst())it.getInt(0) else return@withReadLock miss("FENCE_OR_SOURCE_MISMATCH")
                     }
                     require(total in 0..MAX_ROWS)
                     val actual=db.rawQuery("SELECT COUNT(*) FROM media WHERE source=?",arrayOf(name)).use{it.moveToFirst();it.getInt(0)}
@@ -220,7 +221,7 @@ internal class GalleryStartupCatalog(context:Context) {
                 }
             } catch(e:CancellationException){throw e}
             catch(_:android.database.sqlite.SQLiteDatabaseCorruptException){
-                SQLiteDatabase.deleteDatabase(file);miss("CORRUPT")
+                miss("CORRUPT") // Exclusive writer/clear owns recovery.
             }
             catch(e:Exception){miss("READ_ERROR_${e.javaClass.simpleName}")}
         }
@@ -230,15 +231,15 @@ internal class GalleryStartupCatalog(context:Context) {
      * summaries. Arbitrary SQL is never supplied by a caller. */
     suspend fun readPage(source:LibrarySource,fence:String,selection:String,offset:Int,
         excludedFromMedia:Set<String> = emptySet(),valid:()->Boolean):List<StartupMedia>?=withContext(Dispatchers.IO){
-        databaseMutex.withLock {
-            if(!file.isFile || fence.isBlank() || offset !in 0..MAX_ROWS || !valid())return@withLock null
+        withReadLock("presentation") {
+            if(!file.isFile || fence.isBlank() || offset !in 0..MAX_ROWS || !valid())return@withReadLock null
             val (clause,args)=when {
                 selection=="all" -> allMediaFilter(excludedFromMedia,"")
                 selection=="videos" -> "AND kind='VIDEO'" to emptyArray()
                 selection=="favorites" -> "AND favorite=1" to emptyArray()
                 selection.startsWith("device:") && selection.length>7 -> "AND bucket=?" to arrayOf(selection.removePrefix("device:"))
                 selection.startsWith("folder:") && selection.length>7 -> "AND folder=?" to arrayOf(selection.removePrefix("folder:"))
-                else -> return@withLock null
+                else -> return@withReadLock null
             }
             try {
                 SQLiteDatabase.openDatabase(file.path,null,SQLiteDatabase.OPEN_READONLY).use { db ->
@@ -246,7 +247,7 @@ internal class GalleryStartupCatalog(context:Context) {
                     val admitted=db.rawQuery("SELECT total FROM generations WHERE source=? AND fence=?",arrayOf(name,fence)).use{
                         it.moveToFirst() && it.getInt(0) in 0..MAX_ROWS
                     }
-                    if(!admitted)return@withLock null
+                    if(!admitted)return@withReadLock null
                     val rows=db.rawQuery("SELECT id,uri,name,kind,bytes,created,folder,bucket,favorite,version,physical FROM media WHERE source=? $clause ORDER BY pos LIMIT $PAGE OFFSET ?",arrayOf(name,*args,offset.toString())).use {
                         buildList { while(it.moveToNext())add(requireNotNull(it.media())) }
                     }
@@ -261,14 +262,43 @@ internal class GalleryStartupCatalog(context:Context) {
         private const val MAX_ROWS=100_000
         private const val MAX_ALBUMS=4096
         private const val PAGE=36
-        internal val databaseMutex = Mutex()
+        // Parallel read-only connections; mutations and revocation stay exclusive.
+        // Admission turnstile prevents a continuous stream of readers starving a writer.
+        private val databaseMutex = Mutex()
+        private val admission = Mutex()
+        private val readersMutex = Mutex()
+        private var readers = 0
+
+        internal suspend fun <T> withReadLock(label:String, block:suspend ()->T):T {
+            val started=android.os.SystemClock.elapsedRealtime()
+            admission.withLock {
+                readersMutex.withLock {
+                    if(readers==0)databaseMutex.lock()
+                    readers++
+                }
+            }
+            val acquired=android.os.SystemClock.elapsedRealtime()
+            try { return block() }
+            finally {
+                withContext(NonCancellable) {
+                    readersMutex.withLock {
+                        readers--
+                        if(readers==0)databaseMutex.unlock()
+                    }
+                }
+                com.domenota.medialoader.core.logging.AppLog.verboseSampled("Library","gallery-db-read:$label",
+                    "Gallery SQL timing · route=$label · waitMs=${acquired-started} · workMs=${android.os.SystemClock.elapsedRealtime()-acquired}")
+            }
+        }
+        internal suspend fun <T> withWriteLock(block:suspend ()->T):T =
+            admission.withLock { databaseMutex.withLock { block() } }
         internal fun databaseFile(context: Context) =
             File(context.applicationContext.noBackupFilesDir, "gallery-startup-v1.sqlite")
         internal fun isCameraAlbum(key:String,name:String):Boolean =
             key.startsWith("device:")&&name.trim().lowercase(java.util.Locale.ROOT).replace('ё','е')
                 .replace(Regex("[_\\s-]+")," ") in setOf("camera","камера","camera roll")
         suspend fun clear(context:Context)=withContext(Dispatchers.IO){
-            databaseMutex.withLock {
+            withWriteLock {
                 val target = databaseFile(context)
                 // Database is derived and is never the canonical history DB.
                 SQLiteDatabase.deleteDatabase(target)
