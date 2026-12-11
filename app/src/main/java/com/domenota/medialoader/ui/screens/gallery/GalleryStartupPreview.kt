@@ -29,8 +29,7 @@ import com.domenota.medialoader.data.library.StartupMedia
 import com.domenota.medialoader.ui.GalleryStartupDisplay
 import com.domenota.medialoader.ui.components.prepareGalleryQuickThumbnail
 import com.domenota.medialoader.ui.model.toUi
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.withTimeoutOrNull
+import android.os.SystemClock
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -44,7 +43,6 @@ import java.time.format.FormatStyle
 internal fun GalleryStartupPreview(display:GalleryStartupDisplay,tab:Int,selection:String,
     settings:GalleryAlbumSettings,grid:LazyGridState,onAlbum:(String,String)->Unit,
     modifier:Modifier=Modifier,bottomPadding:Dp=0.dp) {
-    val context=LocalContext.current
     val snapshot=display.snapshot
     val initialRows=remember(display,selection) {
         when(selection) {
@@ -77,16 +75,6 @@ internal fun GalleryStartupPreview(display:GalleryStartupDisplay,tab:Int,selecti
     val covers=remember(snapshot){snapshot.albums.associate{it.album.key to it.cover}}
     val camera=ordered.firstOrNull{galleryStandardAlbumKind(it)==GalleryQuickKind.CAMERA}
     val screenshots=ordered.firstOrNull{galleryStandardAlbumKind(it)==GalleryQuickKind.SCREENSHOTS}
-    val cameraCover=camera?.let{covers[it.key]}
-    val gate=remember(display,tab,cameraCover) {
-        if(tab==1&&cameraCover!=null&&cameraCover.version!=null)CompletableDeferred<Unit>() else null
-    }
-    LaunchedEffect(gate) {
-        if(gate!=null)try {
-            val row=requireNotNull(cameraCover)
-            if(display.verify(row))prepareGalleryQuickThumbnail(context,row.uri,row.row().toUi().kind,requireNotNull(row.version))
-        }finally{gate.complete(Unit)}
-    }
     if(!display.valid())return
     val sections=remember(pageRows){pageRows.groupBy{Instant.ofEpochMilli(it.date).atZone(ZoneId.systemDefault()).toLocalDate()}}
     LazyVerticalGrid(columns=GridCells.Fixed(if(tab==1)6 else 4),state=grid,
@@ -105,14 +93,14 @@ internal fun GalleryStartupPreview(display:GalleryStartupDisplay,tab:Int,selecti
             }
             itemsIndexed(quick,key={_,pair->"quick:${pair.first.key}"},span={_,_->GridItemSpan(3)}){index,pair->
                 GalleryQuickAccessCell(pair.first,index,onOpen={onAlbum(pair.first.key,pair.first.title)},
-                    startupThumbnail={StartupThumbnail(display,pair.second,gate.takeUnless{pair.first.kind==GalleryQuickKind.CAMERA})})
+                    startupThumbnail={StartupThumbnail(display,pair.second)})
             }
             val standard=galleryStandardAlbums(ordered).mapTo(HashSet()){it.key}
             val pinned=ordered.filter{it.key in settings.quickAlbums&&it.key !in standard}
             itemsIndexed(pinned,key={_,album->"album:${album.key}"},span={_,_->GridItemSpan(3)}){index,album->
                 GalleryQuickAccessCell(GalleryQuickItem(album.key,album.name,GalleryQuickKind.ALBUM,album.count,null),
                     index+quick.size,onOpen={onAlbum(album.key,album.name)},
-                    startupThumbnail={StartupThumbnail(display,covers[album.key],gate)})
+                    startupThumbnail={StartupThumbnail(display,covers[album.key])})
             }
             item(key="albums-title",span={GridItemSpan(maxLineSpan)}) {
                 Text("Альбомы",Modifier.padding(horizontal=17.dp,vertical=15.dp),fontSize=18.sp,fontWeight=FontWeight.SemiBold)
@@ -123,7 +111,7 @@ internal fun GalleryStartupPreview(display:GalleryStartupDisplay,tab:Int,selecti
                     Box(Modifier.fillMaxWidth().aspectRatio(1.25f).clip(RoundedCornerShape(16.dp))
                         .background(MaterialTheme.colorScheme.surfaceContainer),contentAlignment=Alignment.Center){
                         Icon(Icons.Rounded.PhotoLibrary,null,tint=MaterialTheme.colorScheme.onSurfaceVariant)
-                        StartupThumbnail(display,covers[album.key],gate)
+                        StartupThumbnail(display,covers[album.key])
                     }
                     Text(album.name,Modifier.padding(top=8.dp),fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
                     Text(RussianQuantity.FILE.count(album.count),fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
@@ -140,7 +128,7 @@ internal fun GalleryStartupPreview(display:GalleryStartupDisplay,tab:Int,selecti
                 }
                 items(items,key={it.id}){row->
                     Box(Modifier.aspectRatio(1f).background(MaterialTheme.colorScheme.surfaceContainer)){
-                        StartupThumbnail(display,row,null)
+                        StartupThumbnail(display,row)
                     }
                 }
             }
@@ -155,16 +143,26 @@ internal fun GalleryStartupPreview(display:GalleryStartupDisplay,tab:Int,selecti
 }
 
 @Composable
-private fun StartupThumbnail(display:GalleryStartupDisplay,media:StartupMedia?,gate:CompletableDeferred<Unit>?) {
+private fun StartupThumbnail(display:GalleryStartupDisplay,media:StartupMedia?) {
     val context=LocalContext.current
     var bitmap by remember(display,media){mutableStateOf<Bitmap?>(null)}
-    LaunchedEffect(display,media,gate){
+    LaunchedEffect(display,media){
         val row=media?:return@LaunchedEffect
         val version=row.version?:return@LaunchedEffect
-        if(gate!=null)withTimeoutOrNull(350L){gate.await()}
-        if(!display.verify(row))return@LaunchedEffect
+        val started=SystemClock.elapsedRealtime()
+        val verified=display.verify(row)
+        val proofMs=SystemClock.elapsedRealtime()-started
+        if(!verified) {
+            com.domenota.medialoader.core.logging.AppLog.verboseSampled("Thumbnail","gallery-preview-proof-denied",
+                "Gallery preview thumbnail · result=DENIED · proofMs=$proofMs")
+            return@LaunchedEffect
+        }
         val quick=prepareGalleryQuickThumbnail(context,row.uri,row.row().toUi().kind,version)
-        if(display.valid())bitmap=quick
+        if(display.valid()) {
+            bitmap=quick
+            com.domenota.medialoader.core.logging.AppLog.verboseSampled("Thumbnail","gallery-preview-thumb",
+                "Gallery preview thumbnail · result=${if(quick!=null)"READY" else "MISSING"} · proofMs=$proofMs · quickMs=${SystemClock.elapsedRealtime()-started-proofMs}")
+        }
     }
     val shown=bitmap
     if(shown!=null&&display.valid())Image(shown.asImageBitmap(),null,Modifier.fillMaxSize().drawWithContent {

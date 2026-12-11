@@ -560,8 +560,9 @@ internal fun GalleryModeScreen(
                     else -> "SORT_OR_ALBUM"
                 }
                 LaunchedEffect(startup!=null,previewBlock,source,tab) {
-                    if(startup!=null)com.domenota.medialoader.core.logging.AppLog.i("Library",
-                        "Gallery startup presentation · source=$source · reason=${previewBlock?:"READY"}")
+                    if(com.domenota.medialoader.core.logging.AppLog.isDetailedPerformance())
+                        com.domenota.medialoader.core.logging.AppLog.i("Library",
+                            "Gallery startup presentation · source=$source · reason=${previewBlock?:"READY"} · kind=${when{startup==null->"NONE";startup.hasAlbumSummary->"SQL";else->"PROVIDER"}} · tab=$tab · excluded=${albumSettings.excludedFromMedia.size} · previewExcluded=${startup?.excludedFromMedia?.size?:0}")
                 }
                 val preview = startup?.takeIf { previewBlock==null && it.valid() }
                 if(preview!=null) GalleryStartupPreview(preview,tab,selection,albumSettings,
@@ -1140,13 +1141,14 @@ private fun GalleryMediaCell(item: DownloadEntity, favorite: Boolean, onOpen: ()
                              onFolder: () -> Unit, onShare: () -> Unit, onDelete: () -> Unit, onRename: () -> Unit, onPrivate: () -> Unit,
                              selecting: Boolean, selected: Boolean, onSelect: () -> Unit,
                              onLongSelect: () -> Unit, highlighted: Boolean = false, thumbnailVersion: String? = null) {
-    val shownName = displayFileName(item)
+    val shownName = remember(item) { displayFileName(item) }
+    val thumbnailKind = remember(item.mediaType) { item.toUi().kind }
     var menu by remember { mutableStateOf(false) }
     com.domenota.medialoader.ui.components.ReportDrawerOverlay(menu)
     Box(Modifier.aspectRatio(1f).background(MaterialTheme.colorScheme.surfaceContainer)
         .semantics { contentDescription = shownName }
         .combinedClickable(onClick = onOpen, onLongClick = onLongSelect, onLongClickLabel = "Выбрать файл")) {
-        DownloadThumbnail(item.savedUri, item.previewUrl, item.toUi().kind, Modifier.fillMaxSize(), progressive = true,
+        DownloadThumbnail(item.savedUri, item.previewUrl, thumbnailKind, Modifier.fillMaxSize(), progressive = true,
             galleryVersion = thumbnailVersion)
         if (highlighted) Box(Modifier.matchParentSize().border(3.dp, if (com.domenota.medialoader.ui.theme.isDarkPalette) com.domenota.medialoader.ui.theme.AppGold else com.domenota.medialoader.ui.theme.LightAppAccent))
         if(selecting) {

@@ -9,7 +9,7 @@ internal object GalleryStartupTrace {
     enum class Stage {
         FIRST_FRAME, PROVIDER_READ, PROVIDER_VALIDATE, VISUAL_INDEX, CATALOG,
         ALBUM_CONTENT, THUMBNAIL_DRAW, PREVIEW_DRAW, VIEWER_SELECTION, VIEWER_READY,
-        PHOTO_FRAME, VIDEO_FRAME, ACTIONS_READY, ACTIONS_VERIFIED,
+        PHOTO_FRAME, VIDEO_FRAME, ACTIONS_READY, ACTIONS_VERIFIED, QUICK_DRAW, DETAIL_DRAW,
     }
     private val first = ConcurrentHashMap.newKeySet<Stage>()
     fun report(stage: Stage, startedAt: Long = SystemClock.elapsedRealtime(), rows: Int = 0,

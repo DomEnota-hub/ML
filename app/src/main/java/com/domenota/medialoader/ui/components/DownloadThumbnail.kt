@@ -56,21 +56,31 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 private const val THUMBNAIL_MEMORY_BYTES=12*1024*1024
-private val thumbnailMemory = object : LruCache<String, Bitmap>(THUMBNAIL_MEMORY_BYTES) {
+private const val QUICK_MEMORY_BYTES=3*1024*1024
+private val thumbnailMemory = object : LruCache<String, Bitmap>(THUMBNAIL_MEMORY_BYTES-QUICK_MEMORY_BYTES) {
+    override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
+}
+private val quickThumbnailMemory = object : LruCache<String, Bitmap>(QUICK_MEMORY_BYTES) {
     override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
 }
 internal fun resizeLocalThumbnailMemory(divisor:Int,allowGrowth:Boolean) {
     val target=THUMBNAIL_MEMORY_BYTES/divisor
-    thumbnailMemory.resize(if(allowGrowth)target else minOf(target,thumbnailMemory.maxSize()))
+    val quickTarget=QUICK_MEMORY_BYTES/divisor
+    val detailTarget=target-quickTarget
+    thumbnailMemory.resize(if(allowGrowth)detailTarget else minOf(detailTarget,thumbnailMemory.maxSize()))
+    quickThumbnailMemory.resize(if(allowGrowth)quickTarget else minOf(quickTarget,quickThumbnailMemory.maxSize()))
 }
-internal fun localThumbnailMemoryLimitBytes():Int=thumbnailMemory.maxSize()
-internal fun localThumbnailMemoryUsedBytes():Int=thumbnailMemory.size()
+internal fun localThumbnailMemoryLimitBytes():Int=thumbnailMemory.maxSize()+quickThumbnailMemory.maxSize()
+internal fun localThumbnailMemoryUsedBytes():Int=thumbnailMemory.size()+quickThumbnailMemory.size()
 private val thumbnailGate = Semaphore(2)
 private val quickThumbnailGate = Semaphore(4)
 private const val GALLERY_QUICK_SIDE = 96
 private val sourceThumbnailGate = Semaphore(2)
 // Fixed stripes bound synchronization state across arbitrarily large libraries.
 private val thumbnailLocks = Array(64) { Mutex() }
+private val quickThumbnailLocks = Array(64) { Mutex() }
+private fun quickTier(side:Int,identity:String?) =
+    side==GALLERY_QUICK_SIDE && identity?.startsWith("gallery-v1:")==true
 private val audioThumbnailFailures = LocalThumbnailFailures(now = android.os.SystemClock::elapsedRealtime)
 private val lastThumbnailPrune = java.util.concurrent.atomic.AtomicLong(0L)
 private val lastQuickThumbnailPrune = java.util.concurrent.atomic.AtomicLong(0L)
@@ -94,16 +104,26 @@ private suspend fun prepareFrameThumbnail(context: Context, uri: String, kind: M
     gallerySquare: Boolean = false, quick: Boolean = false): Bitmap? {
     val galleryEpoch=com.domenota.medialoader.data.library.GalleryThumbnailDiskFence.generation(identityToken)
     val key = memoryKey(uri, kind, side, identityToken, gallerySquare,galleryEpoch)
-    thumbnailMemory.get(key)?.takeIf{com.domenota.medialoader.data.library.GalleryThumbnailDiskFence.current(galleryEpoch)}?.let { return it }
+    val fast=quickTier(side,identityToken)
+    val memory=if(fast)quickThumbnailMemory else thumbnailMemory
+    val locks=if(fast)quickThumbnailLocks else thumbnailLocks
+    val started=android.os.SystemClock.elapsedRealtime()
+    memory.get(key)?.takeIf{com.domenota.medialoader.data.library.GalleryThumbnailDiskFence.current(galleryEpoch)}?.let {
+        if(fast)AppLog.verboseSampled("Thumbnail","gallery-quick-memory","Gallery quick thumbnail cache · result=MEMORY_HIT")
+        return it
+    }
     return withContext(Dispatchers.IO) {
-        thumbnailLocks[(key.hashCode() and Int.MAX_VALUE) % thumbnailLocks.size].withLock {
+        locks[(key.hashCode() and Int.MAX_VALUE) % locks.size].withLock {
             if(!com.domenota.medialoader.data.library.GalleryThumbnailDiskFence.current(galleryEpoch))return@withLock null
-            thumbnailMemory.get(key) ?: if (kind == MediaKind.AUDIO && audioThumbnailFailures.suppressed(key)) null
-            else (if (quick) quickThumbnailGate else thumbnailGate).withPermit {
+            memory.get(key) ?: if (kind == MediaKind.AUDIO && audioThumbnailFailures.suppressed(key)) null
+            else (if (quick||fast) quickThumbnailGate else thumbnailGate).withPermit {
+                val waitMs=android.os.SystemClock.elapsedRealtime()-started
                 loadCachedOrCreateThumbnail(context, uri, kind, side, identityToken, gallerySquare,galleryEpoch)
                     ?.takeIf{com.domenota.medialoader.data.library.GalleryThumbnailDiskFence.current(galleryEpoch)}.also { bitmap ->
+                    if(fast)AppLog.verboseSampled("Thumbnail","gallery-quick-timing",
+                        "Gallery quick thumbnail · result=${if(bitmap!=null)"READY" else "MISSING"} · waitMs=$waitMs · workMs=${android.os.SystemClock.elapsedRealtime()-started-waitMs}")
                     if (bitmap != null) {
-                        thumbnailMemory.put(key, bitmap)
+                        memory.put(key, bitmap)
                         if (kind == MediaKind.AUDIO) audioThumbnailFailures.succeeded(key)
                     } else if (kind == MediaKind.AUDIO) audioThumbnailFailures.failed(key)
                 }
@@ -127,58 +147,74 @@ fun DownloadThumbnail(
     galleryPriority: kotlinx.coroutines.CompletableDeferred<Unit>? = null,
 ) {
     val context = LocalContext.current
-    val settings = remember(context) { VideoPreferences(context) }
-    var thumbnailMode by remember(settings) { mutableStateOf(settings.thumbnailMode) }
-    DisposableEffect(context) {
-        val prefs = context.getSharedPreferences("ui", Context.MODE_PRIVATE)
-        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == VideoPreferences.THUMBNAIL_KEY || key == null) thumbnailMode = settings.thumbnailMode
+    val thumbnailMode = if(kind==MediaKind.VIDEO) {
+        val settings = remember(context) { VideoPreferences(context) }
+        var mode by remember(settings) { mutableStateOf(settings.thumbnailMode) }
+        DisposableEffect(context) {
+            val prefs = context.getSharedPreferences("ui", Context.MODE_PRIVATE)
+            val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+                if (key == VideoPreferences.THUMBNAIL_KEY || key == null) mode = settings.thumbnailMode
+            }
+            prefs.registerOnSharedPreferenceChangeListener(listener)
+            onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
         }
-        prefs.registerOnSharedPreferenceChangeListener(listener)
-        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
-    }
+        mode
+    } else null
     var requestedSide by remember { mutableStateOf(MAX_THUMBNAIL_SIDE) }
     val sourceFirst = kind == MediaKind.VIDEO && thumbnailMode == VideoThumbnailMode.SOURCE
     val gallerySquare = progressive && kind == MediaKind.IMAGE && Build.VERSION.SDK_INT >= 28
-    val revisions by AudioThumbnailInvalidation.revisions.collectAsState()
-    val revision = if (kind == MediaKind.AUDIO && savedUri != null)
-        revisions[savedUri] ?: 0L else 0L
-    var local by remember(savedUri, kind, revision, sourceFirst, previewUrl, galleryVersion, gallerySquare,
+    val revision = if (kind == MediaKind.AUDIO && savedUri != null) {
+        val revisions by AudioThumbnailInvalidation.revisions.collectAsState()
+        revisions[savedUri] ?: 0L
+    } else 0L
+    val galleryEpoch=com.domenota.medialoader.data.library.GalleryThumbnailDiskFence.generation(galleryVersion)
+    val galleryProgressive=progressive&&savedUri!=null&&kind!=MediaKind.AUDIO&&galleryVersion!=null
+    fun current()=com.domenota.medialoader.data.library.GalleryThumbnailDiskFence.current(galleryEpoch)
+    var local by remember(savedUri, kind, revision, sourceFirst, previewUrl, galleryVersion, gallerySquare, galleryEpoch,
         requestedSide.takeIf { galleryVersion == null }) {
         mutableStateOf(
             (if (sourceFirst) previewUrl?.let { RemoteImageLoader.cachedMemory(it, requestedSide) } else null)
                 ?: savedUri?.let { thumbnailMemory.get(memoryKey(it, kind, requestedSide, galleryVersion, gallerySquare)) }
-                ?: savedUri?.takeIf { galleryVersion != null && progressive }?.let {
-                    thumbnailMemory.get(memoryKey(it,kind,GALLERY_QUICK_SIDE,galleryVersion,gallerySquare))
-                }
         )
     }
-    var localReady by remember(savedUri, kind, revision, sourceFirst, previewUrl, requestedSide) { mutableStateOf(savedUri == null) }
+    var quickBitmap by remember(savedUri,kind,revision,galleryVersion,gallerySquare,galleryEpoch) {
+        mutableStateOf(if(galleryProgressive) quickThumbnailMemory.get(
+            memoryKey(requireNotNull(savedUri),kind,GALLERY_QUICK_SIDE,galleryVersion,gallerySquare)) else null)
+    }
+    var quickFinished by remember(savedUri,kind,revision,galleryVersion,gallerySquare,galleryEpoch,sourceFirst,previewUrl) {
+        mutableStateOf(!galleryProgressive||quickBitmap!=null||local!=null)
+    }
+    // Independent of the cell's measured size and of the detailed decoder.
+    // Rotation/first layout can restart refinement, never the cheap first image.
+    LaunchedEffect(savedUri,kind,revision,galleryVersion,gallerySquare,galleryEpoch,sourceFirst,previewUrl) {
+        if(galleryProgressive&&!quickFinished&&current()) {
+            val quick=prepareGalleryQuickThumbnail(context,requireNotNull(savedUri),kind,requireNotNull(galleryVersion))
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if(current())quickBitmap=quick
+            quickFinished=true
+        }
+    }
+    var localReady by remember(savedUri, kind, revision, sourceFirst, previewUrl, requestedSide, galleryVersion, galleryEpoch) { mutableStateOf(savedUri == null) }
 
-    LaunchedEffect(savedUri, kind, revision, sourceFirst, previewUrl, requestedSide, gallerySquare, galleryVersion, galleryPriority) {
+    LaunchedEffect(savedUri, kind, revision, sourceFirst, previewUrl, requestedSide, gallerySquare, galleryVersion, galleryPriority, galleryEpoch, quickFinished) {
         localReady = false
+        if(galleryProgressive&&!quickFinished)return@LaunchedEffect
         if (galleryPriority != null) kotlinx.coroutines.withTimeoutOrNull(350L) { galleryPriority.await() }
         if (progressive && savedUri != null && kind != MediaKind.AUDIO && galleryVersion != null) {
-            // A disk hit is checked before paying for another provider decode. A
-            // size change keeps the already visible image until refinement lands.
+            // Only refine after the quick tier can be painted.
             val detailed = withContext(Dispatchers.IO) {
                 (if (sourceFirst) previewUrl?.let { RemoteImageLoader.cached(context, it, maxDimension = requestedSide) } else null)
                     ?: if (!sourceFirst) cachedFrameThumbnail(context, savedUri, kind, requestedSide, galleryVersion, gallerySquare) else null
             }
-            if (detailed != null) local = detailed
+            if (detailed != null) { if(current())local = detailed }
             else {
-                if (local == null) {
-                    val quick = prepareGalleryQuickThumbnail(context, savedUri, kind, galleryVersion)
-                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                    if (quick != null) local = quick
-                }
                 // Yield the detailed decoder to cheap visible previews first.
-                kotlinx.coroutines.delay(120L)
+                kotlinx.coroutines.delay(180L)
                 val refined = if (gallerySquare) prepareFrameThumbnail(context, savedUri, kind, requestedSide, galleryVersion, true)
                     else prepareDownloadThumbnail(context, savedUri, kind, previewUrl, requestedSide, galleryVersion,
-                        publishFallback = { if (local == null) local = it })
+                        publishFallback = { if (local == null && current()) local = it })
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                if (refined != null) local = refined
+                if (refined != null && current()) local = refined
             }
         } else if (progressive && !sourceFirst && savedUri != null && kind != MediaKind.AUDIO) {
             progressivePreview(local, quick = {
@@ -214,19 +250,24 @@ fun DownloadThumbnail(
                 modifier = Modifier.size(38.dp),
                 tint = MaterialTheme.colorScheme.primary)
         }
-        if (local != null) {
+        val shown = (local ?: quickBitmap).takeIf { current() }
+        if (shown != null) {
+            val detail = local != null
             Image(
-                bitmap = local!!.asImageBitmap(),
+                bitmap = shown.asImageBitmap(),
                 contentDescription = null,
                 modifier = Modifier.fillMaxSize().drawWithContent {
                     drawContent()
-                    if (galleryVersion != null)
-                        com.domenota.medialoader.core.logging.GalleryStartupTrace.report(
-                            com.domenota.medialoader.core.logging.GalleryStartupTrace.Stage.THUMBNAIL_DRAW, once = true)
+                    if (galleryVersion != null) {
+                        val trace=com.domenota.medialoader.core.logging.GalleryStartupTrace
+                        trace.report(com.domenota.medialoader.core.logging.GalleryStartupTrace.Stage.THUMBNAIL_DRAW, once = true)
+                        trace.report(if(detail)com.domenota.medialoader.core.logging.GalleryStartupTrace.Stage.DETAIL_DRAW
+                            else com.domenota.medialoader.core.logging.GalleryStartupTrace.Stage.QUICK_DRAW, once = true)
+                    }
                 },
                 contentScale = ContentScale.Crop,
             )
-        } else if (localReady) {
+        } else if (localReady && current()) {
             // Source-first video already tried its source; FRAME never needs a
             // remote request when a saved file exists. Content URIs are local, not HTTP.
             val fallback = previewUrl?.takeIf { url ->
@@ -259,8 +300,20 @@ private fun loadCachedOrCreateThumbnail(
         AppLog.verboseSampled("Thumbnail","gallery-quick-miss","Gallery quick thumbnail cache · result=DISK_MISS")
 
     val saved = Uri.parse(savedUri)
-    val square = if (gallerySquare && Build.VERSION.SDK_INT >= 28) decodeGallerySquare(context, saved, side) else null
-    val source = square ?: decodeLocalThumbnail(context, saved, kind, side) ?: run {
+    // The small tier uses the platform's cached/scaled MediaStore image first,
+    // instead of opening the original photo with ImageDecoder for every cell.
+    val fastSystem = if(quickTier(side,identityToken)&&Build.VERSION.SDK_INT>=29&&
+        saved.scheme=="content"&&saved.authority=="media")
+        runCatching { context.contentResolver.loadThumbnail(saved,android.util.Size(side,side),null) }.getOrNull()
+        else null
+    val fastSquare=if(fastSystem!=null&&gallerySquare) {
+        val short=minOf(fastSystem.width,fastSystem.height)
+        val cropped=Bitmap.createBitmap(fastSystem,(fastSystem.width-short)/2,(fastSystem.height-short)/2,short,short)
+        if(cropped!==fastSystem)fastSystem.recycle()
+        cropped
+    } else null
+    val square = fastSquare ?: if (gallerySquare && Build.VERSION.SDK_INT >= 28) decodeGallerySquare(context, saved, side) else null
+    val source = square ?: fastSystem ?: decodeLocalThumbnail(context, saved, kind, side) ?: run {
         AppLog.verboseSampled("Thumbnail", "local-missing:${kind.name}",
             "Local preview unavailable · kind=${kind.name} · scheme=${saved.scheme.orEmpty()} · remoteFallback=true")
         return null
@@ -326,11 +379,14 @@ private suspend fun cachedFrameThumbnail(context: Context, uri: String, kind: Me
     val epoch=com.domenota.medialoader.data.library.GalleryThumbnailDiskFence.generation(identity)
     val key = memoryKey(uri, kind, side, identity, square,epoch)
     if(!com.domenota.medialoader.data.library.GalleryThumbnailDiskFence.current(epoch))return null
-    thumbnailMemory.get(key)?.let { return it }
-    return thumbnailLocks[(key.hashCode() and Int.MAX_VALUE) % thumbnailLocks.size].withLock {
-        (thumbnailMemory.get(key) ?: readThumbnailFile(thumbnailFile(context, uri, kind, side, identity, square), side))
+    val fast=quickTier(side,identity)
+    val memory=if(fast)quickThumbnailMemory else thumbnailMemory
+    val locks=if(fast)quickThumbnailLocks else thumbnailLocks
+    memory.get(key)?.let { return it }
+    return locks[(key.hashCode() and Int.MAX_VALUE) % locks.size].withLock {
+        (memory.get(key) ?: readThumbnailFile(thumbnailFile(context, uri, kind, side, identity, square), side))
             ?.takeIf{com.domenota.medialoader.data.library.GalleryThumbnailDiskFence.current(epoch)}
-            ?.also { thumbnailMemory.put(key, it) }
+            ?.also { memory.put(key, it) }
     }
 }
 

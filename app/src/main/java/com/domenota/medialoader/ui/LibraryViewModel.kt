@@ -658,6 +658,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
         addressed.status == com.domenota.medialoader.data.storage.SavedFileStatus.PRESENT &&
             row.id == media.id && row.savedUri == media.uri && row.mediaType == media.type &&
             row.sizeBytes == media.size && row.createdAtEpochMillis == media.date &&
+            (row.bulkMediaKey ?: row.groupId) == media.bucket &&
             media.physical != null && ref.aliases.singleOrNull { it.startsWith("file-stat:") } == media.physical &&
             !visibility.excluded(ref) && !collectionRefBlocked(ref, privacy) &&
             archive.none { archived ->
@@ -699,7 +700,10 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                 val tag=galleryStartupFence(stamp,basis)
                 if(!galleryStartupStampCompatible(stamp,phone.storeStamp(),writing) || !galleryStartupStillAllowed(basis) ||
                     (writing&&!galleryStartupVerifiedWrite(basis,stamp)))miss("PROOF_CHANGED")
-                else GalleryStartupProof(tag,stamp)
+                else GalleryStartupProof(tag,stamp).also {
+                    com.domenota.medialoader.core.logging.AppLog.verboseSampled("Library","gallery-proof-ok:$writing",
+                        "Gallery startup proof · write=$writing · result=READY · ms=${android.os.SystemClock.elapsedRealtime()-started}")
+                }
             }catch(e:CancellationException){throw e}
             catch(_:Exception){miss("PROOF_ERROR")}
         }

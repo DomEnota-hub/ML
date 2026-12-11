@@ -48,7 +48,9 @@ internal fun rememberVisualProviderPreview(
     privacy: Set<String>?,
     visibility: FolderVisibilityLibraryGuard?,
     archive: List<SimpleArchiveRecord>?,
+    canonicalComplete: Boolean = false,
 ): GalleryStartupDisplay? {
+    val context = LocalContext.current.applicationContext
     val privacyGeneration by DuplicatePrivacyGuard.changes.collectAsStateWithLifecycle()
     val moveOwners by model.galleryStartupPrivateMoves.collectAsStateWithLifecycle()
     val recovering by HistoricalRecoverySignals.isRunning.collectAsStateWithLifecycle()
@@ -60,22 +62,33 @@ internal fun rememberVisualProviderPreview(
         archiveRevision, privacyGeneration, active) { mutableStateOf<GalleryStartupDisplay?>(null) }
 
     LaunchedEffect(pictures.revision, pictures.accessEpoch, privacy, visibility, archive,
-        archiveRevision, privacyGeneration, active) {
-        if (!active || privacy == null || visibility == null || archive == null) return@LaunchedEffect
+        archiveRevision, privacyGeneration, active, canonicalComplete) {
+        if (!active || canonicalComplete || privacy == null || visibility == null || archive == null) return@LaunchedEffect
         val admittedGeneration = privacyGeneration
         fun valid() = model.visualProviderPreviewAllowed(
             pictures, privacy, visibility, admittedGeneration, archiveRevision
         )
         if (!valid()) return@LaunchedEffect
         if (!model.visualProviderPreviewJournalReady() || !valid()) return@LaunchedEffect
-        val first = withContext(Dispatchers.Default) {
-            visualProviderPreviewRows(pictures, privacy, visibility, archive)
+        val started = android.os.SystemClock.elapsedRealtime()
+        val excluded = withContext(Dispatchers.IO) {
+            com.domenota.medialoader.ui.screens.gallery.GalleryAlbumSettingsStore(context)
+                .load(LibrarySource.PHONE.name).excludedFromMedia
         }
-        if (first.isEmpty() || !valid()) return@LaunchedEffect
+        val first = withContext(Dispatchers.Default) {
+            visualProviderPreviewRows(pictures, privacy, visibility, archive, excluded)
+        }
+        if (first.isEmpty() || !valid()) {
+            com.domenota.medialoader.core.logging.AppLog.verboseSampled("Library","gallery-provider-preview-empty",
+                "Gallery provider preview · result=EMPTY_OR_REVOKED · excluded=${excluded.size} · logicalExcluded=${excluded.count{it.startsWith("folder:")}} · ms=${android.os.SystemClock.elapsedRealtime()-started}")
+            return@LaunchedEffect
+        }
         val snapshot = StartupGallery(emptyList(), 0, 0, 0, null, null, null, first, null, emptyList())
         display = GalleryStartupDisplay(snapshot, ::valid, verify = { media ->
             valid() && model.verifyVisualProviderPreviewRow(media, privacy, visibility, archive) && valid()
-        }, hasAlbumSummary = false)
+        }, hasAlbumSummary = false, excludedFromMedia = excluded)
+        com.domenota.medialoader.core.logging.AppLog.i("Library",
+            "Gallery provider preview · result=READY · rows=${first.size} · excluded=${excluded.size} · ms=${android.os.SystemClock.elapsedRealtime()-started}")
     }
     return display?.takeIf { active && it.valid() }
 }
@@ -85,8 +98,12 @@ internal fun visualProviderPreviewRows(
     privacy: Set<String>,
     visibility: FolderVisibilityLibraryGuard,
     archive: List<SimpleArchiveRecord>,
+    excludedFromMedia: Set<String> = emptySet(),
 ): List<StartupMedia> {
     if (visibility.policy.unknownPending) return emptyList()
+    // Raw provider rows cannot prove the eventual logical ML assignment.
+    // Preserve exclusions by waiting for the durable/canonical projection in that case.
+    if (excludedFromMedia.any { !it.startsWith("device:") }) return emptyList()
     if (visibility.policy.excludedFolders.isNotEmpty()) {
         // A raw provider row cannot infer the folder assignment of its ML
         // history alias. Do not preview through an exclusion without locators.
@@ -103,15 +120,17 @@ internal fun visualProviderPreviewRows(
     return pictures.items.asSequence().mapNotNull { row ->
         val uri = row.savedUri ?: return@mapNotNull null
         val aliases = pictures.identities[uri] ?: return@mapNotNull null
-        val ref = LibraryMediaRef(row.id, aliases + row.id, row, null,
-            row.bulkMediaKey ?: row.groupId, row.groupId)
+        val bucket = row.bulkMediaKey ?: row.groupId
+        if (excludedFromMedia.isNotEmpty() && (bucket == null || "device:$bucket" in excludedFromMedia))
+            return@mapNotNull null
+        val ref = LibraryMediaRef(row.id, aliases + row.id, row, null, bucket, row.groupId)
         if (visibility.excluded(ref) || collectionRefBlocked(ref, privacy) ||
             SimpleArchivePolicy.isArchived(archiveByUri[uri].orEmpty(),
                 SimpleArchiveCandidate(row.id, uri, row.mediaType, row.sizeBytes))) return@mapNotNull null
         val physical = aliases.singleOrNull { it.startsWith("file-stat:") } ?: return@mapNotNull null
         if (!seen.add(row.id)) return@mapNotNull null
         StartupMedia(row.id, uri, row.originalName, row.mediaType, row.sizeBytes,
-            row.createdAtEpochMillis, null, row.bulkMediaKey, false,
+            row.createdAtEpochMillis, null, bucket, false,
             galleryThumbnailVersion(row, pictures.fingerprints[uri], physical), physical)
     }.take(36).toList()
 }
@@ -200,11 +219,24 @@ internal fun galleryStartupStampCompatible(expected:PhoneStoreStamp,current:Phon
 
 /** Bounded first-screen warmup: quick access covers, album covers, and
  * the first grid page. Stable deduplication by the committed media ID. */
-internal fun startupThumbnailCandidates(rows: List<StartupMedia>, albums: List<StartupAlbum>): List<StartupMedia> {
+internal fun startupThumbnailCandidates(rows: List<StartupMedia>, albums: List<StartupAlbum>,
+    settings: com.domenota.medialoader.ui.screens.gallery.GalleryAlbumSettings? = null): List<StartupMedia> {
     val byId = rows.associateBy { it.id }
-    val first = rows.take(36)
-    val coverRows = albums.mapNotNull { it.coverId?.let(byId::get) }
-    val recent = listOfNotNull(rows.maxByOrNull { it.date },
+    val excluded = settings?.excludedFromMedia.orEmpty()
+    val visible = rows.filter { row ->
+        (row.folder == null || "folder:${row.folder}" !in excluded) &&
+            (row.bucket == null || "device:${row.bucket}" !in excluded)
+    }
+    val first = visible.take(36)
+    val ordered = if (settings == null) albums else {
+        val byKey = albums.associateBy { it.key }
+        com.domenota.medialoader.ui.screens.gallery.orderedGalleryAlbums(albums.map {
+            com.domenota.medialoader.ui.screens.gallery.GalleryAlbum(it.key,it.name,it.origin,it.count,null)
+        },settings).filter { it.key !in settings.hiddenAlbums }
+            .sortedBy { it.key !in settings.quickAlbums }.mapNotNull { byKey[it.key] }
+    }
+    val coverRows = ordered.mapNotNull { it.coverId?.let(byId::get) }
+    val recent = listOfNotNull(visible.maxByOrNull { it.date },
         rows.filter { it.type == com.domenota.medialoader.core.model.MediaType.VIDEO }.maxByOrNull { it.date },
         rows.filter { it.favorite }.maxByOrNull { it.date })
     return (recent + coverRows.take(12) + first).asSequence()
@@ -288,8 +320,11 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
     val latestScanning by rememberUpdatedState(scanning)
     val latestAppComplete by rememberUpdatedState(appComplete)
     // Provider refreshes must not cancel an already-admitted public preview.
-    var display by remember(basis,source,foreground,complete){mutableStateOf<GalleryStartupDisplay?>(null)}
-    var admittedProof by remember(basis,source,foreground,complete){mutableStateOf<GalleryStartupProof?>(null)}
+    var display by remember(basis,source,foreground){mutableStateOf<GalleryStartupDisplay?>(null)}
+    var admittedProof by remember(basis,source,foreground){mutableStateOf<GalleryStartupProof?>(null)}
+    // Keep an admitted preview through the catalogue -> prepared-grid handoff.
+    // The screen stops displaying it as soon as the canonical grid can draw.
+    var lastCommitted by remember(cache,source){mutableStateOf<Pair<GalleryStartupProof,GalleryBrowseInventory>?>(null)}
     // A provider revision retries a missed early read, but does not discard an
     // admitted frame or repeat the snapshot query on a routine refresh.
     LaunchedEffect(basis,source,foreground,complete,pictures.revision) {
@@ -303,7 +338,7 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
         val started=android.os.SystemClock.elapsedRealtime()
         val proof=model.galleryStartupProof(expected,false)?:return@LaunchedEffect
         fun valid()=latestBasis==expected&&latestSource==source&&
-            latestForeground&&!latestComplete&&model.galleryStartupStillAllowed(expected)
+            latestForeground&&model.galleryStartupStillAllowed(expected)
         val excluded=withContext(Dispatchers.IO) {
             com.domenota.medialoader.ui.screens.gallery.GalleryAlbumSettingsStore(context)
                 .load(source.name).excludedFromMedia
@@ -330,17 +365,23 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
         com.domenota.medialoader.core.logging.AppLog.i("Library",
             "Gallery startup cache ready · source=$source · albums=${snapshot.albums.size} · media=${snapshot.total} · ms=${android.os.SystemClock.elapsedRealtime()-started}")
     }
-    LaunchedEffect(basis,source,pictures.revision,inventory,complete,appComplete,scanning) {
+    LaunchedEffect(basis,source,pictures.revision,inventory,complete,appComplete,scanning,foreground) {
         val expected=basis?:return@LaunchedEffect
-        if(!complete||!appComplete||scanning)return@LaunchedEffect
-        // Never contend with first paint. The canonical catalogue remains the
-        // source of truth; the independent disk table is only a projection.
-        delay(150L)
+        if(!foreground||!complete||!appComplete||scanning)return@LaunchedEffect
+        // Restore the 267 first-paint quiet period. Don't start speculative
+        // maintenance while the viewer or another mode is active.
+        delay(400L)
         val expectedRevision=pictures.revision
         fun valid()=latestBasis==expected&&latestSource==source&&latestInventory===inventory&&latestComplete&&
-            latestAppComplete&&!latestScanning&&latestRevision==expectedRevision&&
+            latestAppComplete&&latestForeground&&!latestScanning&&latestRevision==expectedRevision&&
             model.galleryStartupStillAllowed(expected)
         if(!valid())return@LaunchedEffect
+        val previous=lastCommitted
+        if(previous!=null&&previous.second===inventory&&model.galleryStartupProofCurrent(expected,previous.first,writing=true)) {
+            com.domenota.medialoader.core.logging.AppLog.verboseSampled("Library","gallery-startup-write-reuse",
+                "Gallery startup cache write skipped · source=$source · reason=UNCHANGED_COMMITTED")
+            return@LaunchedEffect
+        }
         val payload=withContext(Dispatchers.Default) {
             galleryStartupPublicPayload(inventory,refs,expected,pictures)
         }
@@ -349,9 +390,13 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
         coroutineScope {
             launch {
                 delay(700L)
-                val candidates=withContext(Dispatchers.Default) {
-                    startupThumbnailCandidates(payload.rows,payload.albums)
+                val settings=withContext(Dispatchers.IO) {
+                    com.domenota.medialoader.ui.screens.gallery.GalleryAlbumSettingsStore(context).load(source.name)
                 }
+                val candidates=withContext(Dispatchers.Default) {
+                    startupThumbnailCandidates(payload.rows,payload.albums,settings)
+                }
+                val warmStarted=android.os.SystemClock.elapsedRealtime()
                 var attempted=0
                 var ready=0
                 // Work in bounded batches instead of abandoning every
@@ -369,7 +414,7 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
                 }
                 val completed=valid()
                 if(valid())com.domenota.medialoader.core.logging.AppLog.i("Library",
-                    "Gallery startup thumbnails · source=$source · candidates=${candidates.size} · attempted=$attempted · ready=$ready · completed=$completed")
+                    "Gallery startup thumbnails · source=$source · candidates=${candidates.size} · attempted=$attempted · ready=$ready · completed=$completed · ms=${android.os.SystemClock.elapsedRealtime()-warmStarted}")
             }
             if(!payload.complete) {
                 com.domenota.medialoader.core.logging.AppLog.i("Library",
@@ -378,11 +423,13 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
             }
             val proof=model.galleryStartupProof(expected,true)?:return@coroutineScope
             if(valid()&&model.galleryStartupProofCurrent(expected,proof,writing=true)) {
+                val writeStarted=android.os.SystemClock.elapsedRealtime()
                 val written=cache.write(source,proof.fence,payload.rows,payload.albums,::valid)
+                if(written&&valid())lastCommitted=proof to inventory
                 com.domenota.medialoader.core.logging.AppLog.i("Library",
-                    "Gallery startup cache write · source=$source · committed=$written · albums=${payload.albums.size} · media=${payload.rows.size}")
+                    "Gallery startup cache write · source=$source · committed=$written · albums=${payload.albums.size} · media=${payload.rows.size} · ms=${android.os.SystemClock.elapsedRealtime()-writeStarted}")
             }
         }
     }
-    return display?.takeIf{foreground&&!complete&&it.valid()}
+    return display?.takeIf{foreground&&it.valid()}
 }

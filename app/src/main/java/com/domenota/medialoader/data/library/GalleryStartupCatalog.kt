@@ -175,12 +175,18 @@ internal class GalleryStartupCatalog(context:Context) {
      */
     suspend fun read(source:LibrarySource,fence:String,excludedFromMedia:Set<String> = emptySet(),valid:()->Boolean):StartupGallery?=withContext(Dispatchers.IO){
         databaseMutex.withLock {
-            if(!file.isFile||fence.isBlank()||!valid())return@withLock null
+            fun miss(reason:String):StartupGallery? {
+                com.domenota.medialoader.core.logging.AppLog.verboseSampled("Library","gallery-sql-read:$reason",
+                    "Gallery startup SQL read · source=$source · result=$reason")
+                return null
+            }
+            if(!file.isFile)return@withLock miss("FILE_MISSING")
+            if(fence.isBlank()||!valid())return@withLock miss("GUARD_REVOKED")
             try {
                 SQLiteDatabase.openDatabase(file.path,null,SQLiteDatabase.OPEN_READONLY).use { db ->
                     val name=source.name
                     val total=db.rawQuery("SELECT total FROM generations WHERE source=? AND fence=?",arrayOf(name,fence)).use {
-                        if(it.moveToFirst())it.getInt(0) else return@withLock null
+                        if(it.moveToFirst())it.getInt(0) else return@withLock miss("FENCE_OR_SOURCE_MISMATCH")
                     }
                     require(total in 0..MAX_ROWS)
                     val actual=db.rawQuery("SELECT COUNT(*) FROM media WHERE source=?",arrayOf(name)).use{it.moveToFirst();it.getInt(0)}
@@ -210,13 +216,13 @@ internal class GalleryStartupCatalog(context:Context) {
                         page("AND m.favorite=1",emptyArray(),1,"m.created DESC,m.pos").firstOrNull(),
                         page(allClause,allArgs,PAGE),
                         camera,camera?.let{page("AND m.bucket=?",arrayOf(it.removePrefix("device:")),PAGE)}.orEmpty())
-                    snapshot.takeIf{valid()}
+                    if(valid())snapshot else miss("GUARD_REVOKED_AFTER_READ")
                 }
             } catch(e:CancellationException){throw e}
             catch(_:android.database.sqlite.SQLiteDatabaseCorruptException){
-                SQLiteDatabase.deleteDatabase(file);null
+                SQLiteDatabase.deleteDatabase(file);miss("CORRUPT")
             }
-            catch(_:Exception){null}
+            catch(e:Exception){miss("READ_ERROR_${e.javaClass.simpleName}")}
         }
     }
 

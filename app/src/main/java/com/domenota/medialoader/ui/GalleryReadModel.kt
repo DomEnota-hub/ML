@@ -159,8 +159,8 @@ internal fun rememberGalleryReadModel(
         archive, galleryAccessEpoch, phoneGallery, galleryBrowse.value,
         galleryCatalogComplete, visualAppComplete, galleryPublicRefs)
     val providerStartup = rememberVisualProviderPreview(
-        gallerySource == LibrarySource.PHONE && galleryForeground && !galleryCatalogComplete && savedStartup == null,
-        libraryModel, phoneGallery, libraryPrivateKeys, visibilityGuard, archive)
+        gallerySource == LibrarySource.PHONE && galleryForeground && savedStartup == null,
+        libraryModel, phoneGallery, libraryPrivateKeys, visibilityGuard, archive, galleryCatalogComplete)
     val startup = savedStartup ?: providerStartup
     return GalleryReadModel(galleryBrowse, galleryRetentionAccess, galleryCatalogComplete,
         galleryForegroundPending, galleryReadyReported, galleryAssignments, galleryBuckets, startup)
