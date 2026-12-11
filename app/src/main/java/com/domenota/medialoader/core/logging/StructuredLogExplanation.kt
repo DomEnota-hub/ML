@@ -76,6 +76,8 @@ internal object StructuredLogExplanation {
         "PRIVATE_MOVE" to "Выполняется перенос в Личное",
         "RECOVERY" to "Выполняется восстановление",
         "VISIBILITY_NOT_ELIGIBLE" to "Требуется основной каталог для текущей видимости",
+        "VISIBILITY_UNKNOWN" to "Правила видимости не подтверждены",
+        "VISIBILITY_TRANSFER_PENDING" to "Перенос скрытых файлов не завершён",
         "NO_EXACT_SNAPSHOT_OR_REVOKED" to "Нет точного допустимого снимка",
         "PROOF_CHANGED" to "Условия проверки изменились",
         "INCOMPLETE_PUBLIC_PAYLOAD" to "Открытый каталог неполон",
@@ -145,6 +147,9 @@ internal object StructuredLogExplanation {
                 "Gallery startup cache write" -> join("Результат сохранения каталога галереи",
                     f.bool("committed", "Запись подтверждена", "Запись не подтверждена"),
                     metric("albums", "Альбомов"), metric("media", "Медиафайлов"))
+                "Gallery startup thumbnails" -> join("Подготовка быстрых миниатюр",
+                    metric("candidates", "Кандидатов"), metric("attempted", "Проверено и запрошено"),
+                    metric("ready", "Готово"), f.bool("completed", "Проход завершён", "Лимит времени")),
                 "Gallery startup proof miss" -> join("Не подтверждена актуальность быстрого каталога",
                     f.bool("write", "При сохранении", "При чтении"), f.label("reason", startupReasons), ms())
                 "Gallery startup cache ready" -> join("Восстановлен сохранённый каталог галереи",
@@ -424,6 +429,8 @@ internal object StructuredLogExplanation {
             "Thumbnail" -> when (event) {
                 "Local preview unavailable" -> join("Локальная миниатюра недоступна", f.bool("remoteFallback", "Допускается удалённый источник", "Удалённый источник не используется"))
                 "Local thumbnail decode failed" -> "Не удалось декодировать локальную миниатюру."
+                "Gallery quick thumbnail cache" -> join("Дисковый кеш быстрых миниатюр",
+                    f.label("result", mapOf("DISK_HIT" to "Миниатюра прочитана", "DISK_MISS" to "Сохранённая миниатюра не найдена")))
                 "Fetch" -> when (f.number("status")) {
                     200L -> "Сервер изображения ответил успешно; показ миниатюры проверяется отдельно."
                     403L -> "Сервер изображения отказал в доступе (HTTP 403)."

@@ -249,7 +249,14 @@ private fun loadCachedOrCreateThumbnail(
     val audioRevision = AudioThumbnailInvalidation.revision(savedUri).takeIf { kind == MediaKind.AUDIO }
     val cacheFile = thumbnailFile(context, savedUri, kind, side, identityToken, gallerySquare)
     if(!com.domenota.medialoader.data.library.GalleryThumbnailDiskFence.current(galleryEpoch))return null
-    readThumbnailFile(cacheFile, side)?.let { return it.takeIf{com.domenota.medialoader.data.library.GalleryThumbnailDiskFence.current(galleryEpoch)} }
+    readThumbnailFile(cacheFile, side)?.let { bitmap ->
+        val current=com.domenota.medialoader.data.library.GalleryThumbnailDiskFence.current(galleryEpoch)
+        if(current&&galleryEpoch!=null&&side==GALLERY_QUICK_SIDE)
+            AppLog.verboseSampled("Thumbnail","gallery-quick-disk","Gallery quick thumbnail cache · result=DISK_HIT")
+        return bitmap.takeIf{current}
+    }
+    if(galleryEpoch!=null&&side==GALLERY_QUICK_SIDE)
+        AppLog.verboseSampled("Thumbnail","gallery-quick-miss","Gallery quick thumbnail cache · result=DISK_MISS")
 
     val saved = Uri.parse(savedUri)
     val square = if (gallerySquare && Build.VERSION.SDK_INT >= 28) decodeGallerySquare(context, saved, side) else null

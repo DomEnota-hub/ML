@@ -15,6 +15,8 @@ import com.domenota.medialoader.data.storage.HistoricalRecoverySignals
 import com.domenota.medialoader.ui.screens.gallery.GalleryBrowseInventory
 import com.domenota.medialoader.ui.components.prepareGalleryQuickThumbnail
 import com.domenota.medialoader.ui.model.toUi
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -114,16 +116,11 @@ internal fun visualProviderPreviewRows(
     }.take(36).toList()
 }
 
-/** Deliberately conservative for the initial independent read path: legacy
- * hidden/restored locators and pending archive scopes use the canonical path.
- * A missing guard or a changed MediaStore version/generation is a cache miss.
- */
+/** Stable exclusions are part of the proof, not a reason to disable public
+ * presentation. Unknown visibility and unfinished transfers remain fail-closed. */
 internal fun galleryStartupEligible(guard:FolderVisibilityLibraryGuard):Boolean =
     !guard.policy.unknownPending && guard.policy.pendingFolder==null &&
-    guard.policy.excludedFolders.isEmpty() && guard.policy.snapshot.receipts.isEmpty() &&
-    guard.policy.retiredPhoneLocators.isEmpty() && guard.policy.archiveBlockedIds.isEmpty() &&
-    guard.policy.archiveBlockedUris.isEmpty() && guard.policy.archiveBlockedAliases.isEmpty() &&
-    guard.external.none{it.visibilityManaged}
+        guard.policy.pendingMembers.isEmpty()
 
 /** Deterministic length-prefixed digest. The access epoch and simple-archive
  * revision are process fences, not persisted identity; archive membership is hashed.
@@ -144,7 +141,33 @@ internal fun galleryStartupFence(stamp:PhoneStoreStamp,basis:GalleryStartupBasis
         field(row.privateSourceUri);field(row.groupId);field(row.bulkMediaKey);field(row.durationMs?.toString())
         field(row.previewUrl);field(row.derivedFromId)
     }
-    field("startup-gallery-v3");field(stamp.versions);field(stamp.generation)
+    fun stringSet(label:String,values:Set<String>) {
+        field(label);field(values.size.toString());values.sorted().forEach(::field)
+    }
+    fun receipt(record:com.domenota.medialoader.data.catalog.visibility.VisibilityMoveRecord) {
+        field(record.operationId);field(record.folderId);field(record.downloadId);field(record.direction.name)
+        field(record.sourceUri);field(record.sourceName);field(record.sourceModifiedMillis?.toString())
+        field(record.fingerprint.bytes.toString());field(record.fingerprint.sha256);field(record.destinationToken)
+        field(record.destinationUri);field(record.phase.name);field(record.catalogSourceUri)
+        val origin=record.publicOrigin
+        field((origin!=null).toString())
+        if(origin!=null) {
+            field(origin.uri);field(origin.volume);field(origin.relativePath);field(origin.name);field(origin.mime)
+            field(origin.physicalPath);field(origin.bytes.toString());field(origin.modifiedSeconds.toString())
+            field(origin.addedSeconds.toString());field(origin.takenMillis?.toString());field(origin.owner)
+        }
+    }
+    field("startup-gallery-v4");field(stamp.versions);field(stamp.generation)
+    val policy=basis.visibility.policy
+    field("visibility-policy");field(policy.unknownPending.toString());field(policy.pendingFolder)
+    stringSet("hidden",policy.snapshot.hiddenFolders)
+    stringSet("nomedia",policy.nomediaHiddenFolders)
+    stringSet("retired",policy.snapshot.retiredLocators)
+    stringSet("archive-id",policy.archiveBlockedIds)
+    stringSet("archive-uri",policy.archiveBlockedUris)
+    stringSet("archive-alias",policy.archiveBlockedAliases)
+    field(policy.snapshot.receipts.size.toString());policy.snapshot.receipts.sortedBy{it.downloadId}.forEach(::receipt)
+    field(policy.pendingMembers.size.toString());policy.pendingMembers.forEach(::receipt)
     field(basis.archive.size.toString());basis.archive.sortedBy{it.catalogId}.forEach {
         field(it.catalogId);field(it.savedUri);field(it.mediaType.name)
         field(it.fileSizeBytes?.toString());field(it.archivedAtMillis.toString())
@@ -181,6 +204,38 @@ internal fun startupThumbnailCandidates(rows: List<StartupMedia>, albums: List<S
         .distinctBy { it.id }.take(48).toList()
 }
 
+/** Only the already-admitted public slice can enter the persistent preview.
+ * Scoped/hidden album summaries may contain legitimate explicit-only counts,
+ * but are deliberately excluded rather than persisted as public metadata. */
+internal data class GalleryStartupPayload(val rows:List<StartupMedia>,val albums:List<StartupAlbum>,val complete:Boolean)
+
+internal fun galleryStartupPublicPayload(inventory:GalleryBrowseInventory,refs:List<LibraryMediaRef>,
+    basis:GalleryStartupBasis,pictures:PhoneLibraryState):GalleryStartupPayload {
+    val byId=refs.associateBy{it.item.id}
+    val archivedByUri=basis.archive.groupBy{it.savedUri}
+    val excluded=basis.visibility.policy.excludedFolders
+    val rows=inventory.media.mapNotNull { row ->
+        val uri=row.savedUri?:return@mapNotNull null
+        val folder=inventory.catalog[row.id]?.folderId
+        if(row.isPrivate||row.hidden||folder in excluded||
+            SimpleArchivePolicy.isArchived(archivedByUri[uri].orEmpty(),
+                SimpleArchiveCandidate(row.id,uri,row.mediaType,row.sizeBytes)))return@mapNotNull null
+        val ref=byId[row.id]?.takeIf{it.item==row}?:return@mapNotNull null
+        if(collectionRefBlocked(ref,basis.privacy)||basis.visibility.excluded(ref))return@mapNotNull null
+        val physical=ref.aliases.singleOrNull{it.startsWith("file-stat:")}
+        val version=galleryThumbnailVersion(row,pictures.fingerprints[uri],physical)
+        StartupMedia(row.id,uri,row.originalName,row.mediaType,row.sizeBytes,row.createdAtEpochMillis,
+            folder,inventory.buckets[row.id]?.id,inventory.catalog[row.id]?.isFavorite==true,version,physical)
+    }
+    val albums=inventory.albums.filterNot {
+        it.key.startsWith("folder:")&&it.key.removePrefix("folder:") in excluded
+    }.map { StartupAlbum(it.key,it.name,it.origin,it.count,it.cover?.id) }
+    val ids=rows.mapTo(HashSet()){it.id}
+    val complete=rows.size==inventory.media.size&&ids.size==rows.size&&
+        albums.all{it.count in 0..rows.size&&(it.coverId==null||it.coverId in ids)}
+    return GalleryStartupPayload(rows,albums,complete)
+}
+
 @Composable
 internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boolean,model:LibraryViewModel,
     privacy:Set<String>?,visibility:FolderVisibilityLibraryGuard?,history:CollectionHistorySnapshot?,
@@ -207,7 +262,8 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
         archive == null -> "ARCHIVE_PENDING"
         moving != 0 -> "PRIVATE_MOVE"
         recovering -> "RECOVERY"
-        !galleryStartupEligible(visibility) -> "VISIBILITY_NOT_ELIGIBLE"
+        visibility.policy.unknownPending -> "VISIBILITY_UNKNOWN"
+        visibility.policy.pendingFolder!=null||visibility.policy.pendingMembers.isNotEmpty() -> "VISIBILITY_TRANSFER_PENDING"
         else -> "ELIGIBLE"
     }
     LaunchedEffect(foreground,source,basisStatus) {
@@ -221,6 +277,8 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
     val latestSource by rememberUpdatedState(source)
     val latestRevision by rememberUpdatedState(pictures.revision)
     val latestForeground by rememberUpdatedState(foreground)
+    val latestScanning by rememberUpdatedState(scanning)
+    val latestAppComplete by rememberUpdatedState(appComplete)
     var display by remember(basis,source,pictures.revision,foreground,complete){mutableStateOf<GalleryStartupDisplay?>(null)}
     LaunchedEffect(basis,source,pictures.revision,foreground,complete) {
         val expected=basis?:return@LaunchedEffect
@@ -257,53 +315,47 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
         // Never contend with first paint. The canonical catalogue remains the
         // source of truth; the independent disk table is only a projection.
         delay(400L)
-        val proof=model.galleryStartupProof(expected,true)?:return@LaunchedEffect
+        val expectedRevision=pictures.revision
         fun valid()=latestBasis==expected&&latestSource==source&&latestInventory===inventory&&latestComplete&&
+            latestAppComplete&&latestForeground&&!latestScanning&&latestRevision==expectedRevision&&
             model.galleryStartupStillAllowed(expected)
+        if(!valid())return@LaunchedEffect
         val payload=withContext(Dispatchers.Default) {
-            val byId=refs.associateBy{it.item.id}
-            val archivedByUri=expected.archive.groupBy{it.savedUri}
-            val rows=inventory.media.mapNotNull { row ->
-                val uri=row.savedUri?:return@mapNotNull null
-                if(row.isPrivate||row.hidden||SimpleArchivePolicy.isArchived(archivedByUri[uri].orEmpty(),
-                    SimpleArchiveCandidate(row.id,uri,row.mediaType,row.sizeBytes)))return@mapNotNull null
-                val ref=byId[row.id]?.takeIf{it.item.savedUri==uri}?:return@mapNotNull null
-                if(collectionRefBlocked(ref,expected.privacy))return@mapNotNull null
-                val physical=ref.aliases.singleOrNull{it.startsWith("file-stat:")}
-                val version=galleryThumbnailVersion(row,pictures.fingerprints[uri],physical)
-                StartupMedia(row.id,uri,row.originalName,row.mediaType,row.sizeBytes,row.createdAtEpochMillis,
-                    inventory.catalog[row.id]?.folderId,inventory.buckets[row.id]?.id,
-                    inventory.catalog[row.id]?.isFavorite==true,version,physical)
-            }
-            if(rows.size!=inventory.media.size)null else rows to inventory.albums.map {
-                StartupAlbum(it.key,it.name,it.origin,it.count,it.cover?.id)
-            }
+            galleryStartupPublicPayload(inventory,refs,expected,pictures)
         }
-        if(payload==null) {
-            com.domenota.medialoader.core.logging.AppLog.i("Library",
-                "Gallery startup cache write skipped · source=$source · reason=INCOMPLETE_PUBLIC_PAYLOAD")
-            return@LaunchedEffect
-        }
-        if(valid()&&model.galleryStartupProofCurrent(expected,proof)) {
-            val written=cache.write(source,proof.fence,payload.first,payload.second,::valid)
-            com.domenota.medialoader.core.logging.AppLog.i("Library",
-                "Gallery startup cache write · source=$source · committed=$written · albums=${payload.second.size} · media=${payload.first.size}")
-            // Prime only a small, useful window for the next process start.
-            // No full-library decoding, no high-resolution prefetch, no
-            // bypass of live physical identity or the thumbnail disk fence.
-            if (written && foreground) {
+        // Thumbnail preparation is a sibling of the snapshot writer. A failed
+        // proof/transaction must not suppress otherwise verified public frames.
+        coroutineScope {
+            launch {
                 delay(700L)
-                withTimeoutOrNull(2_000L) {
-                    val candidates = withContext(Dispatchers.Default) {
-                        startupThumbnailCandidates(payload.first, payload.second)
-                    }
-                    for (row in candidates) {
-                        if (!valid() || !latestForeground) break
-                        val version = row.version ?: continue
-                        if (!model.galleryStartupVerifyMedia(expected, proof, row) || !valid()) continue
-                        prepareGalleryQuickThumbnail(context, row.uri, row.row().toUi().kind, version)
-                    }
+                val candidates=withContext(Dispatchers.Default) {
+                    startupThumbnailCandidates(payload.rows,payload.albums)
                 }
+                var attempted=0
+                var ready=0
+                val completed=withTimeoutOrNull(2_000L) {
+                    for(row in candidates) {
+                        if(!valid())break
+                        val version=row.version?:continue
+                        if(!model.galleryStartupVerifyPublicMedia(expected,row)||!valid())continue
+                        attempted++
+                        if(prepareGalleryQuickThumbnail(context,row.uri,row.row().toUi().kind,version)!=null)ready++
+                    }
+                    true
+                }==true
+                if(valid())com.domenota.medialoader.core.logging.AppLog.i("Library",
+                    "Gallery startup thumbnails · source=$source · candidates=${candidates.size} · attempted=$attempted · ready=$ready · completed=$completed")
+            }
+            if(!payload.complete) {
+                com.domenota.medialoader.core.logging.AppLog.i("Library",
+                    "Gallery startup cache write skipped · source=$source · reason=INCOMPLETE_PUBLIC_PAYLOAD")
+                return@coroutineScope
+            }
+            val proof=model.galleryStartupProof(expected,true)?:return@coroutineScope
+            if(valid()&&model.galleryStartupProofCurrent(expected,proof)) {
+                val written=cache.write(source,proof.fence,payload.rows,payload.albums,::valid)
+                com.domenota.medialoader.core.logging.AppLog.i("Library",
+                    "Gallery startup cache write · source=$source · committed=$written · albums=${payload.albums.size} · media=${payload.rows.size}")
             }
         }
     }

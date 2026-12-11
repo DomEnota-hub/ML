@@ -599,7 +599,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
      * may paint while that index is rebuilt. */
     internal fun galleryStartupStillAllowed(basis: GalleryStartupBasis): Boolean {
         val context=getApplication<Application>()
-        return basis.privacy==privateKeys.value && basis.visibility==visibilityGuard.value &&
+        return galleryStartupEligible(basis.visibility) && basis.privacy==privateKeys.value && basis.visibility==visibilityGuard.value &&
             basis.history==collectionHistory.value && basis.epoch==galleryAccessEpochState.value &&
             mediaRepository.privateMoveBatchActive.value==0 &&
             !HistoricalRecoverySignals.isRunning.value &&
@@ -719,16 +719,30 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
     internal suspend fun galleryStartupProofCurrent(basis:GalleryStartupBasis,proof:GalleryStartupProof):Boolean =
         galleryStartupStillAllowed(basis)&&phone.storeStamp()==proof.stamp&&galleryStartupStillAllowed(basis)
 
-    internal suspend fun galleryStartupVerifyMedia(basis:GalleryStartupBasis,proof:GalleryStartupProof,
-        media:com.domenota.medialoader.data.library.StartupMedia):Boolean {
-        if(media.version==null||media.physical==null||!galleryStartupStillAllowed(basis))return false
-        if(com.domenota.medialoader.data.archive.SimpleArchivePolicy.isArchived(basis.archive,
-            com.domenota.medialoader.data.archive.SimpleArchiveCandidate(media.id,media.uri,media.type,media.size)))return false
+    /** Fresh addressed public proof. No persisted preview can exempt a hidden
+     * folder, retired alias or Archive entry. Independent from a cache write. */
+    internal suspend fun galleryStartupVerifyPublicMedia(basis:GalleryStartupBasis,
+        media:StartupMedia):Boolean = withContext(Dispatchers.IO) {
+        if(media.version==null||media.physical==null||!galleryStartupStillAllowed(basis)||
+            media.folder in basis.visibility.policy.excludedFolders||
+            HistoricalRecoverySignals.hasPendingJournal(getApplication()))return@withContext false
+        val history=basis.history.rows[media.id]
+        if(history!=null&&(history.savedUri!=media.uri||history.mediaType!=media.type||
+            history.hidden||history.isPrivate))return@withContext false
         val aliases=PublicMediaIdentity.capture(getApplication(),media.uri)
-        return aliases.count{it.startsWith("file-stat:")}==1&&media.physical in aliases&&
-            media.id !in basis.privacy&&aliases.none(basis.privacy::contains)&&
-            galleryStartupProofCurrent(basis,proof)
+        if(aliases.count{it.startsWith("file-stat:")}!=1||media.physical !in aliases)return@withContext false
+        val ref=LibraryMediaRef(media.id,aliases+media.id,history?:media.row(),history?.id)
+        !basis.visibility.excluded(ref)&&!collectionRefBlocked(ref,basis.privacy)&&
+            basis.archive.none { archived ->
+                archived.mediaType==media.type&&
+                    (archived.savedUri==media.uri||PublicMediaIdentity.uriKeys(archived.savedUri).any(aliases::contains))&&
+                    (archived.fileSizeBytes==null||media.size==null||archived.fileSizeBytes==media.size)
+            }&&galleryStartupStillAllowed(basis)
     }
+
+    internal suspend fun galleryStartupVerifyMedia(basis:GalleryStartupBasis,proof:GalleryStartupProof,
+        media:StartupMedia):Boolean =
+        galleryStartupVerifyPublicMedia(basis,media)&&galleryStartupProofCurrent(basis,proof)
 
     val privateKeys = mediaRepository.privateMediaIds
         .mapLatest<Set<String>, Set<String>?> { it }
