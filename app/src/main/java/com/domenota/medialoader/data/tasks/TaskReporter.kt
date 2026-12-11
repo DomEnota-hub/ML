@@ -9,16 +9,17 @@ internal class TaskReporter private constructor(private val owner: TaskOwner, pr
     private var operation: TaskDetails? = null
     @Synchronized fun report(status: TaskStatus = TaskStatus.RUNNING, files: TaskProgress? = null,
         percent: Int? = null, errors: Int = 0, wait: TaskWait? = null, stage: TaskStage? = null,
-        commands:Set<TaskCommand> = emptySet(), idle:Boolean=false, details:TaskDetails?=null, onCommand:((TaskCommand)->Unit)?=null) {
-        if (idle) operation=null
+        commands:Set<TaskCommand> = emptySet(), idle:Boolean=false, details:TaskDetails?=null,
+        historyEligible:Boolean=true, onCommand:((TaskCommand)->Unit)?=null) {
+        if (idle || !historyEligible) operation=null
         else if (operation==null || (last?.status?.terminal==true && !status.terminal)) {
             operation=TaskDetails(TaskCorrelation.create(),System.currentTimeMillis())
         }
         val base=operation
-        val metadata=if(idle)null else details?.copy(correlation=details.correlation?:base?.correlation,startedAt=details.startedAt?:base?.startedAt)?:base
+        val metadata=if(idle || !historyEligible)null else details?.copy(correlation=details.correlation?:base?.correlation,startedAt=details.startedAt?:base?.startedAt)?:base
         operation=metadata
         val row = TaskSnapshot(id, kind, status, files = files, errors = errors, wait = wait,
-            percent = percent, stage = stage, commands=commands, idle=idle, details=metadata)
+            percent = percent, stage = stage, commands=commands, idle=idle, details=metadata,historyEligible=historyEligible)
         if (row == last) return
         last = row
         TaskCenter.registry.record(owner, row.copy(updatedAt = System.currentTimeMillis()),onCommand)

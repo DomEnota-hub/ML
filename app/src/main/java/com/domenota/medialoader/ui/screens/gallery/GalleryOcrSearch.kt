@@ -29,7 +29,8 @@ internal enum class GalleryOcrPhase { WAITING_ACCESS, WAITING_CATALOG, PAUSED, W
 internal enum class OcrSearchStatus { COMPLETE, PARTIAL, NOT_READY, BLOCKED }
 internal data class OcrSearchResult(val ids:Set<String>,val status:OcrSearchStatus)
 internal data class GalleryOcrProgress(val phase: GalleryOcrPhase = GalleryOcrPhase.WAITING_ACCESS,
-    val done: Int = 0, val total: Int = 0, val failed: Int = 0, val unverified: Int = 0) {
+    val done: Int = 0, val total: Int = 0, val failed: Int = 0, val unverified: Int = 0,
+    val historyEligible: Boolean = false) {
     val complete get() = phase == GalleryOcrPhase.COMPLETE && done == total && failed == 0 && unverified == 0
     val fraction get() = total.takeIf { it > 0 && done in 0..it }?.let { done.toFloat()/it }
 }
@@ -49,6 +50,7 @@ internal class OcrSettledGeneration {
     }
     fun restore(token: Any?, retry: Long, admitted: Boolean): GalleryOcrProgress? =
         result.takeIf { admitted && token != null && generation === token && retry == nonce }
+            ?.copy(historyEligible = false)
 }
 
 /** Single execution with durable checkpoints; future task center observes it. */
@@ -114,7 +116,8 @@ internal fun rememberGalleryOcr(
     val livePreparationReady by rememberUpdatedState(preparation.ready)
     val settled = remember(fence) { OcrSettledGeneration() }
     val retryBudget = remember(fence) { OcrRetryBudget() }
-    var lastRetryNonce by remember(retryBudget) { mutableLongStateOf(controller.retryNonce) }
+    // A user retry requested while access is pending must survive a new fence.
+    var lastRetryNonce by remember(controller) { mutableLongStateOf(0L) }
     var lastFence by remember(controller) { mutableStateOf<Any?>(null) }
     val liveToken by rememberUpdatedState(token)
     val liveValidate by rememberUpdatedState(validate)
@@ -179,7 +182,8 @@ internal fun rememberGalleryOcr(
             else -> null
         }
         val commands=when { controller.enabled && !status.terminal -> setOf(TaskCommand.PAUSE); !controller.enabled && status==TaskStatus.PAUSED -> setOf(TaskCommand.RESUME); status in setOf(TaskStatus.FAILED,TaskStatus.PARTIAL) -> setOf(TaskCommand.RETRY); else -> emptySet() }
-        reporter.report(status,files=countProgress(p.done,p.total),errors=p.failed+p.unverified,wait=wait,stage=TaskStage.SCANNING,commands=commands,idle=idle,onCommand={ action ->
+        reporter.report(status,files=countProgress(p.done,p.total),errors=p.failed+p.unverified,wait=wait,stage=TaskStage.SCANNING,commands=commands,idle=idle,
+            historyEligible=p.historyEligible,onCommand={ action ->
             when(action) { TaskCommand.PAUSE -> if(controller.enabled)controller.toggle(); TaskCommand.RESUME -> if(!controller.enabled)controller.toggle(); TaskCommand.RETRY -> if(controller.progress.phase in setOf(GalleryOcrPhase.ERROR,GalleryOcrPhase.PARTIAL))controller.retry(); else -> Unit }
         })
     }
@@ -192,7 +196,7 @@ internal fun rememberGalleryOcr(
             lastFence=fence
         }
         if (current == null || !active()) {
-            controller.progress = controller.progress.copy(phase=GalleryOcrPhase.WAITING_CATALOG)
+            controller.progress = controller.progress.copy(phase=GalleryOcrPhase.WAITING_CATALOG,historyEligible=false)
             return@LaunchedEffect
         }
         // A terminal result for exactly the same photo input needs no SQL
@@ -204,7 +208,8 @@ internal fun rememberGalleryOcr(
             }
         }
         val total = current.candidates.size
-        val manualRetry=lastRetryNonce != controller.retryNonce
+        val requestedRetry=controller.retryNonce
+        val manualRetry=lastRetryNonce != requestedRetry
         if(manualRetry)retryBudget.reset()
         retryBudget.retain(current)
         val failed = linkedSetOf<String>()
@@ -214,10 +219,17 @@ internal fun rememberGalleryOcr(
         var lastPhase:GalleryOcrPhase?=null
         var lastDone=0
         var lastAt=started
+        var attemptedWork=false
+        var previousReadFailures=emptySet<String>()
         fun publish(phase: GalleryOcrPhase) {
-            controller.progress = GalleryOcrProgress(phase,ready.size,total,failed.size,current.unverified)
+            // A restored partial result is still partial for search and UI.
+            // Only a new real failure (or deliberate retry) creates a new
+            // partial history event; an old skipped failure is not a new task.
+            val historyEligible=phase==GalleryOcrPhase.ERROR || attemptedWork &&
+                (phase!=GalleryOcrPhase.PARTIAL || manualRetry || failed.any { it !in previousReadFailures })
+            controller.progress = GalleryOcrProgress(phase,ready.size,total,failed.size,current.unverified,historyEligible)
             val now=SystemClock.elapsedRealtime()
-            if(lastPhase!=phase||ready.size-lastDone>=128||now-lastAt>=15_000L){
+            if(historyEligible && (lastPhase!=phase||ready.size-lastDone>=128||now-lastAt>=15_000L)){
                 AppLog.d("OCR","OCR_RUN session=$run phase=$phase indexed=${ready.size} total=$total failed=${failed.size} unverified=${current.unverified} reasons=${retryBudget.counts()} ms=${now-started}")
                 lastPhase=phase;lastDone=ready.size;lastAt=now
             }
@@ -258,7 +270,8 @@ internal fun rememberGalleryOcr(
             if (!active()) return@LaunchedEffect
             val persistedFailures=store.readFailures(current,epoch,::active,reset=manualRetry)
             if(!active())return@LaunchedEffect
-            lastRetryNonce=controller.retryNonce
+            lastRetryNonce=requestedRetry
+            previousReadFailures=persistedFailures.keys
             persistedFailures.forEach { (key,attempts) ->
                 current.byKey[key]?.let { retryBudget.restoreReadFailure(it,attempts) }
             }
@@ -270,6 +283,7 @@ internal fun rememberGalleryOcr(
                 currentCoroutineContext().ensureActive()
                 if (!active()) return@LaunchedEffect
                 if (!awaitResources()) return@LaunchedEffect
+                attemptedWork=true
                 publish(GalleryOcrPhase.RUNNING)
                 val verified = liveValidate(batch.map { it.ref.key }).associateBy { it.key }
                 val recognized = mutableListOf<Pair<GalleryOcrCandidate,String>>()
@@ -297,10 +311,15 @@ internal fun rememberGalleryOcr(
                             failed += candidate.key
                         }
                     } catch (cancelled: CancellationException) { throw cancelled }
-                    catch (_: Exception) {
+                    catch (_: SecurityException) {
+                        if (!active()) return@LaunchedEffect
+                        retryBudget.record(candidate,OcrFailureReason.VALIDATION)
+                        failed += candidate.key
+                    }
+                    catch (failure: GalleryOcrReadException) {
                         if (!active()) return@LaunchedEffect
                         retryBudget.record(candidate,OcrFailureReason.READ)
-                        val attempts=store.recordReadFailure(candidate,epoch,::active)
+                        val attempts=store.recordReadFailure(candidate,epoch,stage=failure.stage,active=::active)
                         retryBudget.restoreReadFailure(candidate,attempts)
                         failed += candidate.key
                     }
@@ -326,7 +345,7 @@ internal fun rememberGalleryOcr(
             publish(if (failed.isEmpty() && current.unverified == 0) GalleryOcrPhase.COMPLETE else GalleryOcrPhase.PARTIAL)
             if (active() && token != null) settled.remember(token,controller.retryNonce,controller.progress)
         } catch (cancelled: CancellationException) {
-            AppLog.d("OCR","OCR_RUN session=$run phase=CANCELLED ms=${SystemClock.elapsedRealtime()-started}")
+            if (attemptedWork) AppLog.d("OCR","OCR_RUN session=$run phase=CANCELLED ms=${SystemClock.elapsedRealtime()-started}")
             throw cancelled
         }
         catch (_: Exception) { if (active()) publish(GalleryOcrPhase.ERROR) }

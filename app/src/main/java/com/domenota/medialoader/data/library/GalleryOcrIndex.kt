@@ -13,6 +13,9 @@ import android.os.BatteryManager
 import com.domenota.medialoader.core.model.DownloadState
 import com.domenota.medialoader.core.model.MediaType
 import com.domenota.medialoader.data.editor.LocalTextOcr
+import com.domenota.medialoader.core.logging.AppLog
+import com.domenota.medialoader.core.logging.OcrFileDiagnostic
+import kotlinx.coroutines.CancellationException
 import com.domenota.medialoader.data.playback.PublicMediaIdentity
 import com.domenota.medialoader.data.storage.HistoricalRecoverySignals
 import org.json.JSONArray
@@ -120,6 +123,8 @@ internal data class GalleryOcrCandidate(
 }
 
 internal enum class OcrFailureReason { VALIDATION, SOURCE_CHANGED, READ, CHECKPOINT }
+internal enum class OcrReadStage { READ, DECODE, RECOGNIZE }
+internal class GalleryOcrReadException(val stage: OcrReadStage, cause: Exception) : Exception(cause)
 
 /** Retry budget scoped to the live access fence and exact source version.
  * READ counts may be restored from the guarded OCR index after process restart.
@@ -175,11 +180,15 @@ internal class GalleryOcrIndex(context: Context, name: String = FILE) {
         try {
             db.rawQuery("PRAGMA secure_delete=ON", null).use { it.moveToFirst() }
             db.execSQL("CREATE TABLE IF NOT EXISTS image_ocr (k TEXT PRIMARY KEY, v TEXT NOT NULL, body TEXT NOT NULL, aliases TEXT)")
-            db.execSQL("CREATE TABLE IF NOT EXISTS image_ocr_read_failure (k TEXT PRIMARY KEY, v TEXT NOT NULL, attempts INTEGER NOT NULL)")
+            db.execSQL("CREATE TABLE IF NOT EXISTS image_ocr_read_failure (k TEXT PRIMARY KEY, v TEXT NOT NULL, attempts INTEGER NOT NULL, aliases TEXT)")
             val columns = db.rawQuery("PRAGMA table_info(image_ocr)", null).use { cursor ->
                 buildSet { while (cursor.moveToNext()) add(cursor.getString(1)) }
             }
             if ("aliases" !in columns) db.execSQL("ALTER TABLE image_ocr ADD COLUMN aliases TEXT")
+            val failureColumns = db.rawQuery("PRAGMA table_info(image_ocr_read_failure)", null).use { cursor ->
+                buildSet { while (cursor.moveToNext()) add(cursor.getString(1)) }
+            }
+            if ("aliases" !in failureColumns) db.execSQL("ALTER TABLE image_ocr_read_failure ADD COLUMN aliases TEXT")
         } catch (failure: Throwable) { db.close(); throw failure }
     }
     private fun requireCurrent(epoch: Long, active: () -> Boolean) {
@@ -256,17 +265,32 @@ internal class GalleryOcrIndex(context: Context, name: String = FILE) {
                     if(reset)db.delete("image_ocr_read_failure",null,null)
                     val result=mutableMapOf<String,Int>()
                     val stale=mutableListOf<String>()
-                    db.rawQuery("SELECT k,v,attempts FROM image_ocr_read_failure",null).use { cursor ->
+                    val legacy = mutableListOf<String>()
+                    db.rawQuery("SELECT k,v,attempts,aliases IS NULL FROM image_ocr_read_failure",null).use { cursor ->
                         while(cursor.moveToNext()){
                             val key=cursor.getString(0)
                             val candidate=catalog.byKey[key]
-                            if(candidate!=null && candidate.version==cursor.getString(1) &&
-                                candidate.admitted(context,epoch) && cursor.getInt(2) in 1..2)
-                                result[key]=cursor.getInt(2)
-                            else stale+=key
+                            val attempts=cursor.getInt(2)
+                            // An absent row may be a temporary source/access change.
+                            // Hashed receipts are not searchable text or read authority.
+                            // Do not discard them merely because a catalogue omits the row.
+                            if (attempts !in 1..2) stale += key
+                            else if (candidate != null) {
+                                if (candidate.version != cursor.getString(1) || !candidate.admitted(context,epoch))
+                                    stale += key
+                                else {
+                                    result[key] = attempts
+                                    if (cursor.getInt(3) != 0) legacy += key
+                                }
+                            }
                         }
                     }
                     stale.forEach { db.delete("image_ocr_read_failure","k=?",arrayOf(it)) }
+                    legacy.forEach { key ->
+                        val candidate = requireNotNull(catalog.byKey[key])
+                        db.execSQL("UPDATE image_ocr_read_failure SET aliases=? WHERE k=? AND aliases IS NULL",
+                            arrayOf(candidate.identityRecord(), key))
+                    }
                     requireCurrent(epoch,active)
                     db.setTransactionSuccessful()
                     result
@@ -274,7 +298,8 @@ internal class GalleryOcrIndex(context: Context, name: String = FILE) {
             }
         }
     }
-    suspend fun recordReadFailure(candidate: GalleryOcrCandidate, epoch: Long, active: () -> Boolean): Int =
+    suspend fun recordReadFailure(candidate: GalleryOcrCandidate, epoch: Long,
+        stage: OcrReadStage? = null, active: () -> Boolean): Int =
         withContext(Dispatchers.IO) {
             synchronized(DuplicatePrivacyGuard.lock) {
                 requireCurrent(epoch,active)
@@ -287,12 +312,20 @@ internal class GalleryOcrIndex(context: Context, name: String = FILE) {
                             if(cursor.moveToFirst())cursor.getInt(0).coerceIn(0,2) else 0
                         }
                         val attempts=(previous+1).coerceAtMost(2)
-                        db.execSQL("INSERT OR REPLACE INTO image_ocr_read_failure(k,v,attempts) VALUES(?,?,?)",
-                            arrayOf(candidate.key,candidate.version,attempts))
+                        db.execSQL("INSERT OR REPLACE INTO image_ocr_read_failure(k,v,attempts,aliases) VALUES(?,?,?,?)",
+                            arrayOf(candidate.key,candidate.version,attempts,candidate.identityRecord()))
                         requireCurrent(epoch,active)
                         db.setTransactionSuccessful()
                         attempts
                     } finally { db.endTransaction() }
+                }.also { attempts ->
+                    // Explicit user diagnostic: a public basename only, no URI,
+                    // exception text, recognized content or private metadata.
+                    if (stage != null && active() && candidate.admitted(context,epoch) &&
+                        GalleryOcrPolicy.publicPhoto(candidate.ref,DuplicatePrivacyGuard.currentBlockedKeys())) {
+                        val name = OcrFileDiagnostic.basename(candidate.ref.item.originalName)
+                        AppLog.w("OCR","OCR_FILE_FAILURE · stage=$stage · attempt=$attempts · file=$name")
+                    }
                 }
             }
         }
@@ -337,9 +370,12 @@ internal class GalleryOcrIndex(context: Context, name: String = FILE) {
                     store.open().use { db ->
                         db.beginTransaction()
                         try {
-                            db.delete("image_ocr_read_failure",null,null)
+                            // Both checkpoints and failure receipts carry the same
+                            // hashed identity proof. An unrelated private move must
+                            // not reset an exhausted public file's retry budget.
+                            for (table in listOf("image_ocr", "image_ocr_read_failure")) {
                             val remove = mutableListOf<String>()
-                            db.rawQuery("SELECT k,aliases FROM image_ocr", null).use { cursor ->
+                            db.rawQuery("SELECT k,aliases FROM $table", null).use { cursor ->
                                 while (cursor.moveToNext()) {
                                     val keep = runCatching {
                                         val record = JSONObject(cursor.getString(1))
@@ -355,11 +391,12 @@ internal class GalleryOcrIndex(context: Context, name: String = FILE) {
                                     if (!keep) remove += cursor.getString(0)
                                 }
                             }
-                            if (remove.isNotEmpty()) db.compileStatement("DELETE FROM image_ocr WHERE k=?").use { statement ->
+                            if (remove.isNotEmpty()) db.compileStatement("DELETE FROM $table WHERE k=?").use { statement ->
                                 for (key in remove) {
                                     statement.bindString(1, key)
                                     statement.executeUpdateDelete()
                                 }
+                            }
                             }
                             db.setTransactionSuccessful()
                         } finally { db.endTransaction() }
@@ -374,12 +411,27 @@ internal object GalleryOcrReader {
     private const val EDGE = 2048
     fun charging(context: Context): Boolean = context.getSystemService(BatteryManager::class.java)?.isCharging == true
     suspend fun read(context: Context, candidate: GalleryOcrCandidate): String = withContext(Dispatchers.IO) {
-        val bitmap = decode(context, Uri.parse(requireNotNull(candidate.ref.item.savedUri)))
+        val bitmap = try {
+            decode(context, Uri.parse(requireNotNull(candidate.ref.item.savedUri)))
+        } catch (e: CancellationException) { throw e }
+        catch (e: SecurityException) { throw e }
+        catch (e: Exception) {
+            val stage = when {
+                Build.VERSION.SDK_INT >= 28 && e is ImageDecoder.DecodeException ->
+                    if (e.error == ImageDecoder.DecodeException.SOURCE_EXCEPTION) OcrReadStage.READ else OcrReadStage.DECODE
+                e is java.io.IOException -> OcrReadStage.READ
+                else -> OcrReadStage.DECODE
+            }
+            throw GalleryOcrReadException(stage,e)
+        }
         val bytes = bitmap.allocationByteCount.toLong()
         com.domenota.medialoader.core.logging.MediaResourceCounters.ocrAllocated(bytes)
         try {
             currentCoroutineContext().ensureActive()
-            LocalTextOcr.readIndexPage(context, bitmap).text
+            try { LocalTextOcr.readIndexPage(context, bitmap).text }
+            catch (e: CancellationException) { throw e }
+            catch (e: SecurityException) { throw e }
+            catch (e: Exception) { throw GalleryOcrReadException(OcrReadStage.RECOGNIZE,e) }
         } finally {
             bitmap.recycle()
             com.domenota.medialoader.core.logging.MediaResourceCounters.ocrReleased(bytes)

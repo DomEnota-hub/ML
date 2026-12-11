@@ -2,9 +2,21 @@ package com.domenota.medialoader.core.logging
 
 /**
  * Presentation-only rules. Event names and enum labels are allowlisted.
- * Never render arbitrary field values, URLs, file names, paths or IDs.
+ * Never render arbitrary field values, URLs, paths or IDs. The explicit
+ * OCR_FILE_FAILURE event alone may show a sanitized public basename.
  * Unknown values do not imply success, failure, or a root cause.
  */
+internal object OcrFileDiagnostic {
+    private const val MAX_NAME = 240
+    fun basename(value: String): String = value.substringAfterLast('/').substringAfterLast('\\')
+        .map { c -> if (Character.isISOControl(c) || Character.getType(c) == Character.FORMAT.toInt() ||
+            c == '·' || c == '=' || c == '\u2028' || c == '\u2029') '_' else c }
+        .joinToString("").trim().take(MAX_NAME).ifBlank { "неизвестно" }
+    fun display(value: String?): String? = value?.takeIf {
+        it.isNotBlank() && it.length <= MAX_NAME && basename(it) == it && '/' !in it && '\\' !in it
+    }
+}
+
 internal object StructuredLogExplanation {
     private val inlineField = Regex("""(?:^|[ ,])([A-Za-z][A-Za-z0-9_]*)=([A-Za-z0-9_-]+)(?=$|[ ,])""")
     private val firstWord = Regex("""^[A-Za-z_][A-Za-z0-9_]*""")
@@ -159,9 +171,18 @@ internal object StructuredLogExplanation {
                     metric("ptsUs", "Временная метка", " мкс"))
                 else -> null
             }
-            "OCR" -> if (key == "OCR_RUN") join("Индексация текста на фотографиях", phase(),
-                f.countProgress("indexed", "total", "Проиндексировано"), metric("failed", "Не обработано"),
-                metric("unverified", "Не проверено"), ms()) else null
+            "OCR" -> when (key) {
+                "OCR_RUN" -> join("Индексация текста на фотографиях", phase(),
+                    f.countProgress("indexed", "total", "Проиндексировано"), metric("failed", "Не обработано"),
+                    metric("unverified", "Не проверено"), ms())
+                "OCR_FILE_FAILURE" -> join("Не удалось обработать фотографию",
+                    OcrFileDiagnostic.display(f["file"])?.let { "Файл: $it" },
+                    f.label("stage", mapOf("READ" to "Ошибка чтения", "DECODE" to "Ошибка декодирования",
+                        "RECOGNIZE" to "Ошибка распознавания")),
+                    f.number("attempt")?.takeIf { it in 1L..2L }?.let { "Попытка: $it из 2" },
+                    if (f.number("attempt") == 2L) "Автоматические попытки исчерпаны" else null)
+                else -> null
+            }
             "Perf" -> when (key) {
                 "UI_STALL" -> join("Зафиксирована задержка интерфейса", metric("blockedMs", "Задержка", " мс"), screenLabel(f["screen"]), metric("heapUsedMiB", "Память приложения", " МиБ"))
                 "UI_RECOVERED" -> join("Отзывчивость интерфейса восстановлена", metric("blockedMs", "Длительность задержки", " мс"), screenLabel(f["screen"]))
