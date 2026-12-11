@@ -1,5 +1,10 @@
 package com.domenota.medialoader.ui
 
+import android.os.Environment
+import android.os.Process
+import android.os.storage.StorageManager
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.StorageVolumeBuilder
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
@@ -35,7 +40,13 @@ class GalleryArchiveDisplayTest {
                 "content://media/external/images/media/$id", 12, 123), null)
         val archived = ref("1")
         val ordinary = ref("2")
-        val store = SimpleArchiveStore(RuntimeEnvironment.getApplication())
+        val context = RuntimeEnvironment.getApplication()
+        val storage = context.getSystemService(StorageManager::class.java)
+        shadowOf(storage).resetStorageVolumeList()
+        shadowOf(storage).addStorageVolume(StorageVolumeBuilder("primary", context.cacheDir,
+            "Synthetic", Process.myUserHandle(), Environment.MEDIA_MOUNTED)
+            .setIsPrimary(true).setIsEmulated(true).build())
+        val store = SimpleArchiveStore(context)
         val records = mutableStateOf(runBlocking { store.archive(listOf(archived.item), ArchiveEntrySource.GALLERY) })
         val session = SimpleArchiveSession(store, records)
         runBlocking { session.refresh() }
