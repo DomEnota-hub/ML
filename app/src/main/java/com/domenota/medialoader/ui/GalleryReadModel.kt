@@ -47,7 +47,6 @@ internal fun rememberGalleryReadModel(
     phoneGallery: PhoneLibraryState,
     phoneValidationPending: Boolean,
     galleryRowsComplete: Boolean,
-    appComplete: Boolean,
     galleryAccessEpoch: Long,
     libraryPrivateKeys: Set<String>?,
     publicProjectionGuard: Set<String>?,
@@ -61,7 +60,6 @@ internal fun rememberGalleryReadModel(
     catalogAssignments: List<CatalogAssignmentEntity>,
     catalogFolders: List<CatalogFolderEntity>,
     libraryModel: LibraryViewModel,
-    historySnapshot: CollectionHistorySnapshot?,
     archive: List<SimpleArchiveRecord>?,
 ): GalleryReadModel {
     // remember uses structural equality: preserve the same immutable visual
@@ -148,15 +146,9 @@ internal fun rememberGalleryReadModel(
         }
     }
     val galleryForeground = appMode == AppMode.GALLERY && currentRoute == AppDestination.Home.route
-    val startup = if (gallerySource == LibrarySource.PHONE) {
-        rememberVisualProviderPreview(galleryForeground && !galleryCatalogComplete,
-            libraryModel, phoneGallery, libraryPrivateKeys, visibilityGuard, archive)
-    } else {
-        rememberGalleryStartupDisplay(gallerySource, galleryForeground,
-            libraryModel, libraryPrivateKeys, visibilityGuard, historySnapshot, catalogFolders,
-            archive, galleryAccessEpoch, phoneGallery, galleryBrowse.value,
-            galleryCatalogComplete, appComplete, galleryPublicRefs)
-    }
+    val startup = rememberVisualProviderPreview(
+        gallerySource == LibrarySource.PHONE && galleryForeground && !galleryCatalogComplete,
+        libraryModel, phoneGallery, libraryPrivateKeys, visibilityGuard, archive)
     return GalleryReadModel(galleryBrowse, galleryRetentionAccess, galleryCatalogComplete,
         galleryForegroundPending, galleryReadyReported, galleryAssignments, galleryBuckets, startup)
 }

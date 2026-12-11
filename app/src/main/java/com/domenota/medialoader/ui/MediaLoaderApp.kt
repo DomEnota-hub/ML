@@ -1052,10 +1052,10 @@ fun MediaLoaderApp(
         gallerySource, appMode, currentRoute, phoneGallery,
         visibleLibraryValidationPending(AppMode.GALLERY, visualCatalog, phoneGallery, PhoneLibraryState()),
         galleryAlbumCatalogComplete(visualCatalog, phoneGallery, gallerySource == LibrarySource.PHONE, true, true),
-        visualCatalog.appComplete, galleryAccessEpoch, libraryPrivateKeys, visualGuard,
+        galleryAccessEpoch, libraryPrivateKeys, visualGuard,
         visualAccess, visibilityGuard, visibilityFolders,
         galleryItems, visualDisplay.refs, visualDisplay.deviceAlbums, visualFolderRefs,
-        visualQueries.assignments, catalogFolders, libraryModel, historySnapshot,
+        visualQueries.assignments, catalogFolders, libraryModel,
         archivedRecords.takeIf { simpleArchiveLoaded && !archiveSession.busy && archiveSession.error == null })
     // Folder metadata is shared between Gallery and Downloads, but external
     // phone media must not appear as missing download-history rows.

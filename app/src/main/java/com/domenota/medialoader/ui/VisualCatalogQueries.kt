@@ -11,9 +11,10 @@ internal data class VisualCatalogQueries(val index: LibraryIndex = LibraryIndex(
     val historyRefs: List<LibraryMediaRef> = emptyList()) {
     fun matches(phone: PhoneLibraryState, privacy: Set<String>?, visibility: FolderVisibilityLibraryGuard?,
         appRefs: List<LibraryMediaRef>): Boolean =
-        historyRefs == appRefs.filter { it.item.mediaType != MediaType.AUDIO } && kind != null && index.ready && index.visualAppComplete && index.privacyKeys == privacy &&
+        kind != null && index.ready && index.visualAppComplete && index.privacyKeys == privacy &&
             index.visibility == visibility && index.galleryRevision == phone.revision &&
-            index.galleryAccessEpoch == phone.accessEpoch
+            index.galleryAccessEpoch == phone.accessEpoch &&
+            historyRefs == appRefs.filter { it.item.mediaType != MediaType.AUDIO }
 
     val display = GalleryDisplayInventory.build(index.refs, index.visibility?.external.orEmpty())
     val assignments = catalogAssignmentsForRefs(index.refs + index.hiddenRefs,
