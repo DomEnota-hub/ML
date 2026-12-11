@@ -30,6 +30,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.asImageBitmap
@@ -217,7 +218,12 @@ fun DownloadThumbnail(
             Image(
                 bitmap = local!!.asImageBitmap(),
                 contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().drawWithContent {
+                    drawContent()
+                    if (galleryVersion != null)
+                        com.domenota.medialoader.core.logging.GalleryStartupTrace.report(
+                            com.domenota.medialoader.core.logging.GalleryStartupTrace.Stage.THUMBNAIL_DRAW, once = true)
+                },
                 contentScale = ContentScale.Crop,
             )
         } else if (localReady) {

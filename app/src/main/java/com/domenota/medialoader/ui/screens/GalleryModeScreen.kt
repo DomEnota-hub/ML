@@ -312,6 +312,12 @@ internal fun GalleryModeScreen(
         }
     }
     val gridReady=grid!=null
+    LaunchedEffect(gridReady, selection, source) {
+        if (gridReady && preparedBrowse?.ready != false)
+            com.domenota.medialoader.core.logging.GalleryStartupTrace.report(
+                com.domenota.medialoader.core.logging.GalleryStartupTrace.Stage.ALBUM_CONTENT,
+                rows = grid?.visible?.size ?: 0)
+    }
     val shortcutAllMedia=grid?.allVisible ?: browse.media.takeIf{albumSettings.excludedFromMedia.isEmpty()}.orEmpty()
     val shortcutVideos = browse.videos
     val shortcutFavorites = browse.favorites

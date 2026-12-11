@@ -580,7 +580,7 @@ fun MediaLoaderApp(
         libraryPrivateKeys?.takeIf { visibilityReady && simpleArchiveLoaded }?.plus(visibilityBlocked)?.plus(archiveBlocked)
     }
     val visualState = rememberGalleryVisualState(visualQueries, visibilityGuard, libraryPrivateKeys,
-        phoneGallery, archiveSession, publicProjectionGuard)
+        phoneGallery, archiveSession)
     val visualPublicRefs = visualState.refs
     val visualDisplay = visualState.display
     val visualAccess = visualState.access
@@ -1052,10 +1052,10 @@ fun MediaLoaderApp(
         gallerySource, appMode, currentRoute, phoneGallery,
         visibleLibraryValidationPending(AppMode.GALLERY, visualCatalog, phoneGallery, PhoneLibraryState()),
         galleryAlbumCatalogComplete(visualCatalog, phoneGallery, gallerySource == LibrarySource.PHONE, true, true),
-        visualCatalog.appComplete, galleryAccessEpoch, libraryPrivateKeys, visualGuard,
+        galleryAccessEpoch, libraryPrivateKeys, visualGuard,
         visualAccess, visibilityGuard, visibilityFolders,
         galleryItems, visualDisplay.refs, visualDisplay.deviceAlbums, visualFolderRefs,
-        catalogAssignments, catalogFolders, externalByAlias, libraryModel, historySnapshot,
+        visualQueries.assignments, catalogFolders, libraryModel,
         archivedRecords.takeIf { simpleArchiveLoaded && !archiveSession.busy && archiveSession.error == null })
     // Folder metadata is shared between Gallery and Downloads, but external
     // phone media must not appear as missing download-history rows.
@@ -1999,13 +1999,17 @@ fun MediaLoaderApp(
                     }
                 }
                 val keys=libraryModel.privateKeys.value
-                checked && keys!=null && access==libraryModel.musicAccessEpoch.value &&
+                val allowed = checked && keys!=null && access==libraryModel.musicAccessEpoch.value &&
                     galleryAccess==libraryModel.galleryAccessEpoch.value &&
                     com.domenota.medialoader.data.archive.SimpleArchiveStore.revisionCurrent(archive) &&
                     !com.domenota.medialoader.data.storage.HistoricalRecoverySignals.isRunning.value &&
                     refs.all{ref->!collectionRefBlocked(ref,keys) &&
                         DuplicatePrivacyGuard.accepts(context,privacy,ref.appDownloadId?:ref.key,ref.aliases) &&
                         canOpenFolderMedia(ref.item,folder)}
+                if (allowed) com.domenota.medialoader.core.logging.GalleryStartupTrace.report(
+                    com.domenota.medialoader.core.logging.GalleryStartupTrace.Stage.ACTIONS_VERIFIED,
+                    rows = refs.size)
+                allowed
             }
         }
     }
@@ -3495,6 +3499,12 @@ fun MediaLoaderApp(
                     else accessibleDownloads.firstOrNull { it.id == (audioCurrentId ?: downloadId) }
                         ?: libraryRefsByAlias[audioCurrentId ?: downloadId]?.item
                         ?: accessibleDownloads.firstOrNull { it.id == downloadId }
+                LaunchedEffect(item?.id, item?.savedUri) {
+                    if (visualRoute && !privateViewer && item?.savedUri != null)
+                        com.domenota.medialoader.core.logging.GalleryStartupTrace.report(
+                            com.domenota.medialoader.core.logging.GalleryStartupTrace.Stage.VIEWER_SELECTION,
+                            rows = 1)
+                }
                 if (item == null || item.savedUri == null) {
                     // The provider may publish removal before the deletion host
                     // returns success. Keep the route inert until that result.

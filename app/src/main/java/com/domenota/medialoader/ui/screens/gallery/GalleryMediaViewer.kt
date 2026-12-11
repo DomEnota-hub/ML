@@ -85,6 +85,7 @@ internal fun GalleryMediaViewer(
     noteRef: (DownloadEntity) -> com.domenota.medialoader.data.library.LibraryMediaRef? = { null },
     queuePending: Boolean = false,
 ) {
+    val viewerStarted = remember { android.os.SystemClock.elapsedRealtime() }
     val photoCache = remember { com.domenota.medialoader.ui.screens.PhotoPreviewCache() }
     val posterCache = remember(privateMode) { VideoViewerPosterCache() }
     DisposableEffect(photoCache, posterCache) { onDispose { photoCache.clear(); posterCache.close() } }
@@ -115,6 +116,16 @@ internal fun GalleryMediaViewer(
     LaunchedEffect(selectionSession) {
         if (selectionSession != null) com.domenota.medialoader.core.logging.AppLog.i(
             "Viewer", "VISUAL_SELECTED session=$selectionSession type=${selection?.type}")
+    }
+    LaunchedEffect(selectionSession, synchronizedQueue, queuePending, currentAuthorized) {
+        if (!privateMode && currentAuthorized && synchronizedQueue && !queuePending) {
+            com.domenota.medialoader.core.logging.GalleryStartupTrace.report(
+                com.domenota.medialoader.core.logging.GalleryStartupTrace.Stage.VIEWER_READY,
+                viewerStarted, queue.size, once = true)
+            com.domenota.medialoader.core.logging.GalleryStartupTrace.report(
+                com.domenota.medialoader.core.logging.GalleryStartupTrace.Stage.ACTIONS_READY,
+                viewerStarted, 1, once = true)
+        }
     }
     // Keep fullscreen when navigating episodes through the player arrows.
     var fullscreen by rememberSaveable { mutableStateOf(false) }

@@ -18,6 +18,29 @@ class VisualCatalogQueriesTest {
         ready = true, refs = rows.toList(), galleryRevision = 4, appComplete = true,
         privacyKeys = emptySet(), visibility = guard, galleryAccessEpoch = 2))
 
+    @Test fun audioTagsCannotRestartVisualCollisionChecksButChangedAliasesMust() {
+        val row = ref("audio").let { it.copy(item = it.item.copy(mediaType = MediaType.AUDIO)) }
+        val tags = row.copy(item = row.item.copy(originalName = "edited", sourceAudioTitle = "new title"))
+        assertTrue(sameVisualCollisionFacts(listOf(row), listOf(tags)))
+        assertTrue(sameVisualHistoryIdentity(listOf(row.item), listOf(tags.item)))
+        assertFalse(sameVisualHistoryIdentity(listOf(row.item), listOf(tags.item.copy(sizeBytes = 999))))
+        assertFalse(sameVisualCollisionFacts(listOf(row), listOf(tags.copy(aliases = row.aliases + "physical:new"))))
+        assertFalse(sameVisualCollisionFacts(listOf(row), listOf(tags.copy(item = tags.item.copy(savedUri = "other")))))
+        assertFalse(sameVisualCollisionFacts(listOf(row), listOf(tags.copy(deviceAlbumId = "moved"))))
+        assertFalse(sameVisualHistoryIdentity(listOf(row.item), listOf(tags.item.copy(groupId = "moved"))))
+        assertFalse(sameVisualCollisionFacts(listOf(row), null))
+    }
+
+    @Test fun mixedConsumerAcceptsOnlyMatchingVisualHistoryAndPermissionGeneration() {
+        val row = ref("history", app = true)
+        val kind = com.domenota.medialoader.data.library.IncrementalMediaIndex().update(listOf(row), emptySet(), 2L)
+        val q = VisualCatalogQueries(queries(row).index, kind, listOf(row))
+        assertTrue(q.matches(phone, emptySet(), guard, listOf(row)))
+        assertFalse(q.matches(phone, emptySet(), guard, listOf(row.copy(item = row.item.copy(savedUri = "new")))))
+        assertFalse(q.matches(phone.copy(accessEpoch = 3), emptySet(), guard, listOf(row)))
+        assertFalse(q.matches(phone, setOf("private"), guard, listOf(row)))
+    }
+
     @Test fun resolvesVisualAliasesWithoutMixedCatalogAndRequiresExactLocator() {
         val row = ref("42")
         val q = queries(row)

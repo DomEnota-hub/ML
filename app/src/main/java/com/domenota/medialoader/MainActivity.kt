@@ -117,6 +117,8 @@ class MainActivity : ComponentActivity() {
         }
         window.decorView.doOnPreDraw {
             com.domenota.medialoader.core.logging.PerformanceLog.end("activity_first_pre_draw", startupAt)
+            com.domenota.medialoader.core.logging.GalleryStartupTrace.report(
+                com.domenota.medialoader.core.logging.GalleryStartupTrace.Stage.FIRST_FRAME, once = true)
             lifecycleScope.launch(Dispatchers.IO) {
                 runCatching { AudioWaveformPrecompute.schedule(applicationContext) }
                     .onFailure { AppLog.w("AudioWaveform", "Background scan deferred: ${it.javaClass.simpleName}") }
