@@ -579,7 +579,7 @@ fun MediaLoaderApp(
     val publicProjectionGuard=remember(libraryPrivateKeys,visibilityGuard,visibilityBlocked,archiveBlocked,simpleArchiveLoaded) {
         libraryPrivateKeys?.takeIf { visibilityReady && simpleArchiveLoaded }?.plus(visibilityBlocked)?.plus(archiveBlocked)
     }
-    val visualState = rememberGalleryVisualState(visualCatalog, visibilityGuard, libraryPrivateKeys,
+    val visualState = rememberGalleryVisualState(visualQueries, visibilityGuard, libraryPrivateKeys,
         phoneGallery, archiveSession, publicProjectionGuard)
     val visualPublicRefs = visualState.refs
     val visualDisplay = visualState.display
@@ -618,7 +618,6 @@ fun MediaLoaderApp(
         if (observeAudioCatalog) libraryModel.audioCatalog else kotlinx.coroutines.flow.flowOf(null)
     }
     val audioCatalog by audioCatalogFlow.collectAsStateWithLifecycle(initialValue = null)
-    val libraryItems = displayInventory.items
     val libraryAudioItems = displayInventory.audio
     val libraryAliasProjection = com.domenota.medialoader.ui.components.backgroundLibraryProjection(
         (emptyMap<String, com.domenota.medialoader.data.library.LibraryMediaRef>() to emptyMap<String,String>()), publicProjectionGuard, publicLibraryRefs,
@@ -693,7 +692,6 @@ fun MediaLoaderApp(
     val externalByAlias = remember(externalCatalog) { externalCatalog.flatMap { entry ->
         (entry.ref.aliases + entry.ref.key).map { it to entry }
     }.toMap() }
-    val appLibraryItems = displayInventory.appItems
     val appLibraryAudioItems = displayInventory.appAudio
     val playlists by libraryModel.playlistRepository.playlists.collectAsStateWithLifecycle()
     var playlistsReady by remember { mutableStateOf(false) }
@@ -1048,15 +1046,15 @@ fun MediaLoaderApp(
         (catalogAssignments + externalAssignments).distinctBy { it.downloadId }
     }
     val libraryCatalogAssignments = catalogAssignmentProjection.value
-    val galleryItems = if (gallerySource == LibrarySource.APP) visualDisplay.appVisual
-        else if (phoneGallery.loaded) visualDisplay.visual else emptyList()
+    val galleryItems = if (gallerySource == LibrarySource.APP) visualDisplay.appItems
+        else if (phoneGallery.loaded) visualDisplay.items else emptyList()
     val galleryRead = rememberGalleryReadModel(
         gallerySource, appMode, currentRoute, phoneGallery,
         visibleLibraryValidationPending(AppMode.GALLERY, visualCatalog, phoneGallery, PhoneLibraryState()),
         galleryAlbumCatalogComplete(visualCatalog, phoneGallery, gallerySource == LibrarySource.PHONE, true, true),
         visualCatalog.appComplete, galleryAccessEpoch, libraryPrivateKeys, visualGuard,
         visualAccess, visibilityGuard, visibilityFolders,
-        galleryItems, visualDisplay.visualRefs, visualDisplay.visualDeviceAlbums, visualFolderRefs,
+        galleryItems, visualDisplay.refs, visualDisplay.deviceAlbums, visualFolderRefs,
         catalogAssignments, catalogFolders, externalByAlias, libraryModel, historySnapshot,
         archivedRecords.takeIf { simpleArchiveLoaded && !archiveSession.busy && archiveSession.error == null })
     // Folder metadata is shared between Gallery and Downloads, but external

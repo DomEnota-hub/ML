@@ -8,14 +8,15 @@ import com.domenota.medialoader.data.library.LibraryMediaRef
 import com.domenota.medialoader.core.model.MediaType
 
 internal data class GalleryVisualState(
-    val refs: List<LibraryMediaRef>, val display: LibraryDisplayInventory,
+    val refs: List<LibraryMediaRef>, val display: GalleryDisplayInventory,
     val access: FolderVisibilityLibraryGuard?, val guard: Set<String>?, val scoped: List<LibraryMediaRef>,
 )
 
 @Composable
-internal fun rememberGalleryVisualState(visualCatalog: LibraryIndex, visibilityGuard: FolderVisibilityLibraryGuard?,
+internal fun rememberGalleryVisualState(queries: VisualCatalogQueries, visibilityGuard: FolderVisibilityLibraryGuard?,
     libraryPrivateKeys: Set<String>?, phoneGallery: PhoneLibraryState, archiveSession: SimpleArchiveSession,
     publicProjectionGuard: Set<String>?): GalleryVisualState {
+    val visualCatalog = queries.index
     val simpleArchiveLoaded = archiveSession.loaded
     val archivedRecords = archiveSession.records
     val guardedVisualRefs = remember(visualCatalog, visibilityGuard, libraryPrivateKeys, phoneGallery) {
@@ -23,13 +24,15 @@ internal fun rememberGalleryVisualState(visualCatalog: LibraryIndex, visibilityG
             phoneGallery, PhoneLibraryState(), allowUnaffectedKinds = true)
     }
     val visualPublicRefs = remember(guardedVisualRefs, archivedRecords, simpleArchiveLoaded) {
-        if (!simpleArchiveLoaded) emptyList() else guardedVisualRefs.orEmpty().filterNot { archiveSession.isArchived(it.item) }
+        if (!simpleArchiveLoaded) emptyList()
+        else if (archivedRecords.isEmpty()) guardedVisualRefs.orEmpty()
+        else guardedVisualRefs.orEmpty().filterNot { archiveSession.isArchived(it.item) }
     }
-    val visualDisplay = remember(visualCatalog, visualPublicRefs, visibilityGuard, simpleArchiveLoaded) {
+    val visualDisplay = remember(queries, guardedVisualRefs, visualPublicRefs, visibilityGuard, simpleArchiveLoaded, archivedRecords) {
         when {
-            guardedVisualRefs == null || !simpleArchiveLoaded -> LibraryDisplayInventory.EMPTY
-            archivedRecords.isEmpty() && visualCatalog.visibility == visibilityGuard && guardedVisualRefs === visualCatalog.refs -> visualCatalog.display
-            else -> LibraryDisplayInventory.build(visualPublicRefs, visibilityGuard?.external.orEmpty())
+            guardedVisualRefs == null || !simpleArchiveLoaded -> GalleryDisplayInventory.EMPTY
+            archivedRecords.isEmpty() && visualCatalog.visibility == visibilityGuard && guardedVisualRefs === visualCatalog.refs -> queries.display
+            else -> GalleryDisplayInventory.build(visualPublicRefs, visibilityGuard?.external.orEmpty())
         }
     }
     val visualAccess = visibilityGuard.takeIf { guardedVisualRefs != null && simpleArchiveLoaded }

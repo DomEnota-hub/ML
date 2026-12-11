@@ -112,7 +112,9 @@ internal data class LibraryIndex(val ready: Boolean = false, val refs: List<Libr
     val visualAppComplete: Boolean = appComplete) {
     // Index construction runs on IO. Derived fields are deliberately outside data-class
     // equality: equal inventory generations must still conflate in StateFlow.
-    val display = LibraryDisplayInventory.build(refs, visibility?.external.orEmpty())
+    // The visual index is shared as a structural access model, but must not
+    // also allocate a mixed display. The mixed worker eagerly prepares its own.
+    val display by lazy { LibraryDisplayInventory.build(refs, visibility?.external.orEmpty()) }
 }
 /** During a visibility-receipt change the canonical index is rebuilt on IO.
  * Its previous, already authenticated generation is safe to DISPLAY only after
@@ -1196,6 +1198,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
             LibraryIndex(true, merged, pictures.revision, audio.revision, complete, private,
                 if (complete) app?.refs.orEmpty().filterNot(visibility::excluded).mapTo(mutableSetOf()) { it.key to it.item.savedUri } else emptySet(),
                 visibility,hidden,pictures.accessEpoch,audio.accessEpoch,visualAppComplete=app?.visualComplete==true)
+                .also { it.display }
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, LibraryIndex())
 

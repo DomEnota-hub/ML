@@ -7,6 +7,7 @@ import com.domenota.medialoader.data.library.LibraryMediaRef
 /** Immutable addressed queries built on the visual worker, never from startup
  * thumbnails. The map is an accelerator; each query still needs live fences. */
 internal data class VisualCatalogQueries(val index: LibraryIndex = LibraryIndex()) {
+    val display = GalleryDisplayInventory.build(index.refs, index.visibility?.external.orEmpty())
     val assignments = catalogAssignmentsForRefs(index.refs + index.hiddenRefs,
         index.visibility?.assignments.orEmpty(), null, buildMap {
             for (entry in index.visibility?.external.orEmpty()) {

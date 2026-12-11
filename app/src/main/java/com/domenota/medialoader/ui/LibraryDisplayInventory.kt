@@ -6,37 +6,58 @@ import com.domenota.medialoader.data.library.ExternalMediaEntry
 import com.domenota.medialoader.data.library.LibraryMediaRef
 import com.domenota.medialoader.ui.screens.gallery.DeviceAlbum
 
-/** Derived display values belong to one immutable, already guarded library generation.
- * Constructed on the index worker, not on a Compose frame. Never authorizes file access. */
+/** Shared APP membership policy for already admitted rows. */
+private fun appDisplayItems(refs: List<LibraryMediaRef>, external: List<ExternalMediaEntry>): List<DownloadEntity> {
+    val byAlias = buildMap {
+        external.forEach { entry -> (entry.ref.aliases + entry.ref.key).forEach { put(it, entry) } }
+    }
+    return refs.filter { ref -> ref.appDownloadId != null ||
+        ref.aliases.any { byAlias[it]?.folderId != null } }.map { it.item }
+}
+
+/** Mixed display for music, duplicate reports and legacy consumers.
+ * No gallery slices or device album maps are materialized here. */
 internal class LibraryDisplayInventory private constructor(
     val items: List<DownloadEntity>,
     val audio: List<DownloadEntity>,
     val appItems: List<DownloadEntity>,
     val appAudio: List<DownloadEntity>,
-    val deviceAlbums: Map<String, DeviceAlbum>,
-    val visualRefs: List<LibraryMediaRef>,
 ) {
-    // Prepare per-kind lists on the same guarded worker generation. Consumers
-    // can keep equal visual slices when only audio metadata changes.
-    val visual = items.filter { it.mediaType != MediaType.AUDIO }
-    val appVisual = appItems.filter { it.mediaType != MediaType.AUDIO }
-    val visualDeviceAlbums = visual.mapTo(hashSetOf()){it.id}.let { ids -> deviceAlbums.filterKeys { it in ids } }
     companion object {
-        val EMPTY = LibraryDisplayInventory(emptyList(), emptyList(), emptyList(), emptyList(), emptyMap(), emptyList())
+        val EMPTY = LibraryDisplayInventory(emptyList(), emptyList(), emptyList(), emptyList())
         fun build(refs: List<LibraryMediaRef>, external: List<ExternalMediaEntry>): LibraryDisplayInventory {
             if (refs.isEmpty()) return EMPTY
-            val byAlias = buildMap {
-                external.forEach { entry -> (entry.ref.aliases + entry.ref.key).forEach { put(it, entry) } }
-            }
             val items = refs.map { it.item }
-            val app = refs.filter { ref -> ref.appDownloadId != null ||
-                ref.aliases.any { byAlias[it]?.folderId != null } }.map { it.item }
-            val albums = buildMap {
-                refs.forEach { ref -> ref.deviceAlbumId?.let { put(ref.key, DeviceAlbum(it, ref.deviceAlbumName ?: "Без альбома")) } }
-            }
+            val app = appDisplayItems(refs, external)
             return LibraryDisplayInventory(items, items.filter { it.mediaType == MediaType.AUDIO },
-                app, app.filter { it.mediaType == MediaType.AUDIO }, albums,
-                refs.filter { it.item.mediaType != MediaType.AUDIO })
+                app, app.filter { it.mediaType == MediaType.AUDIO })
+        }
+    }
+}
+
+/** Visual worker's only display projection. Never authorizes file access.
+ * The caller supplies already guarded references, not raw MediaStore rows. */
+internal class GalleryDisplayInventory private constructor(
+    val refs: List<LibraryMediaRef>,
+    val items: List<DownloadEntity>,
+    val appItems: List<DownloadEntity>,
+    val deviceAlbums: Map<String, DeviceAlbum>,
+) {
+    companion object {
+        val EMPTY = GalleryDisplayInventory(emptyList(), emptyList(), emptyList(), emptyMap())
+        fun build(refs: List<LibraryMediaRef>, external: List<ExternalMediaEntry>): GalleryDisplayInventory {
+            if (refs.isEmpty()) return EMPTY
+            val visual = if (refs.none { it.item.mediaType == MediaType.AUDIO }) refs
+                else refs.filter { it.item.mediaType != MediaType.AUDIO }
+            if (visual.isEmpty()) return EMPTY
+            val items = visual.map { it.item }
+            val ids = items.mapTo(hashSetOf()) { it.id }
+            val albums = buildMap {
+                visual.forEach { ref -> ref.deviceAlbumId?.takeIf { ref.key in ids }?.let {
+                    put(ref.key, DeviceAlbum(it, ref.deviceAlbumName ?: "Без альбома"))
+                } }
+            }
+            return GalleryDisplayInventory(visual, items, appDisplayItems(visual, external), albums)
         }
     }
 }
