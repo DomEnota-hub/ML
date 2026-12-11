@@ -1141,7 +1141,7 @@ private fun GalleryMediaCell(item: DownloadEntity, favorite: Boolean, onOpen: ()
                              onFolder: () -> Unit, onShare: () -> Unit, onDelete: () -> Unit, onRename: () -> Unit, onPrivate: () -> Unit,
                              selecting: Boolean, selected: Boolean, onSelect: () -> Unit,
                              onLongSelect: () -> Unit, highlighted: Boolean = false, thumbnailVersion: String? = null) {
-    val shownName = remember(item) { displayFileName(item) }
+    val shownName = displayFileName(item)
     val thumbnailKind = remember(item.mediaType) { item.toUi().kind }
     var menu by remember { mutableStateOf(false) }
     com.domenota.medialoader.ui.components.ReportDrawerOverlay(menu)
