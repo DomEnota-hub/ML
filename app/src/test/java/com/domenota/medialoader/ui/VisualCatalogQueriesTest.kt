@@ -26,6 +26,8 @@ class VisualCatalogQueriesTest {
         assertFalse(sameVisualHistoryIdentity(listOf(row.item), listOf(tags.item.copy(sizeBytes = 999))))
         assertFalse(sameVisualCollisionFacts(listOf(row), listOf(tags.copy(aliases = row.aliases + "physical:new"))))
         assertFalse(sameVisualCollisionFacts(listOf(row), listOf(tags.copy(item = tags.item.copy(savedUri = "other")))))
+        assertFalse(sameVisualCollisionFacts(listOf(row), listOf(tags.copy(deviceAlbumId = "moved"))))
+        assertFalse(sameVisualHistoryIdentity(listOf(row.item), listOf(tags.item.copy(groupId = "moved"))))
         assertFalse(sameVisualCollisionFacts(listOf(row), null))
     }
 

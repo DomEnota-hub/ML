@@ -61,6 +61,7 @@ internal fun sameVisualCollisionFacts(before: List<LibraryMediaRef>?, after: Lis
         val a = before[i]
         val b = after[i]
         a.key == b.key && a.aliases == b.aliases && a.appDownloadId == b.appDownloadId &&
+            a.deviceAlbumId == b.deviceAlbumId && a.deviceAlbumName == b.deviceAlbumName &&
             a.item.id == b.item.id && a.item.savedUri == b.item.savedUri &&
             a.item.mediaType == b.item.mediaType && a.item.sizeBytes == b.item.sizeBytes &&
             a.item.createdAtEpochMillis == b.item.createdAtEpochMillis &&
@@ -75,5 +76,6 @@ internal fun sameVisualHistoryIdentity(before: List<com.domenota.medialoader.cor
         val b = after[i]
         a.id == b.id && a.savedUri == b.savedUri && a.mediaType == b.mediaType &&
             a.sizeBytes == b.sizeBytes && a.createdAtEpochMillis == b.createdAtEpochMillis &&
-            a.hidden == b.hidden && a.isPrivate == b.isPrivate && a.state == b.state
+            a.hidden == b.hidden && a.isPrivate == b.isPrivate && a.state == b.state &&
+            a.groupId == b.groupId && a.bulkMediaKey == b.bulkMediaKey
     }
