@@ -70,7 +70,11 @@ class GalleryArchiveDisplayTest {
         compose.waitUntil(10_000) { current.get()?.access != null }
         assertEquals(setOf(ordinary.key), current.get()!!.display.items.mapTo(HashSet()) { it.id })
         val restored = runBlocking { store.restore(setOf(archived.key)) }
+        assertTrue("Synthetic archive must be empty after restore: $restored", restored.isEmpty())
+        assertEquals(2, queries.display.items.size)
         compose.runOnIdle { records.value = restored }
+        compose.waitForIdle()
+        println("ARCHIVE_TEST restored=${records.value.size} current=${current.get()} frames=$frames")
         compose.waitUntil(10_000) { current.get()?.display?.items?.size == 2 }
         compose.runOnIdle { privacy.value = setOf("new-private-epoch") }
         compose.waitUntil(10_000) { current.get()?.access == null }
