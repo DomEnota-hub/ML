@@ -60,12 +60,30 @@ class PlaylistRepositoryTest {
         val repository = PlaylistRepository(context)
         val id = repository.create("Mixed")
         repository.addTracks(id, listOf("phone:audio:42", "missing", "download-42", "other"))
+        repository.rememberTrackLabels(id, mapOf("phone:audio:42" to PlaylistTrackLabel("Known", "Artist"),
+            "missing" to PlaylistTrackLabel("Lost"), "not-member" to PlaylistTrackLabel("Ignore")))
         repository.reconcileAliases(mapOf("phone:audio:42" to "download-42"))
         assertEquals(listOf("download-42", "missing", "other"), repository.playlists.value.single().trackIds)
+        assertEquals(PlaylistTrackLabel("Known", "Artist"), repository.playlists.value.single().trackLabels["download-42"])
         repository.addTracksResolved(id, listOf("phone:audio:42", "new"), mapOf("phone:audio:42" to "download-42"))
         assertEquals(listOf("download-42", "missing", "other", "new"), repository.playlists.value.single().trackIds)
         val restored = withTimeout(5000) { PlaylistRepository(context).playlists.first { it.isNotEmpty() }.single() }
         assertEquals(listOf("download-42", "missing", "other", "new"), restored.trackIds)
+        assertEquals(PlaylistTrackLabel("Lost"), restored.unavailableLabel("missing", emptySet()))
+        assertEquals(PlaylistTrackLabel("Known", "Artist"), restored.unavailableLabel("download-42", emptySet()))
+        assertNull(restored.unavailableLabel("download-42", setOf("phone:audio:42")))
+        assertNull(restored.unavailableLabel("missing", null))
+        assertFalse("not-member" in restored.trackLabels)
+        val old = restored.copy(trackReferences = mapOf("other" to setOf("file:/storage/emulated/0/Music/Old.mp3")))
+        assertEquals(PlaylistTrackLabel("Old.mp3"), old.unavailableLabel("other", emptySet()))
+        assertEquals(PlaylistTrackLabel("History", "Artist"),
+            old.unavailableLabel("other", emptySet(), PlaylistTrackLabel("History", "Artist")))
+        assertNull(old.unavailableLabel("other", null, PlaylistTrackLabel("History", "Artist")))
+        assertNull(old.unavailableLabel("other", setOf("file:/storage/emulated/0/Music/Old.mp3")))
+        assertNull(old.copy(trackReferences = mapOf("other" to setOf("file:/storage/emulated/0/Android/data/pkg/Secret.mp3")))
+            .unavailableLabel("other", emptySet()))
+        repository.removeTrack(id, "missing")
+        assertFalse("missing" in repository.playlists.value.single().trackLabels)
     }
 
     @Test fun historyOnlyCleanupKeepsMergedPhoneTrackPlayableAfterRestart() = runBlocking {

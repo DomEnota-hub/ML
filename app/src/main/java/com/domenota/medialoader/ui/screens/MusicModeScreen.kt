@@ -127,6 +127,10 @@ internal fun MusicModeScreen(
     onPreviewFromFolder: ((String,List<String>,String)->Unit)? = null,
     onOpenFromFolder: ((String,List<String>,String)->Unit)? = null,
     retainedSourceOrders: MutableMap<String,List<String>>? = null,
+    unavailableTrackBlockedKeys: Set<String>? = null,
+    playlistAvailabilityReady: Boolean = !loading,
+    unavailableTrackHistory: List<DownloadEntity> = emptyList(),
+    onRememberPlaylistLabels: (suspend (String, Map<String, PlaylistTrackLabel>) -> Unit)? = null,
 ) {
     var localTab by rememberSaveable { mutableIntStateOf(0) }
     var favoritesOnly by rememberSaveable { mutableStateOf(false) }
@@ -565,9 +569,44 @@ internal fun MusicModeScreen(
     val playlistPlayIds=remember(playlistOriginalIds,playlistShuffleOrder){
         MusicFolderRules.visibleOrder(playlistOriginalIds,playlistShuffleOrder)
     }
-    val displayedIds=remember(browseRows.value.displayedIds,playlistShuffleOrder){
-        if(playlistShuffleOrder==null)browseRows.value.displayedIds
-        else MusicFolderRules.visibleOrder(browseRows.value.displayedIds,playlistShuffleOrder)
+    val displayedIds=remember(browseRows.value.displayedIds,playlistShuffleOrder,playlist?.id,available){
+        val ids = if (playlist == null) browseRows.value.displayedIds
+            else browseRows.value.displayedIds.filter { it in available }
+        MusicFolderRules.visibleOrder(ids,playlistShuffleOrder)
+    }
+    // Missing membership is independent of the shuffled/playable list and search.
+    val missingIds = remember(playlist?.trackIds, available, browse.ready, browseRows.ready, playlistAvailabilityReady) {
+        if (playlist != null && browse.ready && browseRows.ready && playlistAvailabilityReady)
+            playlist.trackIds.filterNot { it in available }
+        else emptyList()
+    }
+    var missingExpanded by rememberSaveable(playlist?.id) { mutableStateOf(false) }
+    val missingRows = if (missingExpanded) missingIds else emptyList()
+    val missingHistory = remember(missingExpanded, unavailableTrackHistory, unavailableTrackBlockedKeys) {
+        val blocked = unavailableTrackBlockedKeys
+        if (!missingExpanded || blocked == null) emptyMap()
+        else unavailableTrackHistory.asSequence()
+            .filter { availableAudio(it) && it.id !in blocked && "app:${it.id}" !in blocked &&
+                it.savedUri?.let { uri -> uri !in blocked && "uri:$uri" !in blocked } != false }
+            .associateBy { it.id }
+    }
+    LaunchedEffect(playlist?.id, playlist?.trackIds, available, browse.ready, loading, unavailableTrackBlockedKeys) {
+        val entry = playlist ?: return@LaunchedEffect
+        val save = onRememberPlaylistLabels ?: return@LaunchedEffect
+        val blocked = unavailableTrackBlockedKeys ?: return@LaunchedEffect
+        if (!browse.ready || loading) return@LaunchedEffect
+        val labels = withContext(Dispatchers.Default) {
+            entry.trackIds.mapNotNull { id ->
+                val row = available[id] ?: return@mapNotNull null
+                if (row.isPrivate || row.hidden || (entry.trackReferences[id].orEmpty() + id).any(blocked::contains))
+                    null
+                else id to PlaylistTrackLabel(musicDisplayTitle(row),
+                    (row.recognizedArtist?.takeIf { it.isNotBlank() } ?: row.sourceAudioArtist))
+            }.toMap()
+        }
+        try { save(entry.id, labels) }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { /* Historical labels are optional; browsing remains usable. */ }
     }
     // A restored scroll address must never be measured against the temporary
     // controls-only list while the guarded projection rebuilds after navigation.
@@ -745,7 +784,7 @@ internal fun MusicModeScreen(
             onAnalyticsPreview,onAnalyticsOpen,onSaveFrequent,{addTrack=it},onShare,onDeleteFile,onEnqueue,onFavorite,onAddCollection,onPassport,onRecognize=onRecognize)
     } else Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
-        val fastLabels=if(playlist!=null)listOf("","")+displayedIds.map{id->available[id]?.let{musicGroupLetter(musicDisplayTitle(it))}.orEmpty()}
+        val fastLabels=if(playlist!=null)listOf("","")+List(missingRows.size){""}+displayedIds.map{id->available[id]?.let{musicGroupLetter(musicDisplayTitle(it))}.orEmpty()}
             else browseRows.value.fastLabels
         LazyColumn(Modifier.fillMaxSize().padding(end = if (tab == 0 && displayed.size > 5 || playlist != null && displayedIds.size > 5) musicFastScrollLaneWidth else 0.dp).testTag("music-library"), state = contentListState, contentPadding = PaddingValues(bottom = 12.dp)) {
             item(key = "music-controls") {
@@ -930,9 +969,31 @@ internal fun MusicModeScreen(
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface)) {
                         Icon(Icons.Rounded.Add, "Добавить треки"); Spacer(Modifier.width(8.dp)); Text("Добавить треки")
                     }
-                    val missing = browseRows.value.playlistMissing.takeIf { browse.ready && browseRows.ready } ?: 0
-                    if (missing > 0) Text("Недоступно треков: $missing. Записи сохранены в плейлисте.", Modifier.padding(horizontal = 17.dp),
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (missingIds.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(horizontal = 17.dp)
+                        .testTag("playlist-unavailable-toggle").clickable { missingExpanded = !missingExpanded }
+                        .heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Rounded.MusicOff, null, Modifier.size(19.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(if (missingExpanded) "Недоступные треки: ${missingIds.size}" else missingIds.size.toString(),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Icon(if (missingExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                            if (missingExpanded) "Скрыть недоступные треки" else "Показать недоступные треки: ${missingIds.size}",
+                            Modifier.size(20.dp))
+                    }
+                }
+                if (playlist != null) items(missingRows, key = { "unavailable-playlist:$it" }) { id ->
+                    val historyLabel = remember(id, playlist.trackReferences, missingHistory) {
+                        (playlist.trackReferences[id].orEmpty() + id).mapNotNull { key ->
+                            missingHistory[key.removePrefix("app:")]?.let { row ->
+                                PlaylistTrackLabel(musicDisplayTitle(row),
+                                    row.recognizedArtist?.takeIf { it.isNotBlank() } ?: row.sourceAudioArtist)
+                            }
+                        }.distinct().singleOrNull()
+                    }
+                    UnavailablePlaylistTrackRow((browseRows.value.ordinals[id] ?: playlist.trackIds.indexOf(id)) + 1,
+                        playlist.unavailableLabel(id, unavailableTrackBlockedKeys, historyLabel)) {
+                        mutate { onRemoveTrack(playlist.id, id) }
+                    }
                 }
                 if (tab == 0) {
                     sections.forEach { (letter, records) ->
@@ -956,10 +1017,8 @@ internal fun MusicModeScreen(
                         }
                     }
                 } else items(displayedIds, key = { it }) { id ->
-                    val track = available[id] ?: browse.value.byId[id]
-                    if (track == null && playlist != null) UnavailablePlaylistTrackRow((browseRows.value.ordinals[id] ?: 0) + 1) {
-                        mutate { onRemoveTrack(playlist.id, id) }
-                    } else if (track != null) MusicLibraryTrackRow(track,
+                    val track = available[id]
+                    if (track != null) MusicLibraryTrackRow(track,
                         { if(selectedPublicIds.isNotEmpty()) toggleTrackSelection(id) else preview(id) },
                         id == currentPlayingId, playing,
                         selectionMode=selectedPublicIds.isNotEmpty(), selected=id in selectedPublicIds,
@@ -1102,11 +1161,19 @@ private fun PlaylistCover(playlist: MediaPlaylist, available: Map<String, Downlo
 }
 
 @Composable
-private fun UnavailablePlaylistTrackRow(position: Int, onRemove: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 17.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically,
+private fun UnavailablePlaylistTrackRow(position: Int, label: PlaylistTrackLabel?, onRemove: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 17.dp, vertical = 6.dp)
+        .testTag("playlist-unavailable-row"), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Icon(Icons.Rounded.MusicOff, null, Modifier.size(53.dp), MaterialTheme.colorScheme.onSurfaceVariant)
-        Text("Недоступный трек", Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(Icons.Rounded.MusicOff, null, Modifier.size(32.dp), MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(label?.title ?: "Трек №$position", maxLines = 2, overflow = TextOverflow.Ellipsis,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            label?.artist?.let { Text(it, style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            if (label != null) Text("№$position в плейлисте", style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         IconButton(onRemove) { Icon(Icons.Rounded.PlaylistRemove, "Убрать недоступный трек $position из плейлиста") }
     }
 }

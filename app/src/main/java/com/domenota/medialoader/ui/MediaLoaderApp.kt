@@ -2489,6 +2489,16 @@ fun MediaLoaderApp(
                     browseAccess = musicSourceOrderAccess,
                     retainedSourceOrders=musicSourceOrders,
                     preparedBrowse = musicBrowse,
+                    unavailableTrackBlockedKeys = publicProjectionGuard.takeIf {
+                        musicBrowseAccess != null && !recoveryRunning && !privateMoveBusy
+                    },
+                    playlistAvailabilityReady = libraryIndex.ready && libraryIndex.appComplete &&
+                        (!hasPhoneLibraryAccess(context, AppMode.MUSIC) ||
+                            (phoneMusic.loaded && phoneMusic.complete && !phoneMusic.loading && phoneMusic.message == null &&
+                                phoneMusic.accessEpoch == musicAccessEpoch && libraryIndex.musicAccessEpoch == musicAccessEpoch &&
+                                libraryIndex.musicRevision == phoneMusic.revision)),
+                    unavailableTrackHistory = publicDownloads,
+                    onRememberPlaylistLabels = libraryModel.playlistRepository::rememberTrackLabels,
                     analyticsItems = analyticsProjection.value.items,
                     analyticsAccess = analyticsGuard,
                     analyticsReady = analyticsProjection.usable,

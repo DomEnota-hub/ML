@@ -24,6 +24,40 @@ import org.robolectric.annotation.LooperMode
 class MusicLibrarySelectionIntegrationTest {
     @get:Rule val compose=createAndroidComposeRule<ComponentActivity>()
 
+    @Test fun unavailablePlaylistSummaryExpandsAndCollapsesWithoutDroppingMembership() {
+        val playlist = com.domenota.medialoader.data.library.MediaPlaylist("p", "Test", listOf("lost"),
+            trackLabels = mapOf("lost" to com.domenota.medialoader.data.library.PlaylistTrackLabel("Lost title", "Artist")))
+        var removed: String? = null
+        var opened = 0
+        compose.setContent { MaterialTheme {
+            val nav = rememberMusicPlaylistNavigationState()
+            LaunchedEffect(Unit) { nav.selection.value = "p" }
+            MusicModeScreen(
+                items=emptyList(),allAudio=emptyList(),playlists=listOf(playlist),header={},loading=false,message=null,
+                onOpen={ _,_-> opened++ },onOpenPrivate={},onCreate={ "created" },onRename={ _,_-> },
+                onDeletePlaylist={},onAddTracks={ _,_-> },onRemoveTrack={ _, id -> removed=id },onMoveTrack={ _,_,_-> },
+                onShare={},onDeleteFile={},tabOverride=1,playlistNavigation=nav,unavailableTrackBlockedKeys=emptySet(),
+            )
+        } }
+        compose.onNodeWithTag("music-library").performScrollToNode(hasTestTag("playlist-unavailable-toggle"))
+        compose.onNodeWithTag("playlist-unavailable-toggle").assertExists()
+        compose.onNodeWithText("Lost title").assertDoesNotExist()
+        compose.onNodeWithTag("playlist-unavailable-toggle").performClick()
+        compose.onNodeWithTag("music-library").performScrollToNode(hasTestTag("playlist-unavailable-row"))
+        compose.onNodeWithText("Lost title").assertExists()
+        compose.onNodeWithText("Artist").assertExists()
+        compose.onNodeWithTag("music-library").performScrollToNode(hasTestTag("playlist-unavailable-toggle"))
+        compose.onNodeWithTag("playlist-unavailable-toggle").performClick()
+        compose.onNodeWithText("Lost title").assertDoesNotExist()
+        assertEquals(null, removed)
+        assertEquals(0, opened)
+        compose.onNodeWithTag("playlist-unavailable-toggle").performClick()
+        compose.onNodeWithTag("music-library").performScrollToNode(hasTestTag("playlist-unavailable-row"))
+        compose.onNodeWithContentDescription("Убрать недоступный трек 1 из плейлиста").performClick()
+        compose.waitForIdle()
+        assertEquals("lost", removed)
+    }
+
     @Test fun selectedAudioGoesToExistingCollectionPickerAndNotToPlayback() {
         val track=DownloadEntity("collection-track","device","Safe.mp3",
             MediaType.AUDIO,DownloadState.COMPLETED,
