@@ -48,6 +48,9 @@ class StructuredLogExplanationTest {
         assertTrue(download.contains("655360 из 7320129")); assertFalse(download.contains("private"))
     }
     @Test fun unknownOrInvalidFieldsDoNotInventValues() {
+        val deferredReset = entry("Library", "Phone metadata cache reset deferred", "WARN")
+        assertEquals("Сброс кеша метаданных телефона отложен; очистка не подтверждена.", LogDisplay.readable(deferredReset))
+        assertEquals("Медиатека", LogDisplay.groupName(deferredReset))
         val unknown = entry("OCR", "OCR_RUN session=hidden phase=UNKNOWN indexed=20 total=10 failed=-1")
         val s = LogDisplay.readable(unknown)
         assertTrue(s.contains("20")); assertFalse(s.contains("из 10")); assertFalse(s.contains("Не обработано"))

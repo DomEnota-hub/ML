@@ -30,19 +30,25 @@ import kotlinx.coroutines.flow.StateFlow
 @Composable
 internal fun PrivateMoveProgressDialog(progress: StateFlow<PrivateMoveProgress>, busy: Boolean) {
     val observed by progress.collectAsStateWithLifecycle()
-    // The session publishes its final progress before releasing busy. Use that
-    // snapshot at completion even if lifecycle-aware collection has not caught up.
-    val status = if (busy) observed else progress.value
+    // Capture the final receipt from an effect, never by reading the flow in
+    // composition. Keep an already-expanded dialog alive during that handoff.
+    val completion = remember(progress, busy) { mutableStateOf<PrivateMoveProgress?>(null) }
+    LaunchedEffect(progress, busy) {
+        if (!busy) completion.value = progress.value
+    }
+    val finalStatus = completion.value
+    val status = finalStatus ?: observed
     var visible by remember(status.run) { mutableStateOf(false) }
     var details by remember(status.run) { mutableStateOf(false) }
     var confirmedFile by remember(status.run) { mutableIntStateOf(0) }
     val holdFinal = !busy && details && status.currentCompleted &&
         status.total > 0 && status.processed == status.total
-    LaunchedEffect(status.run, busy, holdFinal) {
+    val awaitingFinal = !busy && finalStatus == null && visible && details
+    LaunchedEffect(status.run, busy, holdFinal, awaitingFinal) {
         if (busy) {
             delay(300)
             visible = true
-        } else {
+        } else if (!awaitingFinal) {
             // Only keep an already-visible expanded success checklist briefly.
             // Fast transfers must still finish without flashing a dialog.
             if (visible && holdFinal) delay(650)
@@ -56,7 +62,7 @@ internal fun PrivateMoveProgressDialog(progress: StateFlow<PrivateMoveProgress>,
             confirmedFile = 0
         }
     }
-    if (!busy && !(visible && holdFinal)) return
+    if (!busy && !(visible && (holdFinal || awaitingFinal))) return
     val showProgress = visible && status.total > 0 && (status.processed < status.total || status.currentCompleted)
     DisposableEffect(Unit) {
         AppLog.d("Navigation", "PRIVATE_MOVE_SHIELD mounted=true")

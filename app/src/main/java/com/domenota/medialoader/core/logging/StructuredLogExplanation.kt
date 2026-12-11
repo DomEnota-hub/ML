@@ -136,6 +136,7 @@ internal object StructuredLogExplanation {
                 "Phone scan started" -> join("Начато сканирование файлов телефона", mode(), f.label("reason", scanReasons), metric("retained", "Предыдущий каталог"))
                 "Phone scan finished" -> join("Сканирование файлов телефона завершено", mode(), f.label("reason", scanReasons), metric("count", "Найдено файлов"), ms())
                 "Phone snapshot unchanged" -> join("Список файлов телефона не изменился", mode())
+                "Phone metadata cache reset deferred" -> "Сброс кеша метаданных телефона отложен; очистка не подтверждена."
                 "Phone scan skipped" -> join("Повторное сканирование пропущено", mode(), f.label("reason", scanReasons), if (f["stamp"] == "unchanged") "Отметка изменений прежняя" else null)
                 "Phone scan cancelled" -> join("Сканирование файлов отменено", mode(), f.label("reason", scanReasons))
                 "Gallery startup cache deferred" -> join("Быстрая загрузка галереи отложена", f.label("reason", startupReasons))

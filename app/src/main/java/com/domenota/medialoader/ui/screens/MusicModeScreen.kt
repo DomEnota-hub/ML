@@ -21,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import com.domenota.medialoader.data.playback.SourceQueueOrder
@@ -983,8 +984,9 @@ internal fun MusicModeScreen(
                     }
                     if (visibleMissingIds.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(horizontal = 17.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(Modifier.weight(1f).testTag("playlist-unavailable-toggle")
-                            .clickable { missingExpanded = !missingExpanded }.heightIn(min = 40.dp),
+                        Row(Modifier.weight(1f).heightIn(min = 40.dp)
+                            .testTag("playlist-unavailable-toggle")
+                            .clickable(role = Role.Button) { missingExpanded = !missingExpanded },
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(Icons.Rounded.MusicOff, null, Modifier.size(19.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1010,7 +1012,11 @@ internal fun MusicModeScreen(
                         }
                     }
                 }
-                if (playlist != null) items(missingRows, key = { "unavailable-playlist:$it" }) { id ->
+                // Read the expansion state in the lazy item provider itself.
+                // A click in the summary item must invalidate its sibling rows too.
+                if (playlist != null && missingExpanded) items(
+                    if (inspectDismissed) missingIds else undismissedIds,
+                    key = { "unavailable-playlist:$it" }) { id ->
                     val historyLabel = remember(id, playlist.trackReferences, missingHistory) {
                         (playlist.trackReferences[id].orEmpty() + id).mapNotNull { key ->
                             missingHistory[key.removePrefix("app:")]?.let { row ->
