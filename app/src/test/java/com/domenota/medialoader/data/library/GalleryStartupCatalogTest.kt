@@ -38,6 +38,16 @@ class GalleryStartupCatalogTest {
         assertNull(GalleryStartupCatalog(context).read(LibrarySource.APP,"stamp"){true})
         assertNull(GalleryStartupCatalog(context).read(LibrarySource.PHONE,"changed"){true})
         assertNull(GalleryStartupCatalog(context).read(LibrarySource.PHONE,"stamp"){false})
+        // Both sources have independently committed summaries; neither can
+        // supply the other's counts, pages or cover after a guard change.
+        val appRows = rows.take(2)
+        assertTrue(cache.write(LibrarySource.APP,"app-stamp",appRows,
+            listOf(StartupAlbum("device:camera","Камера","Приложение",2,appRows.first().id))){true})
+        assertEquals(2,cache.read(LibrarySource.APP,"app-stamp"){true}?.total)
+        assertEquals(appRows,cache.readPage(LibrarySource.APP,"app-stamp","all",0){true})
+        assertEquals(48,cache.read(LibrarySource.PHONE,"stamp"){true}?.total)
+        assertNull(cache.read(LibrarySource.PHONE,"app-stamp"){true})
+        assertNull(cache.read(LibrarySource.APP,"app-stamp"){false})
     }
     @Test fun deltaReconcilesRemovedAddedChangedRowsAndRollbackKeepsCommittedGeneration()=runBlocking {
         val cache=GalleryStartupCatalog(context)

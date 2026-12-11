@@ -141,7 +141,7 @@ internal fun galleryStartupFence(stamp:PhoneStoreStamp,basis:GalleryStartupBasis
         field(row.privateSourceUri);field(row.groupId);field(row.bulkMediaKey);field(row.durationMs?.toString())
         field(row.previewUrl);field(row.derivedFromId)
     }
-    field("startup-gallery-v2");field(stamp.versions);field(stamp.generation)
+    field("startup-gallery-v3");field(stamp.versions);field(stamp.generation)
     field(basis.archive.size.toString());basis.archive.sortedBy{it.catalogId}.forEach {
         field(it.catalogId);field(it.savedUri);field(it.mediaType.name)
         field(it.fileSizeBytes?.toString());field(it.archivedAtMillis.toString())
@@ -204,7 +204,7 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
     val latestSource by rememberUpdatedState(source)
     val latestRevision by rememberUpdatedState(pictures.revision)
     var display by remember(basis,source,pictures.revision){mutableStateOf<GalleryStartupDisplay?>(null)}
-    LaunchedEffect(basis,source,pictures.revision,foreground) {
+    LaunchedEffect(basis,source,pictures.revision,foreground,complete) {
         val expected=basis?:return@LaunchedEffect
         if(!foreground||complete)return@LaunchedEffect
         val expectedRevision=pictures.revision
@@ -272,5 +272,5 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
                 "Gallery startup cache write · source=$source · committed=$written · albums=${payload.second.size} · media=${payload.first.size}")
         }
     }
-    return display?.takeIf{foreground&&it.valid()}
+    return display?.takeIf{foreground&&!complete&&it.valid()}
 }

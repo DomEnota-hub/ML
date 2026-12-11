@@ -705,11 +705,13 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
 
     private fun galleryStartupVerifiedWrite(basis:GalleryStartupBasis,stamp:PhoneStoreStamp):Boolean {
         val pictures=galleryState.value
-        val current=index.value
+        // The committed preview is derived from the visual owner, not music or
+        // the independently materialized mixed index.
+        val current=visualCatalog.value.index
         val verified=verifiedVisualIdentity.value?:return false
         return pictures.loaded&&pictures.complete&&!pictures.loading&&pictures.message==null&&
             verified.matchesGeneration(stamp,basis.epoch,PhoneLibraryCache.privacyTag(basis.privacy))&&
-            verified.snapshot.fingerprints==pictures.fingerprints&&current.ready&&current.appComplete&&
+            verified.snapshot.fingerprints==pictures.fingerprints&&current.ready&&current.visualAppComplete&&
             current.privacyKeys==basis.privacy&&current.visibility==basis.visibility&&
             current.galleryRevision==pictures.revision&&current.galleryAccessEpoch==basis.epoch
     }

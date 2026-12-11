@@ -27,7 +27,8 @@ internal fun LibrarySourceSelector(source: LibrarySource, onSource: (LibrarySour
                 color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
             Icon(Icons.Rounded.ExpandMore, null, Modifier.size(16.dp), MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        DropdownMenu(expanded, { expanded = false }) {
+        // Avoid loading Material menu machinery during the first gallery frame.
+        if (expanded) DropdownMenu(expanded = true, onDismissRequest = { expanded = false }) {
             LibrarySource.entries.forEach { entry ->
                 DropdownMenuItem(text = { Text(if (entry == LibrarySource.APP) "Файлы приложения" else "Все файлы телефона") },
                     onClick = { expanded = false; if (source != entry) onSource(entry) },
