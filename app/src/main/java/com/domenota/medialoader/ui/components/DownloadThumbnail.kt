@@ -184,6 +184,12 @@ fun DownloadThumbnail(
     var quickFinished by remember(savedUri,kind,revision,galleryVersion,gallerySquare,galleryEpoch,sourceFirst,previewUrl) {
         mutableStateOf(!galleryProgressive||quickBitmap!=null||local!=null)
     }
+    // Record whether the canonical cell inherited the already-painted quick
+    // bitmap. A changed identity or privacy epoch must never reuse the old frame.
+    LaunchedEffect(savedUri,kind,galleryVersion,galleryEpoch) {
+        if(galleryProgressive)AppLog.verboseSampled("Thumbnail","gallery-quick-handoff",
+            "Gallery thumbnail handoff · result=${if(quickBitmap!=null)"MEMORY_READY" else if(local!=null)"DETAIL_READY" else "WAIT"}")
+    }
     // Independent of the cell's measured size and of the detailed decoder.
     // Rotation/first layout can restart refinement, never the cheap first image.
     LaunchedEffect(savedUri,kind,revision,galleryVersion,gallerySquare,galleryEpoch,sourceFirst,previewUrl) {

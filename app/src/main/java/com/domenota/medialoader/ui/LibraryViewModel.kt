@@ -687,22 +687,31 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                 if(stamp.versions==null||(writing&&stamp.generation==null))return@withContext miss("STORE_STAMP_UNAVAILABLE")
                 if(writing&&!galleryStartupVerifiedWrite(basis,stamp))return@withContext miss("CANONICAL_GENERATION_UNVERIFIED")
                 // Read durable metadata, not the initial empty Flow emissions.
-                val rows=mediaRepository.downloads.first().filter {
-                    it.state==com.domenota.medialoader.core.model.DownloadState.COMPLETED||it.hidden||it.isPrivate
-                }.associateBy{it.id}
-                val folders=mediaRepository.catalogFolders.first()
-                val assignments=mediaRepository.catalogAssignments.first()
-                val external=externalCatalog.visibilityEntries()
-                if(rows!=basis.history.rows||folders!=basis.folders||
-                    assignments!=basis.visibility.assignments||external!=basis.visibility.external||
-                    com.domenota.medialoader.data.archive.SimpleArchiveStore(context).refresh()!=basis.archive)
-                    return@withContext miss("DURABLE_METADATA_CHANGED")
+                // These independent durable reads previously queued in series.
+                // Keep the equality and final live fences; only overlap I/O.
+                val metadataStart=android.os.SystemClock.elapsedRealtime()
+                val metadataMatches=coroutineScope {
+                    val rows=async { mediaRepository.downloads.first().filter {
+                        it.state==com.domenota.medialoader.core.model.DownloadState.COMPLETED||it.hidden||it.isPrivate
+                    }.associateBy{it.id} }
+                    val folders=async { mediaRepository.catalogFolders.first() }
+                    val assignments=async { mediaRepository.catalogAssignments.first() }
+                    val external=async { externalCatalog.visibilityEntries() }
+                    val archive=async { com.domenota.medialoader.data.archive.SimpleArchiveStore(context).refresh() }
+                    rows.await()==basis.history.rows&&folders.await()==basis.folders&&
+                        assignments.await()==basis.visibility.assignments&&external.await()==basis.visibility.external&&
+                        archive.await()==basis.archive
+                }
+                if(!metadataMatches)return@withContext miss("DURABLE_METADATA_CHANGED")
+                val metadataMs=android.os.SystemClock.elapsedRealtime()-metadataStart
+                val tagStart=android.os.SystemClock.elapsedRealtime()
                 val tag=galleryStartupFence(stamp,basis)
+                val tagMs=android.os.SystemClock.elapsedRealtime()-tagStart
                 if(!galleryStartupStampCompatible(stamp,phone.storeStamp(),writing) || !galleryStartupStillAllowed(basis) ||
                     (writing&&!galleryStartupVerifiedWrite(basis,stamp)))miss("PROOF_CHANGED")
                 else GalleryStartupProof(tag,stamp).also {
                     com.domenota.medialoader.core.logging.AppLog.verboseSampled("Library","gallery-proof-ok:$writing",
-                        "Gallery startup proof · write=$writing · result=READY · ms=${android.os.SystemClock.elapsedRealtime()-started}")
+                        "Gallery startup proof · write=$writing · result=READY · metadataMs=$metadataMs · tagMs=$tagMs · ms=${android.os.SystemClock.elapsedRealtime()-started}")
                 }
             }catch(e:CancellationException){throw e}
             catch(_:Exception){miss("PROOF_ERROR")}
@@ -914,7 +923,11 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                     } else null
                     providerReadMs += android.os.SystemClock.elapsedRealtime() - providerStart
                     val matchStart = android.os.SystemClock.elapsedRealtime()
-                    val provider = verified ?: durable
+                    // The provider scan can finish during the addressed SQL read.
+                    // Reuse only its exact receipt, never stale aliases.
+                    val provider = verified ?: durable ?: verifiedVisualIdentity.value?.takeIf {
+                        pending.isNotEmpty() && it.matchesGeneration(wantedStamp, epoch, phonePrivacy)
+                    }
                     val matched=if(provider!=null)withContext(Dispatchers.IO){
                         provider.matchingAliasesParallel(pending,cacheBlocked)
                     }else emptyMap()
@@ -1211,7 +1224,14 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
         }.materializeLibraryReadModel(VisualCatalogQueries()) { (input, audioRefs, visibility) ->
             val (app, pictures, _, private, _) = input
             if (private == null || visibility == null || visibility.policy.unknownPending) VisualCatalogQueries()
-            else withContext(Dispatchers.IO) {
+            // No canonical gallery or mixed consumer can admit this initial
+            // phone-only projection before the visual history links arrive.
+            // Keep the separate read-only preview; do not build 12k rows twice.
+            else if(app==null&&!input.recovering) {
+                com.domenota.medialoader.core.logging.AppLog.verboseSampled("Library","gallery-index-wait-links",
+                    "Gallery visual index deferred · reason=INITIAL_VISUAL_LINKS · rows=${pictures.items.size}")
+                VisualCatalogQueries()
+            } else withContext(Dispatchers.IO) {
                 val visualStarted = android.os.SystemClock.elapsedRealtime()
                 val appRefs = app?.refs.orEmpty()
                 val audioCollisionRefs = requireNotNull(audioRefs)

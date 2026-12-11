@@ -21,6 +21,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.collect
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 
@@ -328,12 +329,15 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
     var lastCommitted by remember(cache,source,basis){mutableStateOf<Pair<GalleryStartupProof,GalleryBrowseInventory>?>(null)}
     // A provider revision retries a missed early read, but does not discard an
     // admitted frame or repeat the snapshot query on a routine refresh.
-    LaunchedEffect(basis,source,foreground,complete,pictures.revision) {
+    LaunchedEffect(basis,source,foreground,complete) {
         val expected=basis?:return@LaunchedEffect
         if(!foreground||complete)return@LaunchedEffect
+        // Sequential revision observation: a provider notification retries a
+        // miss, but cannot cancel a valid in-flight first-screen SQL read.
+        snapshotFlow { latestRevision }.collect {
         val prior=admittedProof
         if(display?.valid()==true&&prior!=null&&model.galleryStartupProofCurrent(expected,prior))
-            return@LaunchedEffect
+            return@collect
         display=null
         admittedProof=null
         val started=android.os.SystemClock.elapsedRealtime()
@@ -346,18 +350,18 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
             }
             val proof=model.galleryStartupProof(expected,false)
             if(proof==null) { settings.cancel(); null } else proof to settings.await()
-        }?:return@LaunchedEffect
+        }?:return@collect
         val (proof,excluded)=prepared
         val snapshot=cache.read(source,proof.fence,excluded,::valid)
         if(snapshot==null) {
             com.domenota.medialoader.core.logging.AppLog.i("Library",
                 "Gallery startup cache miss · source=$source · reason=NO_EXACT_SNAPSHOT_OR_REVOKED · ms=${android.os.SystemClock.elapsedRealtime()-started}")
-            return@LaunchedEffect
+            return@collect
         }
         if(!valid()||!model.galleryStartupProofCurrent(expected,proof)) {
             com.domenota.medialoader.core.logging.AppLog.i("Library",
                 "Gallery startup cache miss · source=$source · reason=PROOF_CHANGED")
-            return@LaunchedEffect
+            return@collect
         }
         admittedProof=proof
         display=GalleryStartupDisplay(snapshot,::valid,verify={ media->
@@ -369,6 +373,7 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
         },excludedFromMedia=excluded)
         com.domenota.medialoader.core.logging.AppLog.i("Library",
             "Gallery startup cache ready · source=$source · albums=${snapshot.albums.size} · media=${snapshot.total} · ms=${android.os.SystemClock.elapsedRealtime()-started}")
+        }
     }
     LaunchedEffect(basis,source,pictures.revision,inventory,complete,appComplete,scanning,foreground) {
         val expected=basis?:return@LaunchedEffect

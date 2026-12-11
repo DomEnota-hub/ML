@@ -314,19 +314,24 @@ class PhoneMediaLibrary(context: Context) {
                     // Close the provider cursor before issuing raw-path stats.
                     // Bounded parallelism: no thousand-coroutine fan-out or
                     // serial FUSE round trips while holding the cursor.
-                    for (groupRows in providerRows.entries.chunked(4)) {
-                        coroutineContext.ensureActive()
-                        if(budgetExpired())break@batches
-                        val checked=coroutineScope {
-                            groupRows.map { (id, fields) -> async {
-                                val target=byId.getValue(id)
-                                target.uri to fields?.let {
-                                    verifiedBatchPathAliases(target,it.first,it.second,blocked)
+                    // Four bounded workers per cursor batch, rather than a
+                    // barrier and four new coroutines for every four stat calls.
+                    // Each address still gets its own current path/stat proof.
+                    val workers=providerRows.entries.chunked(((providerRows.size+3)/4).coerceAtLeast(1))
+                    val checked=coroutineScope {
+                        workers.map { groupRows -> async {
+                            buildMap<String,Set<String>> {
+                                for((id,fields) in groupRows) {
+                                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                                    if(budgetExpired())break
+                                    val target=byId.getValue(id)
+                                    fields?.let { verifiedBatchPathAliases(target,it.first,it.second,blocked) }
+                                        ?.let { put(target.uri,it) }
                                 }
-                            } }.awaitAll()
-                        }
-                        for((uri,keys) in checked)if(keys!=null)result[uri]=keys
+                            }
+                        } }.awaitAll()
                     }
+                    checked.forEach(result::putAll)
                 }
             }
             if(accessLevel(MediaType.PHOTO)!=2||accessLevel(MediaType.VIDEO)!=2)emptyMap()else result
