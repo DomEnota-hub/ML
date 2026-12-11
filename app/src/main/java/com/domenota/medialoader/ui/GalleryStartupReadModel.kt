@@ -289,9 +289,17 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
     val latestAppComplete by rememberUpdatedState(appComplete)
     // Provider refreshes must not cancel an already-admitted public preview.
     var display by remember(basis,source,foreground,complete){mutableStateOf<GalleryStartupDisplay?>(null)}
-    LaunchedEffect(basis,source,foreground,complete) {
+    var admittedProof by remember(basis,source,foreground,complete){mutableStateOf<GalleryStartupProof?>(null)}
+    // A provider revision retries a missed early read, but does not discard an
+    // admitted frame or repeat the snapshot query on a routine refresh.
+    LaunchedEffect(basis,source,foreground,complete,pictures.revision) {
         val expected=basis?:return@LaunchedEffect
         if(!foreground||complete)return@LaunchedEffect
+        val prior=admittedProof
+        if(display?.valid()==true&&prior!=null&&model.galleryStartupProofCurrent(expected,prior))
+            return@LaunchedEffect
+        display=null
+        admittedProof=null
         val started=android.os.SystemClock.elapsedRealtime()
         val proof=model.galleryStartupProof(expected,false)?:return@LaunchedEffect
         fun valid()=latestBasis==expected&&latestSource==source&&
@@ -311,6 +319,7 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
                 "Gallery startup cache miss · source=$source · reason=PROOF_CHANGED")
             return@LaunchedEffect
         }
+        admittedProof=proof
         display=GalleryStartupDisplay(snapshot,::valid,verify={ media->
             valid()&&model.galleryStartupVerifyPublicMedia(expected,media)&&valid()
         },page={ selection,offset->
