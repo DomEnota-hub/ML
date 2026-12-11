@@ -1,6 +1,12 @@
 package com.domenota.medialoader.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.remember
 import com.domenota.medialoader.data.catalog.visibility.FolderVisibilityLibraryGuard
 import com.domenota.medialoader.data.catalog.visibility.FolderVisibilityStorageAccess
@@ -27,14 +33,22 @@ internal fun rememberGalleryVisualState(queries: VisualCatalogQueries, visibilit
         else if (archivedRecords.isEmpty()) guardedVisualRefs.orEmpty()
         else guardedVisualRefs.orEmpty().filterNot { archiveSession.isArchived(it.item) }
     }
-    val visualDisplay = remember(queries, guardedVisualRefs, visualPublicRefs, visibilityGuard, simpleArchiveLoaded, archivedRecords) {
-        when {
-            guardedVisualRefs == null || !simpleArchiveLoaded -> GalleryDisplayInventory.EMPTY
-            archivedRecords.isEmpty() && visualCatalog.visibility == visibilityGuard && guardedVisualRefs === visualCatalog.refs -> queries.display
-            else -> GalleryDisplayInventory.build(visualPublicRefs, visibilityGuard?.external.orEmpty())
+    val usePreparedDisplay = guardedVisualRefs != null && simpleArchiveLoaded && archivedRecords.isEmpty() &&
+        visualCatalog.visibility == visibilityGuard && guardedVisualRefs === visualCatalog.refs
+    var filteredDisplay by remember(visualPublicRefs, visibilityGuard, guardedVisualRefs, simpleArchiveLoaded) {
+        mutableStateOf<GalleryDisplayInventory?>(null)
+    }
+    LaunchedEffect(visualPublicRefs, visibilityGuard, guardedVisualRefs, simpleArchiveLoaded, usePreparedDisplay) {
+        if (!usePreparedDisplay && guardedVisualRefs != null && simpleArchiveLoaded) {
+            filteredDisplay = withContext(Dispatchers.Default) {
+                GalleryDisplayInventory.build(visualPublicRefs, visibilityGuard?.external.orEmpty())
+            }
         }
     }
-    val visualAccess = visibilityGuard.takeIf { guardedVisualRefs != null && simpleArchiveLoaded }
+    val visualDisplay = if (usePreparedDisplay) queries.display else filteredDisplay ?: GalleryDisplayInventory.EMPTY
+    val visualAccess = visibilityGuard.takeIf {
+        guardedVisualRefs != null && simpleArchiveLoaded && (usePreparedDisplay || filteredDisplay != null)
+    }
     val visualGuard = remember(libraryPrivateKeys, visualAccess, archivedRecords, guardedVisualRefs) {
         libraryPrivateKeys?.takeIf { visualAccess != null }?.let { privacy ->
             buildSet {
