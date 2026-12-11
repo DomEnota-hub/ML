@@ -251,9 +251,9 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
         com.domenota.medialoader.core.logging.AppLog.i("Library",
             "Gallery startup cache ready · source=$source · albums=${snapshot.albums.size} · media=${snapshot.total} · ms=${android.os.SystemClock.elapsedRealtime()-started}")
     }
-    LaunchedEffect(basis,source,pictures.revision,inventory,complete,appComplete,scanning) {
+    LaunchedEffect(basis,source,pictures.revision,inventory,complete,appComplete,scanning,foreground) {
         val expected=basis?:return@LaunchedEffect
-        if(!complete||!appComplete||scanning)return@LaunchedEffect
+        if(!foreground||!complete||!appComplete||scanning)return@LaunchedEffect
         // Never contend with first paint. The canonical catalogue remains the
         // source of truth; the independent disk table is only a projection.
         delay(400L)
@@ -294,7 +294,9 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
             if (written && foreground) {
                 delay(700L)
                 withTimeoutOrNull(2_000L) {
-                    val candidates = startupThumbnailCandidates(payload.first, payload.second)
+                    val candidates = withContext(Dispatchers.Default) {
+                        startupThumbnailCandidates(payload.first, payload.second)
+                    }
                     for (row in candidates) {
                         if (!valid() || !latestForeground) break
                         val version = row.version ?: continue

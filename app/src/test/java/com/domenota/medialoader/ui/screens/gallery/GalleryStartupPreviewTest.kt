@@ -4,6 +4,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import com.domenota.medialoader.core.model.MediaType
@@ -30,7 +31,8 @@ class GalleryStartupPreviewTest {
             null,"camera",false,null,null)
         val snapshot=StartupGallery(listOf(StartupAlbumView(StartupAlbum("device:camera","Камера","Телефон",77,"a"),row)),
             123,4,0,row,null,null,listOf(row),"device:camera",listOf(row))
-        val preview=GalleryStartupDisplay(snapshot,{true},{false})
+        val allowed=mutableStateOf(true)
+        val preview=GalleryStartupDisplay(snapshot,{allowed.value},{false})
         var opened=0
         compose.setContent{MaterialTheme{
             GalleryModeScreen(emptyList(),LibrarySource.PHONE,true,null,emptyList(),emptyList(),
@@ -46,6 +48,12 @@ class GalleryStartupPreviewTest {
         compose.onNodeWithTag("gallery-startup-preview").assertExists()
         compose.onNodeWithText("Камера").assertExists()
         compose.onNodeWithContentDescription("a.jpg").assertDoesNotExist()
+        assertEquals(0,opened)
+        // Revocation removes the cached route before a fresh catalogue exists.
+        compose.runOnIdle { allowed.value=false }
+        compose.onNodeWithTag("gallery-startup-preview").assertDoesNotExist()
+        compose.onNodeWithTag("gallery-catalog-pending").assertExists()
+        compose.onNodeWithText("123").assertDoesNotExist()
         assertEquals(0,opened)
     }
 }
