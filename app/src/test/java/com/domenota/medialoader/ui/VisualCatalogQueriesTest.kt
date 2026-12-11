@@ -59,6 +59,12 @@ class VisualCatalogQueriesTest {
             mapOf("alias:history" to external), guard))
         val observedGuard = guard.copy(assignments = listOf(direct))
         assertEquals(listOf(direct), VisualCatalogQueries(queries(app).index.copy(visibility = observedGuard)).assignments)
+        // An external favorite may now have an ML-history representative at the
+        // exact same URI. Preserve its annotation without overriding Room.
+        val linked = external.copy(ref = app.copy(appDownloadId = null))
+        val linkedGuard = guard.copy(external = listOf(linked))
+        assertTrue(VisualCatalogQueries(queries(app).index.copy(visibility = linkedGuard)).assignments.single().isFavorite)
+        assertFalse(VisualCatalogQueries(queries(app).index.copy(visibility = linkedGuard.copy(assignments = listOf(direct)))).assignments.single().isFavorite)
         val phoneRef = ref("42")
         val favorite = com.domenota.medialoader.data.library.ExternalMediaEntry(phoneRef, "missing-folder", true)
         val result = catalogAssignmentsForRefs(listOf(phoneRef), emptyList(), emptyList(), mapOf("alias:42" to favorite), guard)
@@ -70,6 +76,29 @@ class VisualCatalogQueriesTest {
         val removed = catalogAssignmentsForRefs(listOf(phoneRef), emptyList(), emptyList(),
             mapOf("alias:42" to favorite.copy(isFavorite = false)), guard)
         assertTrue(com.domenota.medialoader.ui.navigation.publicFavoriteRows(listOf(phoneRef), removed, emptySet(), emptySet()).isEmpty())
+    }
+
+    @Test fun hiddenVisualCandidatesKeepMixedPrecedenceForEveryQualification() {
+        val audio = ref("shared", app = true).let { it.copy(item = it.item.copy(mediaType = MediaType.AUDIO)) }
+        val photo = ref("shared")
+        val unrelated = ref("audio-only").let { it.copy(item = it.item.copy(mediaType = MediaType.AUDIO)) }
+        val safe = ref("safe")
+        val source = listOf(audio, photo, unrelated, safe)
+        fun permutations(rows: List<LibraryMediaRef>): List<List<LibraryMediaRef>> =
+            if (rows.isEmpty()) listOf(emptyList()) else rows.flatMap { row ->
+                permutations(rows.filterNot { it === row }).map { listOf(row) + it }
+            }
+        for (ordered in permutations(source)) {
+            val candidates = visualHiddenCandidateRefs(ordered)
+            assertFalse(candidates.contains(unrelated))
+            assertTrue(candidates.contains(audio))
+            for (mask in 0 until 16) {
+                val qualified = source.filterIndexed { index, _ -> mask and (1 shl index) != 0 }.toSet()
+                val old = ordered.filter { it in qualified }.distinctBy { it.key }.filter { it.item.mediaType != MediaType.AUDIO }
+                val next = candidates.filter { it in qualified }.distinctBy { it.key }.filter { it.item.mediaType != MediaType.AUDIO }
+                assertEquals(old, next)
+            }
+        }
     }
 
 }

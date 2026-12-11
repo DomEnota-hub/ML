@@ -262,18 +262,8 @@ internal class VisualProviderCatalog(context: Context) {
         }
     }
 
-    private fun generationsAdvance(before: String, after: String): Boolean {
-        fun parse(stamp: String): Map<String, Long>? = buildMap {
-            for (entry in stamp.split('|')) {
-                val volume = entry.substringBeforeLast(':', "")
-                val generation = entry.substringAfterLast(':', "").toLongOrNull() ?: return null
-                if (volume.isBlank() || generation < 0 || put(volume, generation) != null) return null
-            }
-        }
-        val old = parse(before) ?: return false
-        val current = parse(after) ?: return false
-        return old.keys == current.keys && old.all { (volume, value) -> current.getValue(volume) >= value }
-    }
+    private fun generationsAdvance(before: String, after: String): Boolean =
+        providerGenerationFloor(before, after) != null
 
     private fun createTables(db: SQLiteDatabase) {
         db.execSQL("""

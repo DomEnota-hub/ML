@@ -3767,7 +3767,10 @@ fun MediaLoaderApp(
             },
             LibraryRouteContent(VIDEO_EDITOR_ROUTE) { entry ->
                 val downloadId = entry.arguments?.getString("downloadId")
-                val candidate = accessibleDownloads.firstOrNull { it.id == downloadId }
+                val candidate = downloadId?.let { id ->
+                    visualQueries.publicRef(id, libraryPrivateKeys, visibilityGuard, phoneGallery, galleryAccessEpoch)?.item
+                        ?: visualPublicRefs.firstOrNull { it.key == id || id in it.aliases }?.item
+                } ?: accessibleDownloads.firstOrNull { it.id == downloadId && it.isPrivate }
                 // A stale public projection must not overrule the live privacy
                 // identity guard. A separately unlocked private row remains
                 // allowed through the existing secure editor flow.
@@ -3799,8 +3802,8 @@ fun MediaLoaderApp(
                 // admission-only and does not restart the index or player.
                 val galleryIndexBusy by libraryModel.galleryScanInProgress.collectAsStateWithLifecycle()
                 val catalogReady = publicProjectionGuard != null &&
-                    indexedLibraryProjection.ready && libraryAliasProjection.ready &&
-                    !awaitingPhone(downloadId) &&
+                    visualCatalog.ready && visualCatalog.visualAppComplete && visualAccess != null &&
+                    !phoneVisualResolutionPending(downloadId, phoneGallery, visualCatalog, true, true, galleryIndexBusy) &&
                     !galleryIndexBusy && !phoneGallery.loading
                 val admission = VideoEditorRouteAdmissionPolicy.decide(
                     authorizedVideoAvailable = item != null,
@@ -3865,9 +3868,14 @@ fun MediaLoaderApp(
             },
             LibraryRouteContent(PHOTO_EDITOR_ROUTE) { entry ->
                 val downloadId = entry.arguments?.getString("downloadId")
-                val item = accessibleDownloads.firstOrNull { it.id == downloadId }
+                val item = downloadId?.let { id ->
+                    visualQueries.publicRef(id, libraryPrivateKeys, visibilityGuard, phoneGallery, galleryAccessEpoch)?.item
+                        ?: visualPublicRefs.firstOrNull { it.key == id || id in it.aliases }?.item
+                } ?: accessibleDownloads.firstOrNull { it.id == downloadId && it.isPrivate }
+                val pendingVisual = !visualCatalog.ready || !visualCatalog.visualAppComplete ||
+                    phoneVisualResolutionPending(downloadId, phoneGallery, visualCatalog, true, visualAccess != null)
                 if (item == null || item.savedUri == null || item.mediaType != MediaType.PHOTO) {
-                    if (awaitingPhone(downloadId)) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                    if (pendingVisual) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                     else LaunchedEffect(downloadId) { navController.popBackStack() }
                 } else {
                     LaunchedEffect(item.id) { viewModel.clearEditorMessage() }

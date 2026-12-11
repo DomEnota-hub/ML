@@ -1151,11 +1151,10 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                         allPhone.filterNot(visibility::excluded).map(visibility::normalizePublic), private)
                         .filter { it.item.mediaType != com.domenota.medialoader.core.model.MediaType.AUDIO }
                 }
-                val hidden = (appRefs + visibility.external.map { it.ref }.filter { it.appDownloadId == null })
-                    .filter { it.item.mediaType != com.domenota.medialoader.core.model.MediaType.AUDIO }
+                val hidden = visualHiddenCandidateRefs(appRefs + visibility.external.map { it.ref }.filter { it.appDownloadId == null })
                     .mapNotNull { verifiedHidden(it, visibility) }.filterNot { ref ->
                         ref.key in private || ref.aliases.any(private::contains)
-                    }.distinctBy { it.key }
+                    }.distinctBy { it.key }.filter { it.item.mediaType != com.domenota.medialoader.core.model.MediaType.AUDIO }
                 val complete = app?.visualComplete == true
                 VisualCatalogQueries(LibraryIndex(true, refs, pictures.revision, 0, complete, private,
                     visibility = visibility, hiddenRefs = hidden, galleryAccessEpoch = pictures.accessEpoch,
@@ -1236,11 +1235,14 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
     private val collectionAddressRevisionState = MutableStateFlow(CollectionMediaSignal())
     val collectionAddressRevision = collectionAddressRevisionState.asStateFlow()
     private val pendingCollectionUris = linkedSetOf<String>()
+    private val pendingVisualUris = linkedSetOf<String>()
     private val pendingCollectionModes = linkedSetOf<AppMode>()
     private var unknownCollectionChange = false
     private fun notifyCollectionAddresses(uri: android.net.Uri?) {
         pendingCollectionModes += phoneModesForMediaChange(uri?.toString())
         val typed = uri?.pathSegments?.let { it.size==4 && it[2]=="media" && it[3].toLongOrNull()!=null } == true
+        if (typed && uri?.authority == "media" && AppMode.GALLERY in phoneModesForMediaChange(uri.toString()) &&
+            pendingVisualUris.size < 1024) pendingVisualUris += uri.toString()
         if(!typed || pendingCollectionUris.size>=128) unknownCollectionChange=true
         else pendingCollectionUris += requireNotNull(uri).toString()
         // Do not wait for a running full-gallery job. Continuous notifications
@@ -1611,6 +1613,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
         // avoid publishing even a loading flag that the gallery UI could display.
         state.value = if (blocking) PhoneLibraryState(loading = true, requiresValidation = !(coldStart && !partial), revision = state.value.revision + 1, accessEpoch = accessEpoch)
             else state.value.copy(loading = false, requiresValidation = false, message = null, accessEpoch = accessEpoch)
+        val visualAddresses = if (mode == AppMode.GALLERY) pendingVisualUris.toSet().also { pendingVisualUris.clear() } else emptySet()
         jobs[mode] = viewModelScope.launch {
             var revision = state.value.revision
             try {
@@ -1738,10 +1741,15 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                 }
                 } else null
                 var scanMetrics=com.domenota.medialoader.data.library.PhoneScanMetrics()
-                val snapshot = phone.scanSnapshotMeasured(mode, previous, protectedPhysicalKeys, progress) { scanMetrics=it }
+                val delta = if (fullVisualAccess && !partial && !bootstrapDuringTransfer &&
+                    catalogBaseline != null && previousStamp != null) {
+                    phone.scanVisualDelta(catalogBaseline, previousStamp, stamp, visualAddresses, protectedPhysicalKeys,
+                        onMetrics = { scanMetrics = it }, valid = { stillAllowed() && phone.storeStamp() == stamp })
+                } else null
+                val snapshot = delta ?: phone.scanSnapshotMeasured(mode, previous, protectedPhysicalKeys, progress) { scanMetrics=it }
                 com.domenota.medialoader.core.logging.DetailedPerformance.end(com.domenota.medialoader.core.logging.PerfWork.PHONE_SCAN,scanTiming)
                 com.domenota.medialoader.core.logging.DetailedPerformance.end(com.domenota.medialoader.core.logging.PerfWork.PHONE_SCAN_RECOVERY,recoveryTiming)
-                com.domenota.medialoader.core.logging.AppLog.i("Library", "Phone scan finished · owner=phone · mode=$mode · reason=$scanReason · generation=$scanGeneration · accessEpoch=$accessEpoch · count=${snapshot.items.size} · ms=${android.os.SystemClock.elapsedRealtime() - startedAt} · ${scanMetrics.logFields()}")
+                com.domenota.medialoader.core.logging.AppLog.i("Library", "Phone scan finished · owner=phone · mode=$mode · reason=$scanReason · generation=$scanGeneration · accessEpoch=$accessEpoch · count=${snapshot.items.size} · delta=${delta != null} · ms=${android.os.SystemClock.elapsedRealtime() - startedAt} · ${scanMetrics.logFields()}")
                 val after = phone.storeStamp()
                 if (!stillAllowed()) { refresh(mode, force = true, invalidate = true, reason = PhoneScanReason.ACCESS_CHANGED); return@launch }
                 if (stamp.versions != null && after.versions != stamp.versions) {

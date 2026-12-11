@@ -12,7 +12,7 @@ PREFIX = 'com.domenota.medialoader.'
 GUARDS = ('ui.components.PrivateAccessGateTest ui.components.PrivatePlaybackAliasTest '
           'ui.components.PrivatePlaybackPolicyTest data.privatevault.PrivateAccessManagerTest '
           'data.library.MediaWriteAccessTest data.playback.FolderVisibilityPlaybackSafetyTest '
-          'ui.LibraryValidationGateTest').split()
+          'ui.LibraryValidationGateTest ui.VisualCatalogQueriesTest').split()
 PROFILES = {
     'baseline': '',
     'chrome': 'ui.components.LibraryModeHeaderTest ui.components.LibraryHeaderActionsTest ui.components.MediaNavigationDrawerTest ui.navigation.DrawerPolicyTest ui.navigation.JournalAccessTest ui.GalleryNavigationPlacementTest ui.screens.LibraryModeScreensTest ui.screens.LibraryModeShortViewportTest ui.theme.TransparentNavigationTest ui.theme.SettingsIconPaletteTest',

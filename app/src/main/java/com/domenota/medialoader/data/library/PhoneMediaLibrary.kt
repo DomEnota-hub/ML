@@ -63,7 +63,8 @@ class PhoneMediaLibrary(context: Context) {
 
     private suspend fun scanSnapshotImpl(mode:AppMode,previous:PhoneMediaSnapshot?,
         protectedPhysicalKeys:Set<String>,requireComplete:Boolean,
-        onProgress:(suspend (PhoneMediaSnapshot)->Unit)?,onMetrics:((PhoneScanMetrics)->Unit)?):PhoneMediaSnapshot = withContext(Dispatchers.IO) {
+        onProgress:(suspend (PhoneMediaSnapshot)->Unit)?,onMetrics:((PhoneScanMetrics)->Unit)?,
+        changedAfter: Long? = null):PhoneMediaSnapshot = withContext(Dispatchers.IO) {
         com.domenota.medialoader.core.logging.LibraryWorkCounters.increment(
             com.domenota.medialoader.core.logging.LibraryWork.MEDIASTORE_SCAN)
         val editedAudio = if(mode==AppMode.MUSIC) AudioEditedTags.marked(context) else emptySet()
@@ -136,7 +137,9 @@ class PhoneMediaLibrary(context: Context) {
                 com.domenota.medialoader.core.logging.LibraryWorkCounters.increment(
                     com.domenota.medialoader.core.logging.LibraryWork.MEDIASTORE_QUERY)
                 val queryStart=android.os.SystemClock.elapsedRealtimeNanos()
-                val cursorResult=context.contentResolver.query(uri, projection.toTypedArray(), null, null, "date_added DESC, _id DESC")
+                val cursorResult=context.contentResolver.query(uri, projection.toTypedArray(),
+                    changedAfter?.let { "${MediaStore.MediaColumns.GENERATION_MODIFIED}>?" },
+                    changedAfter?.let { arrayOf(it.toString()) }, "date_added DESC, _id DESC")
                 queryNanos+=android.os.SystemClock.elapsedRealtimeNanos()-queryStart
                 if(requireComplete)check(cursorResult!=null){"MediaStore unavailable"}
                 cursorResult?.use { cursor ->
@@ -157,6 +160,9 @@ class PhoneMediaLibrary(context: Context) {
                             append(row.bulkMediaKey); append('\u0000'); append(row.durationMs); append('\u0000')
                             append(row.sourceAudioArtist); append('\u0000'); append(row.sourceAudioTitle); append('\u0000')
                             append(modified); append('\u0000'); append(generation)
+                        }
+                        if (changedAfter != null) check(generation != null && generation > changedAfter) {
+                            "Provider did not honor the generation query"
                         }
                         val oldFingerprint=previous?.fingerprints?.get(savedUri)
                         val reusable = (modified != null || generation != null) && oldFingerprint == fingerprint
@@ -204,6 +210,72 @@ class PhoneMediaLibrary(context: Context) {
         onMetrics?.invoke(PhoneScanMetrics(rowsVisited,reusedCount,fallbackCount,
             queryNanos/1_000_000,identityNanos/1_000_000,progressNanos/1_000_000))
         PhoneMediaSnapshot(validated, identities.filterKeys { it in activeUris }, fingerprints.filterKeys { it in activeUris })
+    }
+
+    /** Observer callbacks alone cannot qualify a complete generation. Changed
+     * metadata, addressed existence, scalar counts and the live stamp must agree. */
+    internal suspend fun scanVisualDelta(previous: PhoneMediaSnapshot, before: PhoneStoreStamp,
+        after: PhoneStoreStamp, addresses: Set<String>, protectedPhysicalKeys: Set<String>,
+        onMetrics: (PhoneScanMetrics) -> Unit = {},
+        valid: suspend () -> Boolean = { storeStamp() == after }): PhoneMediaSnapshot? = withContext(Dispatchers.IO) {
+        if (Build.VERSION.SDK_INT < 30 || before.versions == null || before.versions != after.versions)
+            return@withContext null
+        val floor = providerGenerationFloor(before.generation, after.generation) ?: return@withContext null
+        val kinds = listOf(MediaType.PHOTO, MediaType.VIDEO)
+        fun fullAccess() = kinds.all { accessLevel(it) == 2 }
+        if (!fullAccess() || previous.items.any { row ->
+                row.savedUri?.let { previous.fingerprints[it]?.substringAfterLast('\u0000')?.toLongOrNull()?.takeIf { generation -> generation >= 0 } } == null
+            }) return@withContext null
+        try {
+            val changed = scanSnapshotImpl(AppMode.GALLERY, previous, protectedPhysicalKeys,
+                true, null, onMetrics, changedAfter = floor)
+            val priorUris = previous.items.mapNotNullTo(hashSetOf()) { it.savedUri }
+            val changedUris = changed.items.mapNotNullTo(hashSetOf()) { it.savedUri }
+            val removed = linkedSetOf<String>()
+            val candidates = addresses.filter { it in priorUris && it !in changedUris }
+            for ((parent, targets) in candidates.groupBy { it.substringBeforeLast('/') }) {
+                val collection = Uri.parse(parent)
+                val segments = collection.pathSegments
+                check(collection.scheme == "content" && collection.authority == "media" && segments.size == 3 &&
+                    segments[1] in setOf("images", "video") && segments[2] == "media")
+                for (batch in targets.chunked(256)) {
+                    coroutineContext.ensureActive()
+                    val ids = batch.map { requireNotNull(it.substringAfterLast('/').toLongOrNull()).toString() }
+                    val found = linkedSetOf<String>()
+                    com.domenota.medialoader.core.logging.LibraryWorkCounters.increment(
+                        com.domenota.medialoader.core.logging.LibraryWork.MEDIASTORE_QUERY)
+                    val cursor = context.contentResolver.query(collection, arrayOf("_id"),
+                        "_id IN (${ids.joinToString(",") { "?" }})", ids.toTypedArray(), null)
+                        ?: return@withContext null
+                    cursor.use {
+                        while (it.moveToNext()) {
+                            coroutineContext.ensureActive()
+                            val id = it.getLong(it.getColumnIndexOrThrow("_id")).toString()
+                            check(id in ids && found.add(id))
+                        }
+                    }
+                    batch.filterTo(removed) { it.substringAfterLast('/') !in found }
+                }
+            }
+            val counts = kinds.associateWith { kind ->
+                val uri = if (kind == MediaType.PHOTO) MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                    else MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                com.domenota.medialoader.core.logging.LibraryWorkCounters.increment(
+                    com.domenota.medialoader.core.logging.LibraryWork.MEDIASTORE_QUERY)
+                val cursor = context.contentResolver.query(uri, arrayOf("COUNT(_id)"), null, null, null)
+                    ?: return@withContext null
+                cursor.use {
+                    check(it.columnCount == 1 && it.moveToFirst() && !it.isNull(0) && it.getType(0) == Cursor.FIELD_TYPE_INTEGER)
+                    val total = it.getLong(0)
+                    check(total >= 0 && !it.moveToNext())
+                    total
+                }
+            }
+            coroutineContext.ensureActive()
+            if (!fullAccess() || !valid()) return@withContext null
+            mergeVisualProviderDelta(previous, changed, removed, counts)
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { null }
     }
 
     /** Batch the exact typed app locators when no current per-file phone

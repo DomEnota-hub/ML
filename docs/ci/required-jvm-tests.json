@@ -11785,5 +11785,33 @@
   "com.domenota.medialoader.ui.VisualCatalogQueriesTest#directFavoriteAssignmentsKeepHistoryPrecedenceAndRejectOtherLocators": {
     "skipped": false,
     "failed": false
+  },
+  "com.domenota.medialoader.data.library.PhoneVisualDeltaTest#addressedChangesAndDeletionMatchFullScanWithoutFullMetadataQuery": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.library.PhoneVisualDeltaTest#missingDeletionNotificationCannotQualifyEvenWhenAnInsertionBalancesTheTotal": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.library.PhoneVisualDeltaTest#countFailureIgnoredGenerationAndLostStampUseFullReconciliation": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.library.PhoneVisualDeltaTest#changedVersionPartialAccessAndUnstampedRowsCannotEnterDelta": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.library.PhoneVisualDeltaTest#generationsRequireSameVolumesAndMonotonicCounters": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.library.PhoneVisualDeltaTest#fiveHundredAddressedDeletesStayBatchedAndRetainUnchangedRows": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.VisualCatalogQueriesTest#hiddenVisualCandidatesKeepMixedPrecedenceForEveryQualification": {
+    "skipped": false,
+    "failed": false
   }
 }
