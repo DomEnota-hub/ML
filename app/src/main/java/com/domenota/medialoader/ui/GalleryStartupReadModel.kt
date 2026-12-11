@@ -13,6 +13,9 @@ import com.domenota.medialoader.data.archive.SimpleArchivePolicy
 import com.domenota.medialoader.data.archive.SimpleArchiveCandidate
 import com.domenota.medialoader.data.storage.HistoricalRecoverySignals
 import com.domenota.medialoader.ui.screens.gallery.GalleryBrowseInventory
+import com.domenota.medialoader.ui.components.prepareGalleryQuickThumbnail
+import com.domenota.medialoader.ui.model.toUi
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -164,6 +167,20 @@ internal fun galleryStartupFence(stamp:PhoneStoreStamp,basis:GalleryStartupBasis
     return PersistentProjectionCache.hex(digest.digest())
 }
 
+/** Bounded first-screen warmup: quick access covers, album covers, and
+ * the first grid page. Stable deduplication by the committed media ID. */
+internal fun startupThumbnailCandidates(rows: List<StartupMedia>, albums: List<StartupAlbum>): List<StartupMedia> {
+    val byId = rows.associateBy { it.id }
+    val first = rows.take(36)
+    val coverRows = albums.mapNotNull { it.coverId?.let(byId::get) }
+    val recent = listOfNotNull(rows.maxByOrNull { it.date },
+        rows.filter { it.type == com.domenota.medialoader.core.model.MediaType.VIDEO }.maxByOrNull { it.date },
+        rows.filter { it.favorite }.maxByOrNull { it.date })
+    return (recent + coverRows.take(12) + first).asSequence()
+        .filter { it.version != null && it.physical != null }
+        .distinctBy { it.id }.take(48).toList()
+}
+
 @Composable
 internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boolean,model:LibraryViewModel,
     privacy:Set<String>?,visibility:FolderVisibilityLibraryGuard?,history:CollectionHistorySnapshot?,
@@ -203,7 +220,8 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
     val latestComplete by rememberUpdatedState(complete)
     val latestSource by rememberUpdatedState(source)
     val latestRevision by rememberUpdatedState(pictures.revision)
-    var display by remember(basis,source,pictures.revision){mutableStateOf<GalleryStartupDisplay?>(null)}
+    val latestForeground by rememberUpdatedState(foreground)
+    var display by remember(basis,source,pictures.revision,foreground,complete){mutableStateOf<GalleryStartupDisplay?>(null)}
     LaunchedEffect(basis,source,pictures.revision,foreground,complete) {
         val expected=basis?:return@LaunchedEffect
         if(!foreground||complete)return@LaunchedEffect
@@ -211,7 +229,7 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
         val started=android.os.SystemClock.elapsedRealtime()
         val proof=model.galleryStartupProof(expected,false)?:return@LaunchedEffect
         fun valid()=latestBasis==expected&&latestSource==source&&latestRevision==expectedRevision&&
-            model.galleryStartupStillAllowed(expected)
+            latestForeground&&!latestComplete&&model.galleryStartupStillAllowed(expected)
         val snapshot=cache.read(source,proof.fence,::valid)
         if(snapshot==null) {
             com.domenota.medialoader.core.logging.AppLog.i("Library",
@@ -270,6 +288,21 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
             val written=cache.write(source,proof.fence,payload.first,payload.second,::valid)
             com.domenota.medialoader.core.logging.AppLog.i("Library",
                 "Gallery startup cache write · source=$source · committed=$written · albums=${payload.second.size} · media=${payload.first.size}")
+            // Prime only a small, useful window for the next process start.
+            // No full-library decoding, no high-resolution prefetch, no
+            // bypass of live physical identity or the thumbnail disk fence.
+            if (written && foreground) {
+                delay(700L)
+                withTimeoutOrNull(2_000L) {
+                    val candidates = startupThumbnailCandidates(payload.first, payload.second)
+                    for (row in candidates) {
+                        if (!valid() || !latestForeground) break
+                        val version = row.version ?: continue
+                        if (!model.galleryStartupVerifyMedia(expected, proof, row) || !valid()) continue
+                        prepareGalleryQuickThumbnail(context, row.uri, row.row().toUi().kind, version)
+                    }
+                }
+            }
         }
     }
     return display?.takeIf{foreground&&!complete&&it.valid()}

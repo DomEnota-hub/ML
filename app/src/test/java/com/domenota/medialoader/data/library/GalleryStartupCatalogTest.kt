@@ -48,6 +48,13 @@ class GalleryStartupCatalogTest {
         assertEquals(48,cache.read(LibrarySource.PHONE,"stamp"){true}?.total)
         assertNull(cache.read(LibrarySource.PHONE,"app-stamp"){true})
         assertNull(cache.read(LibrarySource.APP,"app-stamp"){false})
+        val warmup = com.domenota.medialoader.ui.startupThumbnailCandidates(rows, albums)
+        assertTrue(warmup.size <= 48)
+        assertEquals(warmup.size, warmup.map { it.id }.distinct().size)
+        assertTrue(warmup.any { it.id == "r48" })
+        assertTrue(warmup.any { it.id == "r41" })
+        assertTrue(com.domenota.medialoader.ui.startupThumbnailCandidates(
+            rows.map { it.copy(physical = null) }, albums).isEmpty())
     }
     @Test fun deltaReconcilesRemovedAddedChangedRowsAndRollbackKeepsCommittedGeneration()=runBlocking {
         val cache=GalleryStartupCatalog(context)
