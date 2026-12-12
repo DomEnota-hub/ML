@@ -241,7 +241,7 @@ internal fun startupThumbnailCandidates(rows: List<StartupMedia>, albums: List<S
     val recent = listOfNotNull(visible.maxByOrNull { it.date },
         rows.filter { it.type == com.domenota.medialoader.core.model.MediaType.VIDEO }.maxByOrNull { it.date },
         rows.filter { it.favorite }.maxByOrNull { it.date })
-    return (recent + coverRows.take(12) + first).asSequence()
+    return (first + recent + coverRows.take(12)).asSequence()
         .filter { it.version != null && it.physical != null }
         .distinctBy { it.id }.take(48).toList()
 }

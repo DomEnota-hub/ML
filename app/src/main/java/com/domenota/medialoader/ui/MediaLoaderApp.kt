@@ -4095,7 +4095,10 @@ fun MediaLoaderApp(
             else -> ScaffoldDefaults.contentWindowInsets
         },
         bottomBar = {
-            if (!galleryHomeOverlay && currentRoute != PRIVATE_ROUTE && currentRoute != PREVIEW_ROUTE && currentRoute != BROWSER_ROUTE &&
+            // Avoid inflating the unrelated navigation bar before NavHost
+            // publishes its initial Home route in Gallery mode.
+            if (!galleryHomeOverlay && !(currentRoute==null && appMode==AppMode.GALLERY) &&
+                currentRoute != PRIVATE_ROUTE && currentRoute != PREVIEW_ROUTE && currentRoute != BROWSER_ROUTE &&
                 currentRoute != BULK_ROUTE && currentRoute != MEDIA_VIEWER_ROUTE &&
                 currentRoute != VIDEO_EDITOR_ROUTE && currentRoute != AUDIO_EDITOR_ROUTE &&
                 currentRoute != PHOTO_EDITOR_ROUTE && currentRoute != PLAYLIST_ADD_ROUTE && currentRoute != "equalizer" &&

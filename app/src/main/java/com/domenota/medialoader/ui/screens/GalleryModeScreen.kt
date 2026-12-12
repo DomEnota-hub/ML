@@ -599,9 +599,16 @@ internal fun GalleryModeScreen(
                     Column(horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         if (message == null && settingsError == null && error == null) {
-                            GalleryScanProgress(Modifier.widthIn(max = 240.dp))
-                            Text("Подготовка галереи", style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            var showSlowFallback by remember(source,tab,selection){mutableStateOf(false)}
+                            LaunchedEffect(source,tab,selection) {
+                                delay(1500L)
+                                showSlowFallback=true
+                            }
+                            if(showSlowFallback) {
+                                GalleryScanProgress(Modifier.widthIn(max = 240.dp))
+                                Text("Подготовка галереи", style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         } else LibraryStatus(false, message, settingsError ?: error, false, "Нет фото и видео")
                     }
                 }

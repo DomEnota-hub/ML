@@ -33,6 +33,8 @@ import com.domenota.medialoader.ui.components.prepareGalleryQuickThumbnail
 import com.domenota.medialoader.ui.components.prepareGalleryStartupDetail
 import com.domenota.medialoader.data.library.GalleryThumbnailDiskFence
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import com.domenota.medialoader.ui.model.toUi
 import android.os.SystemClock
 import java.time.Instant
@@ -82,6 +84,32 @@ internal fun GalleryStartupPreview(display:GalleryStartupDisplay,tab:Int,selecti
     val screenshots=ordered.firstOrNull{galleryStandardAlbumKind(it)==GalleryQuickKind.SCREENSHOTS}
     if(!display.valid())return
     val sections=remember(pageRows){pageRows.groupBy{Instant.ofEpochMilli(it.date).atZone(ZoneId.systemDefault()).toLocalDate()}}
+    // Resolve the actual visible media cells before speculative refinement.
+    // Header/album keys are not media IDs. This never delays first paint.
+    val quickResults=remember(display,selection,tab){mutableStateMapOf<String,Boolean>()}
+    val proofGate=remember(display,selection,tab){Semaphore(6)}
+    val pageIds=remember(pageRows){pageRows.mapTo(HashSet()){it.id}}
+    val viewportIds by remember(grid,pageIds){derivedStateOf {
+        grid.layoutInfo.visibleItemsInfo.mapNotNull{it.key as? String}.filter{it in pageIds}
+    }}
+    val viewportSettled by remember(quickResults,viewportIds){derivedStateOf {
+        viewportIds.isNotEmpty()&&viewportIds.all{quickResults.containsKey(it)}
+    }}
+    var refinementDeadline by remember(display,selection,tab){mutableStateOf(false)}
+    LaunchedEffect(display,selection,tab) {
+        delay(700L)
+        refinementDeadline=true
+    }
+    val allowDetail=tab!=0||viewportSettled||refinementDeadline
+    LaunchedEffect(display,tab,viewportIds,viewportSettled) {
+        if(tab==0&&viewportSettled&&display.valid()){
+            val ready=viewportIds.count{quickResults[it]==true}
+            com.domenota.medialoader.core.logging.AppLog.verboseSampled("Thumbnail","gallery-preview-viewport",
+                "Gallery preview viewport · ready=$ready · visible=${viewportIds.size}")
+            if(ready==viewportIds.size)com.domenota.medialoader.core.logging.GalleryStartupTrace.report(
+                com.domenota.medialoader.core.logging.GalleryStartupTrace.Stage.PREVIEW_VIEWPORT_READY, rows=ready, once=true)
+        }
+    }
     LazyVerticalGrid(columns=GridCells.Fixed(if(tab==1)6 else 4),state=grid,
         modifier=modifier.fillMaxWidth().testTag("gallery-startup-preview"),
         contentPadding=PaddingValues(bottom=maxOf(bottomPadding,80.dp))) {
@@ -133,22 +161,19 @@ internal fun GalleryStartupPreview(display:GalleryStartupDisplay,tab:Int,selecti
                 }
                 items(items,key={it.id}){row->
                     Box(Modifier.aspectRatio(1f).background(MaterialTheme.colorScheme.surfaceContainer)){
-                        StartupThumbnail(display,row)
+                        StartupThumbnail(display,row,allowDetail=allowDetail,proofGate=proofGate,
+                            onQuickFinished={ready->quickResults[row.id]=ready})
                     }
                 }
             }
         }
-        // Keep the existing animation for the remainder of the live catalogue.
-        item(key="startup-loading",span={GridItemSpan(maxLineSpan)}){
-            Box(Modifier.fillMaxWidth().padding(12.dp),contentAlignment=Alignment.Center){
-                com.domenota.medialoader.ui.components.GalleryScanProgress(Modifier.widthIn(max=180.dp))
-            }
-        }
+        // A valid presentation is already the gallery. No loading row.
     }
 }
 
 @Composable
-private fun StartupThumbnail(display:GalleryStartupDisplay,media:StartupMedia?) {
+private fun StartupThumbnail(display:GalleryStartupDisplay,media:StartupMedia?,
+    allowDetail:Boolean=true,proofGate:Semaphore?=null,onQuickFinished:(Boolean)->Unit={}) {
     val context=LocalContext.current
     val epoch=GalleryThumbnailDiskFence.generation(media?.version)
     var bitmap by remember(display,media,epoch){mutableStateOf<Bitmap?>(null)}
@@ -157,27 +182,29 @@ private fun StartupThumbnail(display:GalleryStartupDisplay,media:StartupMedia?) 
     fun valid()=display.valid()&&GalleryThumbnailDiskFence.current(epoch)
     LaunchedEffect(display,media,epoch){
         val row=media?:return@LaunchedEffect
-        val version=row.version?:return@LaunchedEffect
+        val version=row.version?:run{onQuickFinished(false);return@LaunchedEffect}
         val started=SystemClock.elapsedRealtime()
-        val verified=display.verify(row)
+        val verified=if(proofGate==null)display.verify(row) else proofGate.withPermit{display.verify(row)}
         val proofMs=SystemClock.elapsedRealtime()-started
         if(!verified) {
             com.domenota.medialoader.core.logging.AppLog.verboseSampled("Thumbnail","gallery-preview-proof-denied",
                 "Gallery preview thumbnail · result=DENIED · proofMs=$proofMs")
+            onQuickFinished(false)
             return@LaunchedEffect
         }
         if(!valid())return@LaunchedEffect
         val quick=prepareGalleryQuickThumbnail(context,row.uri,row.row().toUi().kind,version)
         if(valid()) {
             bitmap=quick
+            onQuickFinished(quick!=null)
             com.domenota.medialoader.core.logging.AppLog.verboseSampled("Thumbnail","gallery-preview-thumb",
                 "Gallery preview thumbnail · result=${if(quick!=null)"READY" else "MISSING"} · proofMs=$proofMs · quickMs=${SystemClock.elapsedRealtime()-started-proofMs}")
         }
     }
-    LaunchedEffect(display,media,epoch,bitmap,size) {
+    LaunchedEffect(display,media,epoch,bitmap,size,allowDetail) {
         val row=media?:return@LaunchedEffect
         val version=row.version?:return@LaunchedEffect
-        if(bitmap==null||size.width<=96||size.height<=0||!valid())return@LaunchedEffect
+        if(!allowDetail||bitmap==null||size.width<=96||size.height<=0||!valid())return@LaunchedEffect
         // The cheap frame gets its own draw opportunity. Refinement is
         // cancellable when the cell leaves the screen or the live grid takes over.
         withFrameNanos { }
