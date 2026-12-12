@@ -74,7 +74,7 @@ class MainActivity : ComponentActivity() {
         }
         lifecycleScope.launch(Dispatchers.IO) {
             val settings=launchSettings.await()
-            if(settings.mode==com.domenota.medialoader.ui.AppMode.GALLERY)
+            if(settings.mode==com.domenota.medialoader.data.library.AppMode.GALLERY)
                 com.domenota.medialoader.data.library.GalleryStartupCatalog.warmExisting(applicationContext)
         }
         // Deny at startup; the public-frame policy grants Recents only after a safe rendered frame.

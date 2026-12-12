@@ -14,6 +14,14 @@ import com.domenota.medialoader.data.archive.SimpleArchiveCandidate
 import com.domenota.medialoader.data.storage.HistoricalRecoverySignals
 import com.domenota.medialoader.ui.screens.gallery.GalleryBrowseInventory
 import com.domenota.medialoader.ui.components.prepareGalleryQuickThumbnail
+import com.domenota.medialoader.ui.components.readCachedGalleryQuickThumbnail
+import android.graphics.Bitmap
+import android.os.SystemClock
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.CancellationException
 import com.domenota.medialoader.ui.model.toUi
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.async
@@ -32,11 +40,13 @@ internal data class GalleryStartupBasis(
     val archive:List<SimpleArchiveRecord> = emptyList(),
 )
 internal data class GalleryStartupProof(val fence:String,val stamp:PhoneStoreStamp)
+internal data class PreparedStartupThumbnail(val bitmap:Bitmap,val epoch:Long?,val verifiedAt:Long)
 internal class GalleryStartupDisplay(val snapshot:StartupGallery,
     val valid:()->Boolean,val verify:suspend (StartupMedia)->Boolean,
     val page:suspend (String,Int)->List<StartupMedia>? = {_,_->null},
     val hasAlbumSummary: Boolean = true,
-    val excludedFromMedia:Set<String> = emptySet())
+    val excludedFromMedia:Set<String> = emptySet(),
+    val preparedQuick:Map<StartupMedia,PreparedStartupThumbnail> = emptyMap())
 
 /**
  * A bounded, read-only view of the current provider generation. Album totals
@@ -282,7 +292,8 @@ internal fun galleryStartupPublicPayload(inventory:GalleryBrowseInventory,refs:L
 internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boolean,model:LibraryViewModel,
     privacy:Set<String>?,visibility:FolderVisibilityLibraryGuard?,history:CollectionHistorySnapshot?,
     folders:List<CatalogFolderEntity>,archive:List<SimpleArchiveRecord>?,epoch:Long,pictures:PhoneLibraryState,
-    inventory:GalleryBrowseInventory,complete:Boolean,appComplete:Boolean,refs:List<LibraryMediaRef>):GalleryStartupDisplay? {
+    inventory:GalleryBrowseInventory,complete:Boolean,appComplete:Boolean,refs:List<LibraryMediaRef>,
+    prepareInitialGrid:Boolean=false):GalleryStartupDisplay? {
     val context=LocalContext.current.applicationContext
     val cache=remember(context){GalleryStartupCatalog(context)}
     val generation by DuplicatePrivacyGuard.changes.collectAsStateWithLifecycle()
@@ -321,6 +332,7 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
     val latestForeground by rememberUpdatedState(foreground)
     val latestScanning by rememberUpdatedState(scanning)
     val latestAppComplete by rememberUpdatedState(appComplete)
+    val latestPrepareInitialGrid by rememberUpdatedState(prepareInitialGrid)
     // Provider refreshes must not cancel an already-admitted public preview.
     var display by remember(basis,source,foreground){mutableStateOf<GalleryStartupDisplay?>(null)}
     var admittedProof by remember(basis,source,foreground){mutableStateOf<GalleryStartupProof?>(null)}
@@ -358,6 +370,36 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
                     "Gallery startup cache miss · source=$source · reason=NO_EXACT_SNAPSHOT_OR_REVOKED · ms=${android.os.SystemClock.elapsedRealtime()-started}")
                 return@collect
             }
+            // On a normal cached launch prepare the first viewport's small
+            // frames before publishing the grid. Bounded and cache-only:
+            // a missing frame never triggers an original decode here.
+            val primed=java.util.concurrent.ConcurrentHashMap<StartupMedia,PreparedStartupThumbnail>()
+            if(latestPrepareInitialGrid&&valid()) {
+                val candidates=snapshot.first.take(32)
+                val primeStart=SystemClock.elapsedRealtime()
+                val gate=Semaphore(6)
+                withTimeoutOrNull(180L) {
+                    coroutineScope {
+                        candidates.map { media -> async(Dispatchers.IO) {
+                            gate.withPermit {
+                                val version=media.version?:return@withPermit
+                                val epoch=GalleryThumbnailDiskFence.generation(version)
+                                try {
+                                    if(valid()&&model.galleryStartupVerifyPublicMedia(expected,media)&&valid()) {
+                                        val verifiedAt=SystemClock.elapsedRealtime()
+                                        val frame=readCachedGalleryQuickThumbnail(context,media.uri,media.row().toUi().kind,version)
+                                        if(frame!=null&&valid()&&GalleryThumbnailDiskFence.current(epoch))
+                                            primed[media]=PreparedStartupThumbnail(frame,epoch,verifiedAt)
+                                    }
+                                }catch(e:CancellationException){throw e}
+                                catch(_:Exception){ /* Normal cell verification and decoding remain available. */ }
+                            }
+                        }}.awaitAll()
+                    }
+                }
+                com.domenota.medialoader.core.logging.AppLog.verboseSampled("Library","gallery-startup-prime",
+                    "Gallery startup first screen prime · ready=${primed.size} · candidates=${candidates.size} · ms=${SystemClock.elapsedRealtime()-primeStart}")
+            }
             if(!valid()||!model.galleryStartupProofCurrent(expected,proof)) {
                 com.domenota.medialoader.core.logging.AppLog.i("Library",
                     "Gallery startup cache miss · source=$source · reason=PROOF_CHANGED")
@@ -370,7 +412,7 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
                 if(!valid()||!model.galleryStartupProofCurrent(expected,proof))null
                 else cache.readPage(source,proof.fence,selection,offset,excluded,::valid)
                     ?.takeIf{valid()&&model.galleryStartupProofCurrent(expected,proof)}
-            },excludedFromMedia=excluded)
+            },excludedFromMedia=excluded,preparedQuick=primed.toMap())
             com.domenota.medialoader.core.logging.AppLog.i("Library",
                 "Gallery startup cache ready · source=$source · albums=${snapshot.albums.size} · media=${snapshot.total} · ms=${android.os.SystemClock.elapsedRealtime()-started}")
         }

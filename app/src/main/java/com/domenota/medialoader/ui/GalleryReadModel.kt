@@ -178,10 +178,13 @@ internal fun rememberGalleryReadModel(
     // The durable album summary is independent of the current in-memory merge.
     // Always invoke both effects; a provider-only preview is a fallback, never
     // a source of album counts or a grant for media actions.
-    val savedStartup = rememberGalleryStartupDisplay(gallerySource, galleryForeground,
+    // The initial route is null until NavHost publishes Home. Start the
+    // guarded SQL read at that point too; only Home can display its result.
+    val startupForeground=appMode==AppMode.GALLERY&&(currentRoute==null||currentRoute==AppDestination.Home.route)
+    val savedStartup = rememberGalleryStartupDisplay(gallerySource, startupForeground,
         libraryModel, libraryPrivateKeys, visibilityGuard, historySnapshot, catalogFolders,
         archive, galleryAccessEpoch, phoneGallery, galleryBrowse.value,
-        galleryCatalogComplete, visualAppComplete, galleryPublicRefs)
+        galleryCatalogComplete, visualAppComplete, galleryPublicRefs,prepareInitialGrid)
     val providerStartup = rememberVisualProviderPreview(
         gallerySource == LibrarySource.PHONE && galleryForeground && savedStartup == null,
         libraryModel, phoneGallery, libraryPrivateKeys, visibilityGuard, archive, galleryCatalogComplete)

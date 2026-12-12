@@ -31,6 +31,7 @@ import com.domenota.medialoader.data.library.StartupMedia
 import com.domenota.medialoader.ui.GalleryStartupDisplay
 import com.domenota.medialoader.ui.components.prepareGalleryQuickThumbnail
 import com.domenota.medialoader.ui.components.prepareGalleryStartupDetail
+import com.domenota.medialoader.ui.screens.music.galleryFastScrollLaneWidth
 import com.domenota.medialoader.data.library.GalleryThumbnailDiskFence
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Semaphore
@@ -112,7 +113,10 @@ internal fun GalleryStartupPreview(display:GalleryStartupDisplay,tab:Int,selecti
     }
     LazyVerticalGrid(columns=GridCells.Fixed(if(tab==1)6 else 4),state=grid,
         modifier=modifier.fillMaxWidth().testTag("gallery-startup-preview"),
-        contentPadding=PaddingValues(bottom=maxOf(bottomPadding,80.dp))) {
+        horizontalArrangement=Arrangement.spacedBy(if(tab==1)0.dp else 2.dp),
+        verticalArrangement=Arrangement.spacedBy(2.dp),
+        contentPadding=PaddingValues(end=if(tab==0&&pageRows.size>4)galleryFastScrollLaneWidth else 0.dp,
+            bottom=bottomPadding+12.dp)) {
         if(tab==1){
             item(key="quick-title",span={GridItemSpan(maxLineSpan)}) {
                 Text("Быстрый доступ",Modifier.padding(horizontal=17.dp,vertical=15.dp),fontSize=18.sp,fontWeight=FontWeight.SemiBold)
@@ -176,13 +180,24 @@ private fun StartupThumbnail(display:GalleryStartupDisplay,media:StartupMedia?,
     allowDetail:Boolean=true,proofGate:Semaphore?=null,onQuickFinished:(Boolean)->Unit={}) {
     val context=LocalContext.current
     val epoch=GalleryThumbnailDiskFence.generation(media?.version)
-    var bitmap by remember(display,media,epoch){mutableStateOf<Bitmap?>(null)}
+    fun valid()=display.valid()&&GalleryThumbnailDiskFence.current(epoch)
+    // Only the just-verified startup frame is eligible for synchronous
+    // composition. Later visits always take the regular addressed proof.
+    val prepared=remember(display,media,epoch) {
+        display.preparedQuick[media]?.takeIf {
+            it.epoch==epoch&&valid()&&SystemClock.elapsedRealtime()-it.verifiedAt<=350L
+        }
+    }
+    var bitmap by remember(display,media,epoch){mutableStateOf(prepared?.bitmap)}
     var detail by remember(display,media,epoch){mutableStateOf<Bitmap?>(null)}
     var size by remember { mutableStateOf(IntSize.Zero) }
-    fun valid()=display.valid()&&GalleryThumbnailDiskFence.current(epoch)
     LaunchedEffect(display,media,epoch){
         val row=media?:return@LaunchedEffect
         val version=row.version?:run{onQuickFinished(false);return@LaunchedEffect}
+        if(prepared!=null&&valid()) {
+            onQuickFinished(true)
+            return@LaunchedEffect
+        }
         val started=SystemClock.elapsedRealtime()
         val verified=if(proofGate==null)display.verify(row) else proofGate.withPermit{display.verify(row)}
         val proofMs=SystemClock.elapsedRealtime()-started
