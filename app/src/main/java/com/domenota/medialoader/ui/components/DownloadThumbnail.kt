@@ -427,7 +427,10 @@ internal suspend fun prepareGalleryStartupDetail(context: Context, uri: String, 
         if(cached!=null)return@withPermit cached.takeIf{current()}
         // Prefer visible 96px work, never use remote previews or original-size
         // bitmaps here. The normal video cover preference still owns live cells.
-        if(kind==MediaKind.VIDEO)return@withPermit null
+        if(kind==MediaKind.VIDEO&&withContext(Dispatchers.IO){
+                VideoPreferences(context).thumbnailMode!=VideoThumbnailMode.FRAME
+            })return@withPermit null
+        if(!current())return@withPermit null
         prepareFrameThumbnail(context,uri,kind,side,identity,square)?.takeIf{current()}
     }
 }

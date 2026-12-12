@@ -170,6 +170,7 @@ internal object StructuredLogExplanation {
                     "CATALOG" to "Полный список альбомов", "ALBUM_CONTENT" to "Содержимое альбома",
                     "THUMBNAIL_DRAW" to "Отрисована первая миниатюра", "PREVIEW_DRAW" to "Отрисована предварительная миниатюра",
                     "QUICK_DRAW" to "Отрисована быстрая миниатюра 96 px", "DETAIL_DRAW" to "Отрисована детальная миниатюра",
+                     "PREVIEW_DETAIL_DRAW" to "Повышено разрешение ранней миниатюры",
                     "VIEWER_SELECTION" to "Подтверждён выбранный файл", "VIEWER_READY" to "Очередь и управление просмотрщиком готовы",
                     "PHOTO_FRAME" to "Отрисовано фото просмотрщика", "VIDEO_FRAME" to "Показан первый кадр видео",
                     "ACTIONS_READY" to "Действия выбранного файла доступны", "ACTIONS_VERIFIED" to "Проверены адреса файловых действий")),
