@@ -952,26 +952,11 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                     val matchStart = android.os.SystemClock.elapsedRealtime()
                     // The provider scan can finish during the addressed SQL read.
                     // Reuse only its exact receipt, never stale aliases.
-                    var provider = verified ?: durable ?: verifiedVisualIdentity.value?.takeIf {
+                    val provider = verified ?: durable ?: verifiedVisualIdentity.value?.takeIf {
                         pending.isNotEmpty() && it.matchesGeneration(wantedStamp, epoch, phonePrivacy)
                     }
-                    // If the addressed disk receipt is stale, a cold provider
-                    // delta may already be reconciling it. Join that exact
-                    // receipt briefly instead of immediately starting 1k
-                    // duplicate provider lookups. Timeout preserves fresh fallback.
-                    if(provider==null&&pending.size>=128&&galleryScanInProgress.value&&cacheValid()) {
-                        val waitStarted=android.os.SystemClock.elapsedRealtime()
-                        provider=withTimeoutOrNull(350L) {
-                            verifiedVisualIdentity.filterNotNull().first {
-                                it.matchesGeneration(wantedStamp,epoch,phonePrivacy)
-                            }
-                        }?.takeIf{cacheValid()&&epoch==galleryAccessEpochState.value}
-                        com.domenota.medialoader.core.logging.AppLog.verboseSampled("Library","gallery-links-provider-join",
-                            "Gallery links provider join · result=${if(provider!=null)"READY" else "FALLBACK"} · pending=${pending.size} · ms=${android.os.SystemClock.elapsedRealtime()-waitStarted}")
-                    }
-                    val admittedProvider=provider
-                    val matched=if(admittedProvider!=null)withContext(Dispatchers.IO){
-                        admittedProvider.matchingAliasesParallel(pending,cacheBlocked)
+                    val matched=if(provider!=null)withContext(Dispatchers.IO){
+                        provider.matchingAliasesParallel(pending,cacheBlocked)
                     }else emptyMap()
                     providerMatchMs += android.os.SystemClock.elapsedRealtime() - matchStart
                     val missing=pending.filter{it.savedUri !in matched}
@@ -1409,6 +1394,8 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
         }
     }
     private val pendingMediaChanges = mutableSetOf<AppMode>()
+    private var lastVisualNotificationAt=0L
+    private var visualNotificationBatchAt=0L
     private var editorHoldsAutomaticIndexing = false
     private var recoveryRefreshPending = false
     private var observedRecoveryVersion = HistoricalRecoverySignals.version.value
@@ -1553,7 +1540,13 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
         // Only a changed media kind needs rescanning. Preserve unknown URI events
         // conservatively, and coalesce successive callbacks while scans are busy.
         if (addModes) {
-            pendingMediaChanges += phoneModesForMediaChange(uri?.toString())
+            val modes=phoneModesForMediaChange(uri?.toString())
+            if(AppMode.GALLERY in modes) {
+                val now=android.os.SystemClock.elapsedRealtime()
+                if(AppMode.GALLERY !in pendingMediaChanges||visualNotificationBatchAt==0L)visualNotificationBatchAt=now
+                lastVisualNotificationAt=now
+            }
+            pendingMediaChanges += modes
             notifyCollectionAddresses(uri)
         }
         if (editorHoldsAutomaticIndexing || HistoricalRecoverySignals.isRunning.value || mediaRepository.privateMoveBatchActive.value > 0) return
@@ -1567,10 +1560,19 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                 if (editorHoldsAutomaticIndexing || HistoricalRecoverySignals.isRunning.value || mediaRepository.privateMoveBatchActive.value > 0) return@launch
                 // Reconcile independently. A busy scan retains its pending
                 // notification; do not query the provider while every mode is busy.
+                val now=android.os.SystemClock.elapsedRealtime()
                 val affected=readyPhoneMediaChanges(pendingMediaChanges,
                     pendingMediaChanges.filterTo(mutableSetOf()){jobs[it]?.isActive==true})
+                    .filterTo(linkedSetOf()){mode->
+                        // Let a burst settle before another visual provider scan.
+                        // Bounded wait: continuous notifications cannot starve it.
+                        // Music and direct access/privacy refreshes are unchanged.
+                        mode!=AppMode.GALLERY||visualNotificationBatchAt==0L||
+                            now-lastVisualNotificationAt>=1200L||now-visualNotificationBatchAt>=2500L
+                    }
                 if(affected.isEmpty())continue
                 pendingMediaChanges.removeAll(affected)
+                if(AppMode.GALLERY in affected)visualNotificationBatchAt=0L
                 val loaded=affected.filter { mode ->
                     (if(mode==AppMode.GALLERY)galleryState else musicState).value.loaded
                 }
@@ -1828,7 +1830,12 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                             "Phone scan skipped · owner=phone · mode=GALLERY · stamp=verified_visual_sql")
                         return@launch
                     }
-                    if (cached != null && cached.stamp.versions == afterRead.versions && stamp == afterRead) {
+                    // If generation advanced while reading the durable seed,
+                    // keep the older same-provider baseline for a checked delta.
+                    // scanVisualDelta validates monotonic generations, counts,
+                    // removals, current stamp and permissions before publication.
+                    if (cached != null && cached.stamp.versions == afterRead.versions &&
+                        (stamp == afterRead || (protectedPhysicalKeys.isEmpty()&&afterRead.generation!=null))) {
                         visualReconciliationSeed = cached.snapshot
                         visualReconciliationStamp = cached.stamp
                     }

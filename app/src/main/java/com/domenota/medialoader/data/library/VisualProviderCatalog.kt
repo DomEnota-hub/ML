@@ -50,7 +50,7 @@ internal class VisualProviderCatalog(context: Context) {
             GalleryStartupCatalog.withReadLock("provider") {
                 if (!file.isFile) return@withReadLock miss("FILE_MISSING")
                 try {
-                    SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+                    GalleryStartupCatalog.openExistingForQuery(file).use { db ->
                         val (total, storedGeneration) = db.rawQuery(
                             "SELECT total, generation FROM visual_provider_stamp WHERE slot=1 AND access=? AND privacy=? AND version=?",
                             arrayOf(access, privacy, version)

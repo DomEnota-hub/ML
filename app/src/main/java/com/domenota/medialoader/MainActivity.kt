@@ -72,6 +72,11 @@ class MainActivity : ComponentActivity() {
                 AppLog.i("App","Library launch settings · result=READY · ms=${android.os.SystemClock.elapsedRealtime()-started}")
             }
         }
+        lifecycleScope.launch(Dispatchers.IO) {
+            val settings=launchSettings.await()
+            if(settings.mode==com.domenota.medialoader.ui.AppMode.GALLERY)
+                com.domenota.medialoader.data.library.GalleryStartupCatalog.warmExisting(applicationContext)
+        }
         // Deny at startup; the public-frame policy grants Recents only after a safe rendered frame.
         if(android.os.Build.VERSION.SDK_INT>=33)setRecentsScreenshotEnabled(false)
         currentPlayerRequests=com.domenota.medialoader.data.playback.CurrentPlayerRequestState.restore(savedInstanceState)

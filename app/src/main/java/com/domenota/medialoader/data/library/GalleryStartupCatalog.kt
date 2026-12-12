@@ -189,7 +189,7 @@ internal class GalleryStartupCatalog(context:Context) {
             if(!file.isFile)return@withReadLock miss("FILE_MISSING")
             if(fence.isBlank()||!valid())return@withReadLock miss("GUARD_REVOKED")
             try {
-                SQLiteDatabase.openDatabase(file.path,null,SQLiteDatabase.OPEN_READONLY).use { db ->
+                openExistingForQuery(file).use { db ->
                     val name=source.name
                     val total=db.rawQuery("SELECT total FROM generations WHERE source=? AND fence=?",arrayOf(name,fence)).use {
                         if(it.moveToFirst())it.getInt(0) else return@withReadLock miss("FENCE_OR_SOURCE_MISMATCH")
@@ -247,7 +247,7 @@ internal class GalleryStartupCatalog(context:Context) {
                 else -> return@withReadLock null
             }
             try {
-                SQLiteDatabase.openDatabase(file.path,null,SQLiteDatabase.OPEN_READONLY).use { db ->
+                openExistingForQuery(file).use { db ->
                     val name=source.name
                     val admitted=db.rawQuery("SELECT total FROM generations WHERE source=? AND fence=?",arrayOf(name,fence)).use{
                         it.moveToFirst() && it.getInt(0) in 0..MAX_ROWS
@@ -267,9 +267,39 @@ internal class GalleryStartupCatalog(context:Context) {
         private const val MAX_ROWS=100_000
         private const val MAX_ALBUMS=4096
         private const val PAGE=36
-        // Parallel read-only connections; mutations and revocation stay exclusive.
+        // Parallel query connections; mutations and revocation stay exclusive.
+        // OPEN_READWRITE on an existing file permits SQLite itself to roll back
+        // a hot journal after process death. It does not create a missing cache.
         // Admission turnstile prevents a continuous stream of readers starving a writer.
         private val databaseMutex = Mutex()
+        private val openMonitor = Any()
+
+        // Serialize connection opening/recovery, not the subsequent queries.
+        // Query callers never mutate tables; no CREATE_IF_NECESSARY flag.
+        internal fun openExistingForQuery(file:File):SQLiteDatabase = synchronized(openMonitor) {
+            SQLiteDatabase.openDatabase(file.path,null,SQLiteDatabase.OPEN_READWRITE)
+        }
+
+        /** Start recovery before Compose, without publishing any media or
+         * bypassing the later access/privacy/fence proof. */
+        internal suspend fun warmExisting(context:Context)=withContext(Dispatchers.IO) {
+            withReadLock("warm-open") {
+                val target=databaseFile(context)
+                if(!target.isFile)return@withReadLock
+                val started=android.os.SystemClock.elapsedRealtime()
+                try {
+                    openExistingForQuery(target).use { db ->
+                        db.rawQuery("SELECT name FROM sqlite_master LIMIT 1",null).use{it.moveToFirst()}
+                    }
+                    com.domenota.medialoader.core.logging.AppLog.verboseSampled("Library","gallery-db-warm-open",
+                        "Gallery SQL warm open · result=READY · ms=${android.os.SystemClock.elapsedRealtime()-started}")
+                }catch(e:CancellationException){throw e}
+                catch(e:Exception){
+                    com.domenota.medialoader.core.logging.AppLog.verboseSampled("Library","gallery-db-warm-error",
+                        "Gallery SQL warm open · result=${e.javaClass.simpleName}")
+                }
+            }
+        }
         private val admission = Mutex()
         private val readersMutex = Mutex()
         private var readers = 0

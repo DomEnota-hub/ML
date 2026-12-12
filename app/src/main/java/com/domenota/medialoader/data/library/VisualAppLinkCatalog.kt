@@ -25,7 +25,7 @@ internal class VisualAppLinkCatalog(context: Context) {
             GalleryStartupCatalog.withReadLock("links") {
                 if (!file.isFile) return@withReadLock empty
                 try {
-                    SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+                    GalleryStartupCatalog.openExistingForQuery(file).use { db ->
                         val generation = db.rawQuery(
                             "SELECT generation FROM visual_app_link_stamp WHERE slot=1 AND version=? AND privacy=?",
                             arrayOf(version, privacy)
