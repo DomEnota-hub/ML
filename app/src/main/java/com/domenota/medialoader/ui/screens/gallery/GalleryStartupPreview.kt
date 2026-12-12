@@ -184,7 +184,7 @@ private fun StartupThumbnail(display:GalleryStartupDisplay,media:StartupMedia?,
     // Only the just-verified startup frame is eligible for synchronous
     // composition. Later visits always take the regular addressed proof.
     val prepared=remember(display,media,epoch) {
-        display.preparedQuick[media]?.takeIf {
+        media?.let { display.preparedQuick[it] }?.takeIf {
             it.epoch==epoch&&valid()&&SystemClock.elapsedRealtime()-it.verifiedAt<=350L
         }
     }
