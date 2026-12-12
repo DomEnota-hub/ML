@@ -74,6 +74,8 @@ internal fun localThumbnailMemoryLimitBytes():Int=thumbnailMemory.maxSize()+quic
 internal fun localThumbnailMemoryUsedBytes():Int=thumbnailMemory.size()+quickThumbnailMemory.size()
 private val thumbnailGate = Semaphore(2)
 private val quickThumbnailGate = Semaphore(4)
+// Only one speculative refinement may compete with the live grid decoder.
+private val startupDetailGate = Semaphore(1)
 private const val GALLERY_QUICK_SIDE = 96
 private val sourceThumbnailGate = Semaphore(2)
 // Fixed stripes bound synchronization state across arbitrarily large libraries.
@@ -408,6 +410,27 @@ internal suspend fun primeCachedGalleryQuickThumbnail(context:Context,uri:String
 internal suspend fun prepareGalleryQuickThumbnail(context: Context, uri: String, kind: MediaKind,
     identity: String): Bitmap? = prepareFrameThumbnail(context, uri, kind, GALLERY_QUICK_SIDE, identity,
     gallerySquare = kind == MediaKind.IMAGE && Build.VERSION.SDK_INT >= 28, quick = true)
+
+/** The admitted startup page can refine its own frame before the canonical
+ * index is ready. Reuse the canonical size/key and bound speculative work. */
+internal suspend fun prepareGalleryStartupDetail(context: Context, uri: String, kind: MediaKind,
+    identity: String, width: Int, height: Int, valid: suspend () -> Boolean): Bitmap? {
+    val side=thumbnailSideForPixels(width,height)
+    if(side<=GALLERY_QUICK_SIDE||kind==MediaKind.AUDIO)return null
+    val square=kind==MediaKind.IMAGE&&Build.VERSION.SDK_INT>=28
+    val epoch=com.domenota.medialoader.data.library.GalleryThumbnailDiskFence.generation(identity)
+    if(!valid()||!com.domenota.medialoader.data.library.GalleryThumbnailDiskFence.current(epoch))return null
+    val cached=withContext(Dispatchers.IO){cachedFrameThumbnail(context,uri,kind,side,identity,square)}
+    if(cached!=null)return cached.takeIf{valid()&&com.domenota.medialoader.data.library.GalleryThumbnailDiskFence.current(epoch)}
+    return startupDetailGate.withPermit {
+        if(!valid())return@withPermit null
+        // Prefer visible 96px work, never use remote previews or original-size
+        // bitmaps here. The normal video cover preference still owns live cells.
+        if(kind==MediaKind.VIDEO)return@withPermit null
+        prepareFrameThumbnail(context,uri,kind,side,identity,square)
+            ?.takeIf{valid()&&com.domenota.medialoader.data.library.GalleryThumbnailDiskFence.current(epoch)}
+    }
+}
 
 /** Keep a bounded local history cache; saved photos and videos are never touched. */
 private fun pruneLocalThumbnails(directory: File?, maxMiB:Long=80L, targetMiB:Long=64L) {

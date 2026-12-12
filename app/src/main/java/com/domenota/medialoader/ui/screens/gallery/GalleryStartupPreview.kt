@@ -17,6 +17,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -28,6 +30,9 @@ import com.domenota.medialoader.core.model.RussianQuantity
 import com.domenota.medialoader.data.library.StartupMedia
 import com.domenota.medialoader.ui.GalleryStartupDisplay
 import com.domenota.medialoader.ui.components.prepareGalleryQuickThumbnail
+import com.domenota.medialoader.ui.components.prepareGalleryStartupDetail
+import com.domenota.medialoader.data.library.GalleryThumbnailDiskFence
+import kotlinx.coroutines.delay
 import com.domenota.medialoader.ui.model.toUi
 import android.os.SystemClock
 import java.time.Instant
@@ -145,8 +150,12 @@ internal fun GalleryStartupPreview(display:GalleryStartupDisplay,tab:Int,selecti
 @Composable
 private fun StartupThumbnail(display:GalleryStartupDisplay,media:StartupMedia?) {
     val context=LocalContext.current
-    var bitmap by remember(display,media){mutableStateOf<Bitmap?>(null)}
-    LaunchedEffect(display,media){
+    val epoch=GalleryThumbnailDiskFence.generation(media?.version)
+    var bitmap by remember(display,media,epoch){mutableStateOf<Bitmap?>(null)}
+    var detail by remember(display,media,epoch){mutableStateOf<Bitmap?>(null)}
+    var size by remember { mutableStateOf(IntSize.Zero) }
+    fun valid()=display.valid()&&GalleryThumbnailDiskFence.current(epoch)
+    LaunchedEffect(display,media,epoch){
         val row=media?:return@LaunchedEffect
         val version=row.version?:return@LaunchedEffect
         val started=SystemClock.elapsedRealtime()
@@ -157,17 +166,42 @@ private fun StartupThumbnail(display:GalleryStartupDisplay,media:StartupMedia?) 
                 "Gallery preview thumbnail · result=DENIED · proofMs=$proofMs")
             return@LaunchedEffect
         }
+        if(!valid())return@LaunchedEffect
         val quick=prepareGalleryQuickThumbnail(context,row.uri,row.row().toUi().kind,version)
-        if(display.valid()) {
+        if(valid()) {
             bitmap=quick
             com.domenota.medialoader.core.logging.AppLog.verboseSampled("Thumbnail","gallery-preview-thumb",
                 "Gallery preview thumbnail · result=${if(quick!=null)"READY" else "MISSING"} · proofMs=$proofMs · quickMs=${SystemClock.elapsedRealtime()-started-proofMs}")
         }
     }
-    val shown=bitmap
-    if(shown!=null&&display.valid())Image(shown.asImageBitmap(),null,Modifier.fillMaxSize().drawWithContent {
-        drawContent()
-        com.domenota.medialoader.core.logging.GalleryStartupTrace.report(
-            com.domenota.medialoader.core.logging.GalleryStartupTrace.Stage.PREVIEW_DRAW, once = true)
-    },contentScale=ContentScale.Crop)
+    LaunchedEffect(display,media,epoch,bitmap,size) {
+        val row=media?:return@LaunchedEffect
+        val version=row.version?:return@LaunchedEffect
+        if(bitmap==null||size.width<=96||size.height<=0||!valid())return@LaunchedEffect
+        // The cheap frame gets its own draw opportunity. Refinement is
+        // cancellable when the cell leaves the screen or the live grid takes over.
+        withFrameNanos { }
+        delay(180L)
+        val started=SystemClock.elapsedRealtime()
+        if(!valid()||!display.verify(row)||!valid())return@LaunchedEffect
+        val refined=prepareGalleryStartupDetail(context,row.uri,row.row().toUi().kind,version,
+            size.width,size.height,::valid)
+        if(refined!=null&&valid()) {
+            detail=refined
+            com.domenota.medialoader.core.logging.AppLog.verboseSampled("Thumbnail","gallery-preview-detail",
+                "Gallery preview detail · result=READY · ms=${SystemClock.elapsedRealtime()-started}")
+        }
+    }
+    val shown=detail?:bitmap
+    Box(Modifier.fillMaxSize().onSizeChanged{size=it}) {
+        if(shown!=null&&valid())Image(shown.asImageBitmap(),null,Modifier.fillMaxSize().drawWithContent {
+            if(valid()) {
+                drawContent()
+                com.domenota.medialoader.core.logging.GalleryStartupTrace.report(
+                    com.domenota.medialoader.core.logging.GalleryStartupTrace.Stage.PREVIEW_DRAW, once = true)
+                if(detail!=null)com.domenota.medialoader.core.logging.GalleryStartupTrace.report(
+                    com.domenota.medialoader.core.logging.GalleryStartupTrace.Stage.PREVIEW_DETAIL_DRAW, once = true)
+            }
+        },contentScale=ContentScale.Crop)
+    }
 }
