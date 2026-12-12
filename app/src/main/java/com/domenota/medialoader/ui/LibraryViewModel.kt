@@ -810,7 +810,8 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                 ?: identityGate.withPermit {
                     (if(fresh)null else identityCache[uri]) ?: PublicMediaIdentity.capture(getApplication(), uri).also { identityCache[uri] = it }
                 }
-            return LibraryMediaRef(row.id, identities + row.id, row, row.id.takeIf { isApp },
+            val aliases=if(row.id in identities)identities else identities+row.id
+            return LibraryMediaRef(row.id, aliases, row, row.id.takeIf { isApp },
                 deviceAlbumId = if (isApp) null else row.bulkMediaKey ?: row.groupId,
                 deviceAlbumName = if (isApp) null else row.groupId)
         }
@@ -823,6 +824,10 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
     }
     // Partition the existing app scan, rather than adding another full scan. Each row is
     // captured once, and a large audio import cannot cancel the visual pass (or vice versa).
+    private val foregroundLibraryMode=MutableStateFlow<AppMode?>(null)
+    private val visualFirstAdmission=MutableStateFlow(false)
+    internal fun setForegroundLibraryMode(mode:AppMode) { foregroundLibraryMode.value=mode }
+
     private fun referenceBatches(rowsFlow: Flow<List<DownloadEntity>>,audio:Boolean=false): kotlinx.coroutines.flow.StateFlow<AppReferenceBatch?> {
         val publication = AppReferencePublicationPolicy()
         val confirmed = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -839,6 +844,21 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
         }.distinctUntilChanged()
         .transformLatest<Pair<List<DownloadEntity>?, Boolean>, AppReferenceBatch?> { (rows, afterTransfer) ->
         if (rows == null) { emit(null); return@transformLatest }
+        if(audio&&!confirmed.get()&&rows.isNotEmpty()&&!HistoricalRecoverySignals.isRunning.value) {
+            val mode=foregroundLibraryMode.value?:withContext(Dispatchers.IO){
+                LibraryPreferences(getApplication<Application>()).mode
+            }
+            if(mode==AppMode.GALLERY&&!visualFirstAdmission.value) {
+                val started=android.os.SystemClock.elapsedRealtime()
+                withTimeoutOrNull(800L) {
+                    combine(foregroundLibraryMode,visualFirstAdmission) { selected, admitted ->
+                        admitted || (selected!=null&&selected!=AppMode.GALLERY)
+                    }.first { it }
+                }
+                com.domenota.medialoader.core.logging.AppLog.verboseSampled("Library","gallery-audio-yield",
+                    "Gallery audio startup yield · ms=${android.os.SystemClock.elapsedRealtime()-started}")
+            }
+        }
         // Phone revisions must not restart this work. Keep cold first-page progress,
         // but do not feed every warm identity batch into a full catalog rebuild.
         val resolved = mutableListOf<LibraryMediaRef>()
@@ -883,6 +903,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
         var batchLookupMs=0L
         if (rows.isEmpty()) {
             emit(AppReferenceBatch(emptyList(),true))
+            if(!audio)visualFirstAdmission.value=true
             publication.completed()
             confirmed.set(true)
             cacheReason="EMPTY"
@@ -966,6 +987,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
             }
             identityPrepareMs=android.os.SystemClock.elapsedRealtime()-preparedStart
             emit(AppReferenceBatch(resolved.toList(),true))
+            visualFirstAdmission.value=true
             publication.completed()
             confirmed.set(true)
         } else {

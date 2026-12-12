@@ -282,6 +282,7 @@ fun MediaLoaderApp(
     }
     val libraryPreferences = remember(context) { LibraryPreferences(context) }
     var appMode by rememberSaveable { mutableStateOf(shortcutMode ?: initialLibrarySettings?.mode ?: libraryPreferences.mode) }
+    SideEffect { libraryModel.setForegroundLibraryMode(appMode) }
     val collectionsObserved = collectionViewerActive || HomeOrganizationPolicy.observeCollections(currentRoute, appMode, showHomeOrganization)
     val collectionsFlow = remember(organization, collectionsObserved) {
         if (collectionsObserved) organization.collections else kotlinx.coroutines.flow.flowOf(emptyList())
@@ -719,6 +720,7 @@ fun MediaLoaderApp(
             if(preserveBrowsing)libraryModel.refreshOnNavigation(next) else libraryModel.refresh(next)
         }
         if (!preserveBrowsing && next == AppMode.MUSIC && appMode != AppMode.MUSIC) { musicPlaylistNavigation.selection.value = null; musicTab = 0; musicTopRequest++ }
+        libraryModel.setForegroundLibraryMode(next)
         libraryPreferences.mode = next
         appMode = next
         com.domenota.medialoader.core.logging.PerformanceLog.end("mode_switch_dispatch:$next", dispatchedAt)
@@ -1058,7 +1060,8 @@ fun MediaLoaderApp(
         galleryItems, visualDisplay.refs, visualDisplay.deviceAlbums, visualFolderRefs,
         visualQueries.assignments, catalogFolders, libraryModel,
         archivedRecords.takeIf { simpleArchiveLoaded && !archiveSession.busy && archiveSession.error == null },
-        historySnapshot, visualCatalog.visualAppComplete)
+        historySnapshot, visualCatalog.visualAppComplete,
+        prepareInitialGrid = galleryTab==0&&!galleryDetailOpen&&!gallerySearchVisible)
     // Folder metadata is shared between Gallery and Downloads, but external
     // phone media must not appear as missing download-history rows.
     val galleryOnlyFolderIds = remember(libraryCatalogAssignments, catalogAssignments) {

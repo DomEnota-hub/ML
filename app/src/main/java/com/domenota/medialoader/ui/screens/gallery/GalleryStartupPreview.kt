@@ -183,9 +183,9 @@ private fun StartupThumbnail(display:GalleryStartupDisplay,media:StartupMedia?) 
         withFrameNanos { }
         delay(180L)
         val started=SystemClock.elapsedRealtime()
-        if(!valid()||!display.verify(row)||!valid())return@LaunchedEffect
+        if(!valid())return@LaunchedEffect
         val refined=prepareGalleryStartupDetail(context,row.uri,row.row().toUi().kind,version,
-            size.width,size.height,::valid)
+            size.width,size.height,::valid){display.verify(row)}
         if(refined!=null&&valid()) {
             detail=refined
             com.domenota.medialoader.core.logging.AppLog.verboseSampled("Thumbnail","gallery-preview-detail",

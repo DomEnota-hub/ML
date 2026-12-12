@@ -414,21 +414,21 @@ internal suspend fun prepareGalleryQuickThumbnail(context: Context, uri: String,
 /** The admitted startup page can refine its own frame before the canonical
  * index is ready. Reuse the canonical size/key and bound speculative work. */
 internal suspend fun prepareGalleryStartupDetail(context: Context, uri: String, kind: MediaKind,
-    identity: String, width: Int, height: Int, valid: suspend () -> Boolean): Bitmap? {
+    identity: String, width: Int, height: Int, valid: () -> Boolean,
+    verify: suspend () -> Boolean): Bitmap? {
     val side=thumbnailSideForPixels(width,height)
     if(side<=GALLERY_QUICK_SIDE||kind==MediaKind.AUDIO)return null
     val square=kind==MediaKind.IMAGE&&Build.VERSION.SDK_INT>=28
     val epoch=com.domenota.medialoader.data.library.GalleryThumbnailDiskFence.generation(identity)
-    if(!valid()||!com.domenota.medialoader.data.library.GalleryThumbnailDiskFence.current(epoch))return null
-    val cached=withContext(Dispatchers.IO){cachedFrameThumbnail(context,uri,kind,side,identity,square)}
-    if(cached!=null)return cached.takeIf{valid()&&com.domenota.medialoader.data.library.GalleryThumbnailDiskFence.current(epoch)}
+    fun current()=valid()&&com.domenota.medialoader.data.library.GalleryThumbnailDiskFence.current(epoch)
     return startupDetailGate.withPermit {
-        if(!valid())return@withPermit null
+        if(!current()||!verify()||!current())return@withPermit null
+        val cached=withContext(Dispatchers.IO){cachedFrameThumbnail(context,uri,kind,side,identity,square)}
+        if(cached!=null)return@withPermit cached.takeIf{current()}
         // Prefer visible 96px work, never use remote previews or original-size
         // bitmaps here. The normal video cover preference still owns live cells.
         if(kind==MediaKind.VIDEO)return@withPermit null
-        prepareFrameThumbnail(context,uri,kind,side,identity,square)
-            ?.takeIf{valid()&&com.domenota.medialoader.data.library.GalleryThumbnailDiskFence.current(epoch)}
+        prepareFrameThumbnail(context,uri,kind,side,identity,square)?.takeIf{current()}
     }
 }
 

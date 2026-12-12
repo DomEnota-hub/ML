@@ -6,6 +6,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import com.domenota.medialoader.ui.screens.gallery.GalleryAlbumSettingsStore
+import com.domenota.medialoader.ui.screens.gallery.GalleryAlbumFileSortStore
+import com.domenota.medialoader.ui.screens.gallery.GalleryGridKey
+import java.time.LocalDate
+import java.time.ZoneId
 import com.domenota.medialoader.core.database.CatalogAssignmentEntity
 import com.domenota.medialoader.core.database.CatalogFolderEntity
 import com.domenota.medialoader.core.database.DownloadEntity
@@ -64,7 +70,10 @@ internal fun rememberGalleryReadModel(
     archive: List<SimpleArchiveRecord>?,
     historySnapshot: CollectionHistorySnapshot?,
     visualAppComplete: Boolean,
+    prepareInitialGrid: Boolean = false,
 ): GalleryReadModel {
+    val context=LocalContext.current.applicationContext
+    val firstGridPrepared=remember(gallerySource,galleryAccessEpoch){java.util.concurrent.atomic.AtomicBoolean(false)}
     // remember uses structural equality: preserve the same immutable visual
     // inputs for the referential-key background projection on audio-only updates.
     val galleryPublicItems = remember(visualItems) { visualItems }
@@ -122,8 +131,23 @@ internal fun rememberGalleryReadModel(
         equivalentContent = { old, next -> old.equivalentContent(next) },
         kind = LibraryProjectionKind.GALLERY_BROWSE) {
         val (items, assignments) = prepareInputs()
-        GalleryBrowseInventory.buildIncremental(items, catalogFolders, assignments, gallerySource,
+        val inventory=GalleryBrowseInventory.buildIncremental(items, catalogFolders, assignments, gallerySource,
             galleryBuckets, visibilityFolders, albumIndex, requireNotNull(galleryRetentionAccess))
+        // Publish the common initial grid with the same admitted browse
+        // generation, rather than scheduling a second composition/worker hop.
+        // Exact keys still gate reuse; search, album or settings changes fall
+        // back to the existing prepared-grid route.
+        if(prepareInitialGrid&&currentRoute==AppDestination.Home.route&&firstGridPrepared.compareAndSet(false,true)) {
+            val started=android.os.SystemClock.elapsedRealtime()
+            val settings=GalleryAlbumSettingsStore(context).load(gallerySource.name)
+            val sort=GalleryAlbumFileSortStore(context).read(gallerySource.name,"all")
+            val key=GalleryGridKey("all","",false,0,sort,settings.excludedFromMedia,
+                LocalDate.now(),ZoneId.systemDefault(),emptySet())
+            inventory.prepareGrid(key)
+            AppLog.verboseSampled("Library","gallery-initial-grid",
+                "Gallery initial grid prepared · rows=${inventory.media.size} · ms=${android.os.SystemClock.elapsedRealtime()-started}")
+        }
+        inventory
     }
     val galleryAssignments = galleryBrowse.value.assignments
     val galleryCatalogComplete = galleryRowsComplete && galleryBrowse.ready
