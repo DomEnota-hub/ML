@@ -1,5 +1,7 @@
 package com.domenota.medialoader.ui.screens.gallery
 
+import com.domenota.medialoader.core.model.RussianQuantity
+
 import com.domenota.medialoader.ui.components.NoticeSheet as ModalBottomSheet
 
 import android.app.Activity
@@ -159,7 +161,7 @@ internal fun GalleryBulkAlbumMoveSheet(
                             tint = MaterialTheme.colorScheme.primary)
                         Column(Modifier.weight(1f)) {
                             Text(album.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${album.count} файлов · ${album.origin}",
+                            Text("${RussianQuantity.FILE.count(album.count)} · ${album.origin}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }

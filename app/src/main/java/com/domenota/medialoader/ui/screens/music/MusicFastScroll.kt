@@ -60,6 +60,7 @@ private fun LibraryFastScroll(identity: Any, count: Int, firstIndex: Int,
     val latestScrollTo by rememberUpdatedState(scrollTo)
     var visible by remember { mutableStateOf(false) }
     var dragging by remember { mutableStateOf(false) }
+    com.domenota.medialoader.ui.components.ReportDrawerOverlay(dragging)
     var dragFraction by remember { mutableFloatStateOf(0f) }
     val targets = remember(identity) { Channel<Int>(Channel.CONFLATED) }
     LaunchedEffect(identity) { targets.receiveAsFlow().collectLatest { latestScrollTo(it) } }

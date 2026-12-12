@@ -1,5 +1,7 @@
 package com.domenota.medialoader.ui.screens
 
+import com.domenota.medialoader.core.model.RussianQuantity
+
 import androidx.activity.compose.BackHandler
 import android.app.Activity
 import android.net.Uri
@@ -152,7 +154,7 @@ internal fun OldDownloadsRecoverySection(activeDownloadCount: Int, onBusyChange:
                 HorizontalDivider()
                 Text("2 · Массовое восстановление", style = MaterialTheme.typography.titleMedium)
                 val bulk = candidates.filter(::eligible)
-                Text(if (state!!.trialConfirmed) "Массовый режим доступен · ${bulk.size} файлов" else "Массовый режим закрыт", style = MaterialTheme.typography.bodySmall)
+                Text(if (state!!.trialConfirmed) "Массовый режим доступен · ${RussianQuantity.FILE.count(bulk.size)}" else "Массовый режим закрыт", style = MaterialTheme.typography.bodySmall)
                 NeutralTextButton(onClick = { confirm = "bulk" }, enabled = available && state!!.trialConfirmed && bulk.isNotEmpty()) { Text("Восстановить все оставшиеся (${bulk.size})") }
             }
         }

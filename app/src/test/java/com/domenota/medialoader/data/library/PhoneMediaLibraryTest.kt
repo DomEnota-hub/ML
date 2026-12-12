@@ -102,6 +102,38 @@ class PhoneMediaLibraryTest {
         assertEquals(0, provider.fileOpens)
     }
 
+    @Test fun measuredScanPreservesRowsAndReportsIdentityReuse() = runBlocking {
+        val app=RuntimeEnvironment.getApplication()
+        val provider=RecordingProvider(rowCount=257)
+        ShadowContentResolver.registerProviderInternal("media",provider)
+        shadowOf(app).grantPermissions(Manifest.permission.READ_MEDIA_IMAGES)
+        shadowOf(app).denyPermissions(Manifest.permission.READ_MEDIA_VIDEO,Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+        val library=PhoneMediaLibrary(app)
+        var firstMetrics=PhoneScanMetrics()
+        var secondMetrics=PhoneScanMetrics()
+        val first=library.scanSnapshotMeasured(AppMode.GALLERY,null,emptySet(),null){firstMetrics=it}
+        val second=library.scanSnapshotMeasured(AppMode.GALLERY,first,emptySet(),null){secondMetrics=it}
+        assertEquals(first,second)
+        assertEquals(257,firstMetrics.rows)
+        assertEquals(0,firstMetrics.identityReused)
+        assertEquals(257,secondMetrics.identityReused)
+        assertEquals(0,secondMetrics.identityFallbacks)
+        assertEquals(2,provider.queries.size)
+        assertEquals(0,provider.fileOpens)
+        assertTrue(listOf(secondMetrics.queryMs,secondMetrics.identityMs,secondMetrics.progressMs).all{it>=0})
+    }
+
+    @Test fun failedCollectionCannotPublishACompleteMeasuredGallery() = runBlocking {
+        val app=RuntimeEnvironment.getApplication()
+        val provider=RecordingProvider().apply{unavailable=true}
+        ShadowContentResolver.registerProviderInternal("media",provider)
+        shadowOf(app).grantPermissions(Manifest.permission.READ_MEDIA_IMAGES)
+        shadowOf(app).denyPermissions(Manifest.permission.READ_MEDIA_VIDEO,Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+        val result=runCatching { PhoneMediaLibrary(app).scanSnapshotMeasured(
+            AppMode.GALLERY,null,emptySet(),null){} }
+        assertTrue(result.isFailure)
+    }
+
     @Test fun firstScanPublishesFirstPageWithoutOpeningEveryFileEvenWhenPathsAreUnavailable() = runBlocking {
         val app = RuntimeEnvironment.getApplication()
         val provider = RecordingProvider(rowCount = 257)
@@ -121,13 +153,15 @@ class PhoneMediaLibraryTest {
         var fileOpens = 0
         var modified = 123L
         var present = true
+        var unavailable = false
         override fun openFile(uri: Uri, mode: String): android.os.ParcelFileDescriptor? {
             fileOpens++
             error("Collection indexing must not open individual files")
         }
         override fun onCreate() = true
-        override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor {
+        override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor? {
             queries += uri.toString()
+            if(unavailable)return null
             val columns = requireNotNull(projection)
             return MatrixCursor(columns).apply {
                 if (present) repeat(rowCount) { offset -> addRow(columns.map { column -> when (column) {

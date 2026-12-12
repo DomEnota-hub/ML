@@ -48,6 +48,10 @@ internal fun GalleryQuickAccessCell(
     systemVisibility: Boolean = false,
     visibilityPending: Boolean = false,
     visibilityEnabled: Boolean = true,
+    logicalArchive: Boolean = false,
+    thumbnailVersion: String? = null,
+    thumbnailPriority: kotlinx.coroutines.CompletableDeferred<Unit>? = null,
+    startupThumbnail: (@Composable () -> Unit)? = null,
 ) {
     var menu by remember(shortcut.key) { mutableStateOf(false) }
     val isDark = MaterialTheme.colorScheme.background.luminance() < .5f
@@ -74,13 +78,15 @@ internal fun GalleryQuickAccessCell(
             Box(Modifier.size(60.dp).clip(RoundedCornerShape(11.dp))
                 .background(imageBackground), contentAlignment = Alignment.Center) {
                 Icon(marker, null, Modifier.size(27.dp), tint = secondaryText)
-                shortcut.cover?.let { cover ->
+                if(startupThumbnail!=null)startupThumbnail() else shortcut.cover?.let { cover ->
                     DownloadThumbnail(
                         cover.savedUri,
                         cover.previewUrl,
                         cover.toUi().kind,
                         modifier = Modifier.fillMaxSize(),
                         progressive = true,
+                        galleryVersion = thumbnailVersion,
+                        galleryPriority = thumbnailPriority,
                     )
                 }
                 if (mediaExcluded) {
@@ -105,12 +111,12 @@ internal fun GalleryQuickAccessCell(
                             )
                             if (onToggleMedia != null) {
                                 DropdownMenuItem(
-                                    text = { Text(if (visibilityPending) "Продолжить перенос"
+                                    text = { Text(if (logicalArchive) "В архив" else if (visibilityPending) "Продолжить перенос"
                                         else if (systemVisibility) { if (mediaExcluded) "Показывать в медиатеке" else "Скрыть из медиатеки" }
                                         else if (mediaExcluded) "Показывать файлы в «Медиа»" else "Скрыть файлы из «Медиа»") },
                                     enabled = visibilityEnabled,
                                     onClick = { menu = false; onToggleMedia() },
-                                    leadingIcon = { Icon(Icons.Rounded.RemoveRedEye, null) },
+                                    leadingIcon = { if (logicalArchive) com.domenota.medialoader.ui.components.ArchiveActionIcon(null) else Icon(Icons.Rounded.RemoveRedEye, null) },
                                 )
                             }
                             if (onDelete != null) {

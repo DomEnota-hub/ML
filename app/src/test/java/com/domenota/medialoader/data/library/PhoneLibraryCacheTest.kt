@@ -81,6 +81,55 @@ class PhoneLibraryCacheTest {
         cache.write(mode,"images","privacy",noGeneration,snapshot(),complete=true)
         assertTrue(cache.read(mode,"images","privacy",stamp)!!.complete)
     }
+    @Test fun streamedCheckpointRetainsExactPublicMetadataAndExcludesPrivateHiddenRows() = runBlocking {
+        val cache=PhoneLibraryCache(RuntimeEnvironment.getApplication())
+        val source=snapshot().items.single()
+        val rows=(1..2049).map { index ->
+            val address="content://media/external/images/media/$index"
+            source.copy(id="phone:image:$index",savedUri=address,previewUrl=address,
+                originalName="Фото \"$index\"\n.jpg",sizeBytes=null,groupId=null,bulkMediaKey=null)
+        }
+        val aliases=rows.associate{requireNotNull(it.savedUri) to setOf(it.id)}
+        val fingerprints=rows.associate{requireNotNull(it.savedUri) to "fingerprint:${it.id}"}
+        val expected=PhoneMediaSnapshot(rows,aliases,fingerprints)
+        val privateRow=source.copy(id="private",savedUri="file:///private",isPrivate=true)
+        val hiddenRow=source.copy(id="hidden",savedUri="file:///hidden",hidden=true)
+        val input=expected.copy(items=rows+privateRow+hiddenRow)
+        cache.write(mode,"images","privacy",stamp.copy(generation=null),input,complete=false)
+        val restored=requireNotNull(cache.read(mode,"images","privacy",stamp))
+        assertEquals(expected,restored.snapshot)
+        assertFalse(restored.complete)
+        assertNull(restored.stamp.generation)
+        assertNull(cache.read(mode,"images","different-privacy",stamp))
+    }
+
+    @Test fun streamingReaderAcceptsLegacyFieldOrderAndRejectsDuplicateOrTruncatedEntries() = runBlocking {
+        val context=RuntimeEnvironment.getApplication()
+        val cache=PhoneLibraryCache(context)
+        val file=File(context.noBackupFilesDir,"phone-library-v1/gallery.json")
+        file.parentFile!!.mkdirs()
+        val row=org.json.JSONObject().put("id","phone:image:42").put("uri",uri)
+            .put("name","photo.jpg").put("type","PHOTO").put("size",123).put("date",456)
+            .put("album","Camera").put("bucket","7")
+            .put("aliases",org.json.JSONArray(listOf("media:external:42","file-stat:identity")))
+            .put("fingerprint","fingerprint-42")
+        val root=org.json.JSONObject().put("entries",org.json.JSONArray().put(row))
+            .put("generation",stamp.generation).put("versions",stamp.versions)
+            .put("privacy","privacy").put("access","images").put("schema",1)
+        file.writeText(root.toString())
+        assertEquals(snapshot(),cache.read(mode,"images","privacy",stamp)?.snapshot)
+        assertTrue(cache.read(mode,"images","privacy",stamp)!!.complete)
+        assertNull(cache.read(mode,"images","other",stamp))
+        root.put("entries",org.json.JSONArray().put(row).put(row))
+        file.writeText(root.toString())
+        assertNull(cache.read(mode,"images","privacy",stamp))
+        root.put("entries",org.json.JSONArray().put(row))
+        file.writeText(root.toString().dropLast(2))
+        assertNull(cache.read(mode,"images","privacy",stamp))
+        cache.write(mode,"images","privacy",stamp,snapshot())
+        assertEquals(snapshot(),cache.read(mode,"images","privacy",stamp)?.snapshot)
+    }
+
     @Test fun privacyDigestIsOrderIndependentButChangesWithIdentitySet() {
         assertEquals(PhoneLibraryCache.privacyTag(setOf("a", "b")), PhoneLibraryCache.privacyTag(setOf("b", "a")))
         assertNotEquals(PhoneLibraryCache.privacyTag(setOf("a", "b")), PhoneLibraryCache.privacyTag(setOf("a")))

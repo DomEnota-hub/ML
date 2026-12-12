@@ -1,5 +1,7 @@
 package com.domenota.medialoader.ui.components
 
+import com.domenota.medialoader.core.model.RussianQuantity
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -46,15 +48,7 @@ import androidx.compose.ui.window.DialogProperties
 /** Only one copy of the item count appears in the deletion prompt. */
 internal fun deleteMediaCountLabel(count: Int): String {
     require(count > 0)
-    val remainder100 = count % 100
-    val remainder10 = count % 10
-    val noun = when {
-        remainder100 in 11..14 -> "объектов"
-        remainder10 == 1 -> "объект"
-        remainder10 in 2..4 -> "объекта"
-        else -> "объектов"
-    }
-    return "$count $noun"
+    return RussianQuantity.OBJECT.count(count)
 }
 
 internal fun deleteMediaPrompt(count: Int, permanently: Boolean): String {

@@ -19,6 +19,7 @@ class GapiInstagramProviderTest {
     private lateinit var store: GapiKeyStore
     private var clock = 1_798_761_600_000L
     private var legacyCalls = 0
+    private var accountError: ProviderException? = null
     private val calls = mutableListOf<String>()
     private val link = "https://www.instagram.com/reel/DcBx_I1iHZW/"
     private val good = GapiResponse(200, """{"platform":"instagram","type":"video","media":[{"type":"video","url":"https://video.cdninstagram.com/movie.mp4"}]}""")
@@ -27,6 +28,7 @@ class GapiInstagramProviderTest {
         override fun supports(url: String) = true
         override suspend fun resolve(url: String): List<MediaItem> {
             legacyCalls++
+            accountError?.let { throw it }
             return listOf(MediaItem("legacy", id, MediaType.VIDEO, "legacy.mp4", "https://video.cdninstagram.com/legacy.mp4"))
         }
     }
@@ -36,6 +38,7 @@ class GapiInstagramProviderTest {
         val ui = context.getSharedPreferences("gapi-provider-ui", 0)
         prefs.edit().clear().commit(); ui.edit().clear().commit()
         store = GapiKeyStore(prefs, ui, emptyList(), { clock })
+        store.primaryMethod = GapiKeyStore.PrimaryMethod.GAPI
         store.add("First", "fake-first"); store.add("Second", "fake-second")
     }
     private fun provider(reply: suspend (String) -> GapiResponse) = GapiInstagramProvider(old, store,
@@ -84,6 +87,35 @@ class GapiInstagramProviderTest {
         assertEquals(listOf("fake-first", "fake-first"), calls)
         assertEquals(1, legacyCalls)
     }
+    @Test fun accountFirstReserveIsExplicitAndChecksLivePermission() = runBlocking {
+        store.primaryMethod = GapiKeyStore.PrimaryMethod.ACCOUNT
+        assertEquals("legacy", provider { good }.resolve(link).first().id)
+        assertTrue(calls.isEmpty())
+        accountError = ProviderException(ProviderException.Reason.TEMPORARY_FAILURE, "upstream", "instagram", allowGapiReserve = true)
+        try { provider { good }.resolve(link); fail("reserve off") } catch (e: ProviderException) { assertSame(accountError, e) }
+        assertTrue(calls.isEmpty())
+        store.paidReserveEnabled = true
+        for (reason in ProviderException.Reason.entries) {
+            accountError = ProviderException(reason, "unconfirmed", "instagram")
+            try { provider { good }.resolve(link); fail("unconfirmed") } catch (e: ProviderException) { assertSame(accountError, e) }
+        }
+        assertTrue(calls.isEmpty())
+        accountError = ProviderException(ProviderException.Reason.TEMPORARY_FAILURE, "upstream", "instagram", allowGapiReserve = true)
+        assertNotEquals("legacy", provider { good }.resolve(link).first().id)
+        assertEquals(1, calls.size)
+        calls.clear()
+        try { provider { GapiResponse(502, "{}") }.resolve(link); fail("no duplicate paid attempt") }
+        catch (e: ProviderException) { assertSame(accountError, e) }
+        assertEquals(1, calls.size)
+        calls.clear()
+        val coordinator = GapiRequestCoordinator()
+        coordinator.lastCallMillis = clock
+        val p = GapiInstagramProvider(old, store, GapiInstagramClient { _, key -> calls += key; good },
+            wait = { clock += it; store.paidReserveEnabled = false }, now = { clock }, coordinator = coordinator)
+        try { p.resolve(link); fail("revoked while waiting") } catch (e: ProviderException) { assertSame(accountError, e) }
+        assertTrue(calls.isEmpty())
+    }
+
     @Test fun cancellationDoesNotRetryOrAccessAccount() = runBlocking {
         try { provider { throw CancellationException() }.resolve(link); fail("Expected cancellation") }
         catch (_: CancellationException) { }

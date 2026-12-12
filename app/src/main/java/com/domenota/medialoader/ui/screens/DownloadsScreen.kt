@@ -10,6 +10,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.DriveFileMove
+import androidx.compose.material.icons.rounded.CollectionsBookmark
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.SelectAll
+import com.domenota.medialoader.ui.components.BulkSelectionAction
+import com.domenota.medialoader.ui.components.ArchiveActionIcon
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -179,6 +186,9 @@ fun DownloadsScreen(
     onOpenSafFile: (suspend (String,String)->android.net.Uri)? = null,
     onOpenFromFolder: ((String,List<String>,String?) -> Unit)? = null,
     onShareFromFolder: ((String,String?) -> Unit)? = null,
+    onArchiveFolder: ((String) -> Unit)? = null,
+    onArchivePublication: ((String, String, List<String>) -> Unit)? = null,
+    fullyArchivedFolderIds: Set<String> = emptySet(),
 ) {
     val context = LocalContext.current
     val listScrollState = rememberLazyListState()
@@ -242,12 +252,16 @@ fun DownloadsScreen(
     var folderGroupTargets by remember { mutableStateOf<List<String>>(emptyList()) }
     var deleteGroupTargets by remember { mutableStateOf<List<String>>(emptyList()) }
     var groupBusy by remember { mutableStateOf(false) }
+    com.domenota.medialoader.ui.components.ReportDrawerScreen(
+        !selectionMode && selectedHistoryIds.isEmpty() && !selectedCatalog.startsWith("folder:") &&
+            !folderSheetOpen && folderTargetId==null && folderGroupTargets.isEmpty() &&
+            deleteGroupTargets.isEmpty() && !groupBusy)
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val assignmentById = remember(catalogAssignments) { catalogAssignments.associateBy { it.downloadId } }
     val folderNames = remember(catalogFolders) { catalogFolders.associate { it.id to it.name } }
-    val navigableFolderIds = remember(catalogFolders, items, assignmentById, galleryOnlyFolderIds) {
+    val navigableFolderIds = remember(catalogFolders, items, assignmentById, galleryOnlyFolderIds, fullyArchivedFolderIds) {
         visibleDownloadFolders(catalogFolders, items, assignmentById, galleryOnlyFolderIds,
-            assigning = false).mapTo(mutableSetOf()) { it.id }
+            assigning = false, fullyArchivedFolderIds = fullyArchivedFolderIds).mapTo(mutableSetOf()) { it.id }
     }
     LaunchedEffect(selectedCatalog, navigableFolderIds) {
         if (selectedCatalog.startsWith("folder:") &&
@@ -261,7 +275,7 @@ fun DownloadsScreen(
         groupBusy = true
         scope.launch {
             try {
-                val result = runFileBatch(ids, operation)
+                val result = runFileBatch(ids, true, operation)
                 AppNotice.postBatch(context, "Результат операции", result, "Обработано")
             } finally { groupBusy = false }
         }
@@ -281,7 +295,7 @@ fun DownloadsScreen(
             selectedHistoryIds = emptySet()
             selectionMode = false
             groupAction(ids) { id ->
-                require(items.firstOrNull { it.id == id }?.state == DownloadUiState.COMPLETED) { "Дождитесь завершения загрузки" }
+                require(items.firstOrNull { it.id == id }?.state == DownloadUiState.COMPLETED) { "Дождись завершения загрузки" }
                 onDeleteGroupFile(id)
             } }) {
             Text("В корзину", color = MaterialTheme.colorScheme.error)
@@ -293,8 +307,10 @@ fun DownloadsScreen(
         assignments = assignmentById,
         items = items,
         galleryOnlyFolderIds = galleryOnlyFolderIds,
+        fullyArchivedFolderIds = fullyArchivedFolderIds,
         hiddenFolderIds = hiddenFolderIds,
         onFolderVisibility = onFolderVisibility,
+        onArchiveFolder = onArchiveFolder,
         pendingVisibilityFolderId = pendingVisibilityFolderId,
         nomediaFolderStatuses = nomediaFolderStatuses,
         onCheckFolderAccess = onCheckFolderAccess,
@@ -311,7 +327,7 @@ fun DownloadsScreen(
         onAssign = { id, folder ->
             if (folderGroupTargets.isEmpty()) onSetFolder(id, folder)
             else {
-                val result = runFileBatch(folderGroupTargets) { onSetFolder(it, folder) }
+                val result = runFileBatch(folderGroupTargets, true) { onSetFolder(it, folder) }
                 AppNotice.postBatch(context, "Результат операции", result, "Обработано")
                 check(result.failed == 0) { result.summary }
             }
@@ -437,7 +453,7 @@ fun DownloadsScreen(
             else listOf("group:$id" to group.first()) + if (id in expandedGroups) {
                 group.take(groupLimits[id] ?: 24).map { "child:${it.id}" to it }
             } else emptyList()
-        } + if (gridMode) searchedHistory.flatten().chunked(4).flatMap { row ->
+        } + if (gridMode) downloadGridRows(searchedHistory.flatten()).flatMap { row ->
             row.map { "grid:${row.first().id}" to it }
         } else emptyList()
     }
@@ -578,7 +594,8 @@ fun DownloadsScreen(
                 },
                 onGroupFolder = { ids -> folderGroupTargets = ids; folderTargetId = ids.firstOrNull(); folderSheetOpen = true },
                 onGroupMove = onMoveGroupToPrivate, onGroupDelete = { deleteGroupTargets = it }, groupActionsEnabled = !groupBusy,
-                onAddCollection=onAddCollection,onPassport=onPassport,onSimpleArchive=onSimpleArchive)
+                onAddCollection=onAddCollection,onPassport=onPassport,onSimpleArchive=onSimpleArchive,
+                onArchivePublication=onArchivePublication)
         }
 
       item(key = "history-header", contentType = "header") {
@@ -591,16 +608,21 @@ fun DownloadsScreen(
             else -> folderNames[selectedCatalog.removePrefix("folder:")] ?: "История"
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(if (selectionMode) "Выбрано: ${selectedHistoryIds.size}" else catalogLabel,
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.weight(1f), maxLines = 1,
-                overflow = TextOverflow.Ellipsis)
             if (selectionMode) {
-                TextButton(onClick = {
-                    selectionMode = false
-                    selectedHistoryIds = emptySet()
-                }) { Text("Отмена") }
+                IconButton(onClick = { selectionMode = false; selectedHistoryIds = emptySet() }) {
+                    Icon(Icons.Rounded.Close,"Отменить выбор")
+                }
+                Text("Выбрано: ${selectedHistoryIds.size}",Modifier.weight(1f),
+                    style=MaterialTheme.typography.titleMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
+                TextButton(enabled=selectableIds.isNotEmpty(),onClick={
+                    selectedHistoryIds=if(selectedHistoryIds==selectableIds)emptySet() else selectableIds
+                }) {
+                    Icon(Icons.Rounded.SelectAll,null,Modifier.size(18.dp))
+                    Text(if(selectedHistoryIds==selectableIds&&selectableIds.isNotEmpty())"Снять всё" else "Выбрать всё")
+                }
             } else {
+                Text(catalogLabel,style=MaterialTheme.typography.titleMedium,
+                    modifier=Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis)
                 TextButton(
                     enabled = selectableHistoryItems.isNotEmpty(),
                     onClick = { selectionMode = true; selectedHistoryIds = emptySet() }
@@ -618,35 +640,33 @@ fun DownloadsScreen(
             }
         }
         if (selectionMode) {
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                TextButton(onClick = {
-                    selectedHistoryIds = if (selectedHistoryIds.size == selectableIds.size) {
-                        emptySet()
-                    } else selectableIds
-                }) { Text(if (selectedHistoryIds.size == selectableIds.size) "Снять всё" else "Выбрать всё") }
-                TextButton(enabled = selectedHistoryIds.isNotEmpty(), onClick = {
-                    val ids = selectedHistoryIds.toList()
-                    groupAction(ids) { id -> onSetFavorite(id, true) }
-                    selectionMode = false
-                    selectedHistoryIds = emptySet()
-                }) { Text("Избранное") }
-                TextButton(enabled = selectedHistoryIds.isNotEmpty(), onClick = {
-                    folderGroupTargets = selectedHistoryIds.toList()
-                    folderTargetId = folderGroupTargets.firstOrNull()
-                    folderSheetOpen = true
-                }) { Text("В папку") }
-                if(onAddCollection!=null)TextButton(enabled=selectedHistoryIds.isNotEmpty(),onClick={onAddCollection(selectedHistoryIds.toList())}){Text("В коллекцию")}
-                if (onSimpleArchive != null) TextButton(enabled = selectedHistoryIds.isNotEmpty(),
-                    onClick = { onSimpleArchive(selectedHistoryIds.toList()) }) { Text("В архив") }
-                TextButton(enabled = selectedHistoryIds.isNotEmpty(), onClick = {
-                    onMoveGroupToPrivate(selectedHistoryIds.toList())
-                    selectionMode = false
-                    selectedHistoryIds = emptySet()
-                }) { Text("В личное") }
-                TextButton(enabled = selectedHistoryIds.isNotEmpty(), onClick = {
-                    deleteGroupTargets = selectedHistoryIds.toList()
-                }) { Text("Удалить", color = MaterialTheme.colorScheme.error) }
+            val confirmed=selectedHistoryIds.intersect(selectableIds)
+            val ready=confirmed.isNotEmpty()&&!groupBusy
+            Column(Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(2.dp)) {
+                    BulkSelectionAction("Избранное","В избранное",Modifier.weight(1f),ready,{
+                        groupAction(confirmed.toList()){id->onSetFavorite(id,true)}
+                        selectionMode=false;selectedHistoryIds=emptySet()
+                    }){Icon(Icons.Rounded.FavoriteBorder,null,Modifier.size(22.dp))}
+                    BulkSelectionAction("В папку","Переместить выбранные в папку",Modifier.weight(1f),ready,{
+                        folderGroupTargets=confirmed.toList()
+                        folderTargetId=folderGroupTargets.firstOrNull();folderSheetOpen=true
+                    }){Icon(Icons.Rounded.DriveFileMove,null,Modifier.size(22.dp))}
+                    if(onAddCollection!=null)BulkSelectionAction("Коллекция","Добавить в коллекцию",Modifier.weight(1f),ready,
+                        {onAddCollection(confirmed.toList())}){Icon(Icons.Rounded.CollectionsBookmark,null,Modifier.size(22.dp))}
+                    else Spacer(Modifier.weight(1f))
+                    if(onSimpleArchive!=null)BulkSelectionAction("В архив","В архив",Modifier.weight(1f),ready,
+                        {onSimpleArchive(confirmed.toList())}){ArchiveActionIcon(null,tint=MaterialTheme.colorScheme.primary)}
+                    else Spacer(Modifier.weight(1f))
+                }
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(2.dp)) {
+                    BulkSelectionAction("Личное","Переместить в личное",Modifier.weight(1f),ready,{
+                        onMoveGroupToPrivate(confirmed.toList());selectionMode=false;selectedHistoryIds=emptySet()
+                    }){Icon(Icons.Rounded.Lock,null,Modifier.size(22.dp))}
+                    BulkSelectionAction("Удалить","Удалить выбранное",Modifier.weight(1f),ready,
+                        {deleteGroupTargets=confirmed.toList()},danger=true){Icon(Icons.Rounded.Delete,null,Modifier.size(22.dp))}
+                    repeat(2){Spacer(Modifier.weight(1f))}
+                }
             }
         }
         Spacer(Modifier.height(12.dp))
@@ -663,8 +683,8 @@ fun DownloadsScreen(
                     else -> "История пока пустая"
                 },
                 text = when {
-                    searchText.isNotBlank() -> "Измените запрос или фильтры"
-                    items.isNotEmpty() && filteredItems.isEmpty() -> "Измените источник или тип файлов"
+                    searchText.isNotBlank() -> "Измени запрос или фильтры"
+                    items.isNotEmpty() && filteredItems.isEmpty() -> "Измени источник или тип файлов"
                     selectedCatalog != CATALOG_ALL -> "Добавьте файлы через меню загрузки"
                     else -> "Скачанные фото, видео и аудио будут собраны здесь"
                 },
@@ -724,7 +744,8 @@ fun DownloadsScreen(
                 },
                 onGroupFolder = { ids -> folderGroupTargets = ids; folderTargetId = ids.firstOrNull(); folderSheetOpen = true },
                 onGroupMove = onMoveGroupToPrivate, onGroupDelete = { deleteGroupTargets = it }, groupActionsEnabled = !groupBusy,
-                onAddCollection=onAddCollection,onPassport=onPassport,onSimpleArchive=onSimpleArchive)
+                onAddCollection=onAddCollection,onPassport=onPassport,onSimpleArchive=onSimpleArchive,
+                onArchivePublication=onArchivePublication)
         }
     }
 }
@@ -759,9 +780,10 @@ private fun LazyListScope.DownloadRows(
     onAddCollection: ((List<String>)->Unit)? = null,
     onPassport: ((String)->Unit)? = null,
     onSimpleArchive: ((List<String>)->Unit)? = null,
+    onArchivePublication: ((String, String, List<String>) -> Unit)? = null,
 ) {
     if (grid) {
-        val rows = items.flatten().chunked(4)
+        val rows = downloadGridRows(items.flatten())
         items(rows, key = { "grid:${it.first().id}" }, contentType = { "grid" }) { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 row.forEach { entry ->
@@ -770,7 +792,7 @@ private fun LazyListScope.DownloadRows(
                         recognitionEnabled, onRecognizeDownload, assignments, folderNames,
                         onFavorite, onChooseFolder, onMoveToPrivate, compact = true, modifier = Modifier.weight(1f),onAddCollection=onAddCollection,onPassport=onPassport,onSimpleArchive=onSimpleArchive) }
                 }
-                repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                if (row.none { it.state == DownloadUiState.FAILED }) repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
             }
             Spacer(Modifier.height(4.dp))
         }
@@ -798,7 +820,11 @@ private fun LazyListScope.DownloadRows(
                     onChooseFolder = { onGroupFolder(groupIds) },
                     onMoveToPrivate = { onGroupMove(groupIds) },
                     onDelete = { onGroupDelete(groupIds) },
-                    actionsEnabled = groupActionsEnabled)
+                    actionsEnabled = groupActionsEnabled,
+                    onArchive = onArchivePublication?.takeIf { group.all { item ->
+                        item.state == DownloadUiState.COMPLETED && item.fileStatus != SavedFileStatus.MISSING &&
+                            item.fileStatus != SavedFileStatus.INACCESSIBLE
+                    } }?.let { archive -> { archive(groupKey, if (VkDownloadGroup.isCommunity(group.first())) "VK" else "Публикация", groupIds) } })
             }
             Spacer(Modifier.height(8.dp))
           }
@@ -912,19 +938,23 @@ private fun SourceChip(label: String, source: String?, active: Boolean, onClick:
 private fun HistorySelectionCard(file: DownloadUiItem, checked: Boolean, onToggle: () -> Unit,
     onPreview: () -> Unit, grid: Boolean, modifier: Modifier = Modifier) {
     val shownName = displayFileName(file.title, file.kind)
+    val accent=if(com.domenota.medialoader.ui.theme.isDarkPalette)com.domenota.medialoader.ui.theme.AppGold else com.domenota.medialoader.ui.theme.LightAppAccent
     val marker: @Composable () -> Unit = {
-        Box(Modifier.size(42.dp).semantics { contentDescription = "Выбрать $shownName" }
-            .toggleable(checked, role = Role.Checkbox, onValueChange = { onToggle() }), contentAlignment = Alignment.Center) {
-            val color = if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-            Box(Modifier.size(24.dp).background(if (checked) color else Color.Black.copy(alpha=.25f), CircleShape)
-                .border(2.dp,color,CircleShape),contentAlignment=Alignment.Center) {
-                if (checked) Icon(Icons.Rounded.Check,null,Modifier.size(17.dp),tint=MaterialTheme.colorScheme.onPrimary)
+        Box(Modifier.size(40.dp).semantics { contentDescription = "Выбрать $shownName" }
+            .toggleable(checked, role = Role.Checkbox, onValueChange = { onToggle() }),
+            contentAlignment=if(grid)Alignment.TopStart else Alignment.Center) {
+            Box(Modifier.then(if(grid)Modifier.padding(4.dp) else Modifier).size(22.dp)
+                .background(if(checked)accent else Color.Black.copy(alpha=.48f),CircleShape)
+                .border(1.5.dp,if(checked)accent else Color.White,CircleShape),contentAlignment=Alignment.Center) {
+                if(checked)Icon(Icons.Rounded.Check,null,Modifier.size(16.dp),
+                    tint=if(com.domenota.medialoader.ui.theme.isDarkPalette)Color.Black else Color.White)
             }
         }
     }
     if (grid) Box(modifier.aspectRatio(1f).clip(RoundedCornerShape(10.dp))
         .semantics { contentDescription = shownName }.clickable(onClick=onPreview)) {
         DownloadThumbnail(file.savedUri,file.previewUrl,file.kind,Modifier.fillMaxSize())
+        if(checked)Box(Modifier.matchParentSize().border(2.dp,accent,RoundedCornerShape(10.dp)))
         Box(Modifier.align(Alignment.TopStart)) { marker() }
     } else Row(modifier.background(MaterialTheme.colorScheme.surfaceVariant,RoundedCornerShape(15.dp))
         .padding(10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
@@ -938,4 +968,15 @@ private fun HistorySelectionCard(file: DownloadUiItem, checked: Boolean, onToggl
             }
         }
     }
+}
+
+/** Failed rows occupy the full width so the complete message is readable in grid and list. */
+internal fun downloadGridRows(items: List<DownloadUiItem>): List<List<DownloadUiItem>> = buildList {
+    val pending = mutableListOf<DownloadUiItem>()
+    fun flush() { if (pending.isNotEmpty()) { add(pending.toList()); pending.clear() } }
+    items.forEach { item ->
+        if (item.state == DownloadUiState.FAILED) { flush(); add(listOf(item)) }
+        else { pending.add(item); if (pending.size == 4) flush() }
+    }
+    flush()
 }

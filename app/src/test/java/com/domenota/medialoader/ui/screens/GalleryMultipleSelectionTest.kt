@@ -32,23 +32,44 @@ class GalleryMultipleSelectionTest {
     @Test fun longPressStartsSelectionTapAddsAnotherAndDeleteDispatchesOneVisibleBatch() {
         val rows = listOf(row("a"), row("b"), row("c"), row("private").copy(isPrivate = true), row("hidden").copy(hidden = true))
         var opens = 0
+        val shares=mutableListOf<Pair<List<String>,String?>>()
         val deletions = mutableListOf<List<String>>()
         compose.runOnUiThread { host.get().setContent { MaterialTheme {
             GalleryModeScreen(rows, LibrarySource.PHONE, false, null, emptyList(), emptyList(), {},
                 { _, _ -> opens++ }, {}, { _, _ -> }, { _, _ -> }, { "folder" }, {}, {}, { _, _ -> }, {},
-                searchVisible = false, onDeleteSelected = { deletions += it })
+                searchVisible = false, onDeleteSelected = { deletions += it },
+                onShareSelected={ids,origin->shares+=ids to origin})
         } } }
         compose.onNodeWithContentDescription("a.jpg").performTouchInput { longClick() }
-        compose.onNodeWithText("Выбрано: 1").assertExists()
+        compose.onNodeWithContentDescription("Выбрано: 1").assertExists()
         compose.onNodeWithContentDescription("b.jpg").performClick()
-        compose.onNodeWithText("Выбрано: 2").assertExists()
+        compose.onNodeWithContentDescription("Выбрано: 2").assertExists()
         compose.onNodeWithContentDescription("Удалить выбранное").performClick()
         assertEquals(listOf(listOf("a", "b")), deletions)
         assertEquals(0, opens)
-        compose.onNodeWithContentDescription("Выбрать все").performClick()
-        compose.onNodeWithText("Выбрано: 3").assertExists()
+        compose.onNodeWithTag("gallery-selected-share").performClick()
+        compose.runOnIdle { assertEquals(listOf(listOf("a","b") to null),shares) }
+        compose.onNodeWithTag("gallery-selection-all").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("gallery-selection-all").assertExists()
+        compose.onNodeWithContentDescription("Выбрано: 3").assertExists()
         compose.onNodeWithContentDescription("Отменить выбор").performClick()
         compose.onNodeWithContentDescription("Удалить выбранное").assertDoesNotExist()
+    }
+    @Test fun privateBatchRetainsExistingDownloadScope() {
+        val rows=listOf(row("a").copy(providerId="instagram"),row("b"))
+        var selected:List<String>?=null
+        compose.runOnUiThread {host.get().setContent {MaterialTheme{
+            GalleryModeScreen(rows,LibrarySource.PHONE,false,null,emptyList(),emptyList(),{},
+                {_,_->},{},{_,_->},{_,_->},{"folder"},{},{},{_,_->},{},
+                searchVisible=false,onPrivateSelected={selected=it})
+        }}}
+        compose.onNodeWithContentDescription("a.jpg").performTouchInput{longClick()}
+        compose.onNodeWithContentDescription("Переместить в личное").assertIsEnabled()
+        compose.onNodeWithContentDescription("b.jpg").performClick()
+        compose.onNodeWithContentDescription("Переместить в личное").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("b.jpg").performClick()
+        compose.onNodeWithContentDescription("Переместить в личное").performClick()
+        compose.runOnIdle{assertEquals(listOf("a"),selected)}
     }
     private fun row(id: String) = DownloadEntity(id, "device", "$id.jpg", MediaType.PHOTO,
         DownloadState.COMPLETED, "content://media/external/images/media/$id", null, 1_000_000)

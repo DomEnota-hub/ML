@@ -45,6 +45,18 @@ class PrivateHistoryIsolationTest {
             assertTrue(retained.isPrivate)
             assertEquals("file:///private.mp4", retained.savedUri)
             assertEquals(2000L, retained.durationMs)
+            val pending = retained.copy(privateSourceUri = "content://public/source", durationMs = 3000)
+            dao.upsert(pending)
+            assertEquals(0, dao.clearPrivateSourceWhenCurrent("private", "file:///wrong.mp4", "content://public/source"))
+            assertEquals(0, dao.clearPrivateSourceWhenCurrent("private", pending.savedUri!!, "content://public/wrong"))
+            assertEquals(pending, dao.byId("private"))
+            assertEquals(1, dao.clearPrivateSourceWhenCurrent("private", pending.savedUri!!, "content://public/source"))
+            assertEquals(pending.copy(privateSourceUri = null), dao.byId("private"))
+            assertEquals(0, dao.clearPrivateSourceWhenCurrent("private", pending.savedUri!!, "content://public/source"))
+            val publicRow = row("public-again").copy(privateSourceUri = "content://public/source")
+            dao.upsert(publicRow)
+            assertEquals(0, dao.clearPrivateSourceWhenCurrent(publicRow.id, publicRow.savedUri!!, "content://public/source"))
+            assertEquals(publicRow, dao.byId(publicRow.id))
         } finally { db.close() }
     }
 }

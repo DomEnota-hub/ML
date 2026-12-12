@@ -8,6 +8,7 @@ import androidx.core.view.doOnPreDraw
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -31,6 +32,19 @@ class MainActivity : ComponentActivity() {
             setIntent(Intent(this,MainActivity::class.java).setAction(Intent.ACTION_MAIN))
         }
     }
+    private var floatingVideoRequest by mutableStateOf<String?>(null)
+    private fun acceptFloatingVideo(incoming: Intent?): Boolean {
+        val service = com.domenota.medialoader.data.playback.FloatingVideoService
+        if (incoming?.action != service.ACTION_EXPAND) return false
+        floatingVideoRequest = incoming.getStringExtra(service.EXTRA_HANDOFF_TOKEN)
+            ?.takeIf { service.pendingHandoff(it) != null }
+        setIntent(Intent(this, MainActivity::class.java).setAction(Intent.ACTION_MAIN))
+        return true
+    }
+    private fun acceptTaskNotification(incoming:Intent?) {
+        if(com.domenota.medialoader.data.tasks.TaskNotificationNavigation.accept(incoming))
+            setIntent(Intent(this,MainActivity::class.java).setAction(Intent.ACTION_MAIN))
+    }
     private var sharedText by mutableStateOf<String?>(null)
     private var sharedTextGeneration by mutableIntStateOf(0)
     private var wasForeground = false
@@ -47,10 +61,25 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         val startupAt = android.os.SystemClock.uptimeMillis()
         AppLog.init(applicationContext)
+        AppLog.d("App","ACTIVITY_CREATE restored=${savedInstanceState!=null} effectiveTheme=${if(com.domenota.medialoader.ui.theme.appThemeIsDark(this))"dark" else "light"}")
         com.domenota.medialoader.core.logging.PerformanceLog.begin("activity_create")
         super.onCreate(savedInstanceState)
+        // Start loading the saved library selection off main while the rest of
+        // the Activity is initialized. Never paint a guessed mode or source.
+        val launchSettings = lifecycleScope.async(Dispatchers.IO) {
+            val started=android.os.SystemClock.elapsedRealtime()
+            com.domenota.medialoader.data.library.LibraryPreferences(applicationContext).launchSettings().also {
+                AppLog.i("App","Library launch settings · result=READY · ms=${android.os.SystemClock.elapsedRealtime()-started}")
+            }
+        }
+        // Deny at startup; the public-frame policy grants Recents only after a safe rendered frame.
+        if(android.os.Build.VERSION.SDK_INT>=33)setRecentsScreenshotEnabled(false)
         currentPlayerRequests=com.domenota.medialoader.data.playback.CurrentPlayerRequestState.restore(savedInstanceState)
+        acceptTaskNotification(intent)
         acceptCurrentPlayer(intent)
+        floatingVideoRequest = savedInstanceState?.getString("floating_video_handoff")
+            ?.takeIf { com.domenota.medialoader.data.playback.FloatingVideoService.pendingHandoff(it) != null }
+        acceptFloatingVideo(intent)
         lifecycleScope.launch(Dispatchers.IO) { ProcessExitDiagnostics.recordPreviousExits(applicationContext) }
         lifecycleScope.launch(Dispatchers.IO) {
             // Remove only the retired 1.7.182 derived index, never original media.
@@ -61,7 +90,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         com.domenota.medialoader.core.logging.PerformanceLog.start()
-        com.domenota.medialoader.ui.theme.edgeToEdgeWindow(window)
+        com.domenota.medialoader.ui.theme.edgeToEdgeWindow(window, dark = com.domenota.medialoader.ui.theme.appThemeIsDark(this))
         val archivePrefs = getSharedPreferences("module_archive", MODE_PRIVATE)
         if (!archivePrefs.getBoolean("instagram_profile_disabled", false)) {
             val controller = InstagramProfileController(applicationContext)
@@ -76,28 +105,37 @@ class MainActivity : ComponentActivity() {
                 sharedTextGeneration++
             }
         }
-        setContent {
-            com.domenota.medialoader.ui.model.FileNameDisplayProvider {
-                MediaLoaderTheme {
-                    MediaLoaderApp(
-                        currentPlayerRequest = currentPlayerRequests.pending,
-                        onCurrentPlayerRequestConsumed = { request -> currentPlayerRequests=currentPlayerRequests.consume(request) },
-                        shortcutMode = shortcutMode,
-                        shortcutGeneration = shortcutGeneration,
-                        shortcutDuplicates = openDuplicates,
-                        onShortcutConsumed = { shortcutMode = null },
-                        sharedText = sharedText,
-                        sharedTextGeneration = sharedTextGeneration,
-                        onSharedTextConsumed = { sharedText = null },
-                    )
+        lifecycleScope.launch {
+            val initialLibrarySettings=launchSettings.await()
+            if(isFinishing||isDestroyed)return@launch
+            setContent {
+                com.domenota.medialoader.ui.model.FileNameDisplayProvider {
+                    MediaLoaderTheme {
+                        MediaLoaderApp(
+                            initialLibrarySettings = initialLibrarySettings,
+                            floatingVideoRequest = floatingVideoRequest,
+                            onFloatingVideoRequestConsumed = { token -> if (floatingVideoRequest == token) floatingVideoRequest = null },
+                            currentPlayerRequest = currentPlayerRequests.pending,
+                            onCurrentPlayerRequestConsumed = { request -> currentPlayerRequests=currentPlayerRequests.consume(request) },
+                            shortcutMode = shortcutMode,
+                            shortcutGeneration = shortcutGeneration,
+                            shortcutDuplicates = openDuplicates,
+                            onShortcutConsumed = { shortcutMode = null },
+                            sharedText = sharedText,
+                            sharedTextGeneration = sharedTextGeneration,
+                            onSharedTextConsumed = { sharedText = null },
+                        )
+                    }
                 }
             }
-        }
-        window.decorView.doOnPreDraw {
-            com.domenota.medialoader.core.logging.PerformanceLog.end("activity_first_pre_draw", startupAt)
-            lifecycleScope.launch(Dispatchers.IO) {
-                runCatching { AudioWaveformPrecompute.schedule(applicationContext) }
-                    .onFailure { AppLog.w("AudioWaveform", "Background scan deferred: ${it.javaClass.simpleName}") }
+            window.decorView.doOnPreDraw {
+                com.domenota.medialoader.core.logging.PerformanceLog.end("activity_first_pre_draw", startupAt)
+                com.domenota.medialoader.core.logging.GalleryStartupTrace.report(
+                    com.domenota.medialoader.core.logging.GalleryStartupTrace.Stage.FIRST_FRAME, once = true)
+                lifecycleScope.launch(Dispatchers.IO) {
+                    runCatching { AudioWaveformPrecompute.schedule(applicationContext) }
+                        .onFailure { AppLog.w("AudioWaveform", "Background scan deferred: ${it.javaClass.simpleName}") }
+                }
             }
         }
     }
@@ -105,6 +143,8 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (acceptFloatingVideo(intent)) return
+        acceptTaskNotification(intent)
         acceptCurrentPlayer(intent)
         if (forwardAutomaticShare(intent, !wasForeground)) return
         acceptModeShortcut(intent)
@@ -117,17 +157,37 @@ class MainActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState:Bundle) {
         currentPlayerRequests.save(outState)
+        outState.putString("floating_video_handoff", floatingVideoRequest)
         super.onSaveInstanceState(outState)
     }
 
     override fun onStart() {
         super.onStart()
+        com.domenota.medialoader.ui.components.SharedMediaThumbnailBudget.foreground()
         com.domenota.medialoader.core.logging.PerformanceLog.start()
+    }
+    override fun onPause() {
+        com.domenota.medialoader.ui.components.PrivateWindowProtection.pause(this)
+        super.onPause()
+    }
+    override fun onWindowFocusChanged(hasFocus:Boolean) {
+        com.domenota.medialoader.ui.components.PrivateWindowProtection.focus(this,hasFocus)
+        super.onWindowFocusChanged(hasFocus)
+    }
+    override fun onDestroy() {
+        if(isFinishing&&!isChangingConfigurations)
+            com.domenota.medialoader.data.privatevault.privateDiagnosticSession.deactivate()
+        super.onDestroy()
     }
     override fun onStop() {
         com.domenota.medialoader.core.logging.PerformanceLog.stop()
         wasForeground = false
+        if(!isChangingConfigurations)com.domenota.medialoader.ui.components.SharedMediaThumbnailBudget.background()
         super.onStop()
+    }
+    override fun onTrimMemory(level:Int) {
+        super.onTrimMemory(level)
+        com.domenota.medialoader.ui.components.SharedMediaThumbnailBudget.trim(level)
     }
 
     override fun onResume() { super.onResume(); wasForeground = true }

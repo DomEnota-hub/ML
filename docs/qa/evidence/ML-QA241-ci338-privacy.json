@@ -1,0 +1,97 @@
+{
+  "run": 46270915658,
+  "sha": "26dd98a04aa2901c2c1ca34b7b5aa34108f79e53",
+  "artifact_id": 15314327102,
+  "artifact_sha256": "7c1fae477f0809484b36fbac8a7c78324ae0a051f28ceefa8a496b5553f71754",
+  "jvm_conclusion": "success",
+  "lint_conclusion": "failure",
+  "qualification": "quick; no APK or device measurements",
+  "coverage": {
+    "total": 1022,
+    "passed": 1022,
+    "skipped": [],
+    "profiles": [
+      "privacy"
+    ],
+    "isolated_methods": 0,
+    "workers_observed": 1,
+    "qualification": false
+  },
+  "xml_report": {
+    "total": 1022,
+    "passed": 1022,
+    "skipped": []
+  },
+  "selected_cases": [
+    {
+      "id": "com.domenota.medialoader.data.privatevault.PrivateFileStoreTest#verificationStageDetectsTamperingAndPreservesThePublicSource",
+      "status": "passed"
+    },
+    {
+      "id": "com.domenota.medialoader.data.privatevault.PrivateMoveBatchTest#failureAndCancellationAlwaysReleaseTheScanHold",
+      "status": "passed"
+    },
+    {
+      "id": "com.domenota.medialoader.data.privatevault.PrivateMoveBatchTest#overlappingOwnersKeepScansHeldUntilTheLastOwnerFinishes",
+      "status": "passed"
+    },
+    {
+      "id": "com.domenota.medialoader.data.privatevault.PrivateMovePrivacyBarrierTest#cancelledWaitDoesNotBlockAFreshReadAfterRestore",
+      "status": "passed"
+    },
+    {
+      "id": "com.domenota.medialoader.data.privatevault.PrivateMovePrivacyBarrierTest#providerCannotReadUntilTheLastCommittedPrivateIdIsObserved",
+      "status": "passed"
+    },
+    {
+      "id": "com.domenota.medialoader.data.privatevault.PrivateMoveRefreshGateTest#newBatchDuringFlushRetainsItsDeferredWork",
+      "status": "passed"
+    },
+    {
+      "id": "com.domenota.medialoader.data.privatevault.PrivateMoveRefreshGateTest#seventeenPrivacyChangesInvalidateImmediatelyAndScanOnlyAfterBatch",
+      "status": "passed"
+    },
+    {
+      "id": "com.domenota.medialoader.data.privatevault.PrivateMoveSessionTest#cancelledCopyDoesNotCountAsCompletedOrKeepTheBatchHeld",
+      "status": "passed"
+    },
+    {
+      "id": "com.domenota.medialoader.data.privatevault.PrivateMoveSessionTest#consecutiveGroupsCompleteAndOldResultCannotConsumeNewResult",
+      "status": "passed"
+    },
+    {
+      "id": "com.domenota.medialoader.data.privatevault.PrivateMoveSessionTest#failedFileDoesNotLeaveNextGroupBlocked",
+      "status": "passed"
+    },
+    {
+      "id": "com.domenota.medialoader.data.privatevault.PrivateMoveSessionTest#partialBatchPublishesFileProgressWithoutRepublishingWholeAppState",
+      "status": "passed"
+    },
+    {
+      "id": "com.domenota.medialoader.data.privatevault.PrivateMoveSessionTest#transferSurvivesUiObserverRecreationAndIsNotStartedTwice",
+      "status": "passed"
+    },
+    {
+      "id": "com.domenota.medialoader.ui.LibraryPrivateMoveRefreshTest#lateProviderResultsStayRevokedAfterTheBatchHasEnded",
+      "status": "passed"
+    },
+    {
+      "id": "com.domenota.medialoader.ui.LibraryPrivateMoveRefreshTest#privateBatchInvalidationDropsRowsAndAliasesUntilFreshProviderValidation",
+      "status": "passed"
+    },
+    {
+      "id": "com.domenota.medialoader.ui.components.PrivateMoveProgressDialogTest#fastTransferDoesNotFlashProgressAndNextBatchGetsItsOwnDelay",
+      "status": "passed"
+    }
+  ],
+  "run_conclusion": "failure",
+  "lint_error": {
+    "id": "ProduceStateDoesNotAssignValue",
+    "file": "ArtistTracksSheet.kt",
+    "line": 30
+  },
+  "lint_artifact": {
+    "id": 15315005380,
+    "sha256": "c3ebcd3ea8deb9d316ae996affa082f0676f694c299d93e9afad22546546240f"
+  }
+}

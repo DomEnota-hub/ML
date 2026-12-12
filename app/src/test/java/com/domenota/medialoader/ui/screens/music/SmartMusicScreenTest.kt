@@ -76,6 +76,29 @@ class SmartMusicScreenTest {
         val changed=range()
         assertEquals(changed.maxValue(),changed.value(),1f)
     }
+    @Test fun graphRestoresManualOffsetAfterDrilldownAndEmptyLoadingProjection() {
+        val all=(1..30).map { SmartChartPoint("$it.11",it.toLong(),it*1000L) }
+        var detail by mutableStateOf(false)
+        var ready by mutableStateOf(true)
+        compose.setContent { MaterialTheme {
+            val holder=androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+            if (!detail) holder.SaveableStateProvider("month") {
+                Box(Modifier.width(300.dp)) { HistoryGraph(if(ready) all else emptyList(),true,"month",{detail=true},ready) }
+            }
+        } }
+        fun range()=compose.onNodeWithTag("stats-history-graph").fetchSemanticsNode().config[SemanticsProperties.HorizontalScrollAxisRange]
+        compose.waitForIdle()
+        compose.onNodeWithTag("stats-history-graph").performTouchInput {swipeRight()}
+        compose.waitForIdle()
+        val manual=range().value()
+        assertTrue(manual>0f && manual<range().maxValue())
+        compose.runOnIdle { detail=true; ready=false }
+        compose.runOnIdle { detail=false }
+        compose.onNodeWithTag("stats-history-graph").assertDoesNotExist()
+        compose.runOnIdle { ready=true }
+        compose.waitForIdle()
+        assertEquals(manual,range().value(),1f)
+    }
     @Test fun zeroYearBucketCanBeSelectedForDrilldown() {
         val date=java.time.LocalDate.of(2026,1,1)
         var selected:SmartChartPoint?=null

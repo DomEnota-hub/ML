@@ -34,6 +34,7 @@ class YouTubeProvider(private val extractor: StreamExtractor) : MediaProvider {
                 },
                 error.message ?: "Не удалось получить данные видео.",
                 ID,
+                allowGapiReserve = !authMessage && error.kind == ExtractionException.Kind.FAILED && error.allowGapiReserve,
             )
         } catch (_: Exception) {
             throw ProviderException(

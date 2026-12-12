@@ -56,4 +56,99 @@ class UnifiedMediaLibraryTest {
         val noUri = ref("none", "content://none").let { it.copy(item = it.item.copy(savedUri = null)) }
         assertEquals(listOf("app"), UnifiedMediaLibrary.merge(listOf(app), listOf(pending, hidden, noUri), emptySet()).map { it.key })
     }
+
+    @Test fun incrementalIndexRebuildsConnectedGroupsAndMatchesFullAcrossMutations() {
+        val index = IncrementalMediaIndex()
+        val a = ref("a","content://a",app=true,aliases=setOf("left"))
+        val b = ref("b","content://b",aliases=setOf("right")).copy(deviceAlbumId="camera",deviceAlbumName="Camera")
+        val bridge = ref("bridge","content://bridge",aliases=setOf("left","right"))
+        val safe = (0 until 200).map { ref("safe-$it","content://safe/$it",date=it.toLong()) }
+        var rows = listOf(a,b,bridge) + safe
+        fun verify(privacy: Set<String> = emptySet(), fence: String = "same"): IncrementalMediaIndex.Result {
+            val result = index.update(rows,privacy,fence)
+            assertEquals(UnifiedMediaLibrary.merge(rows,emptyList(),privacy), result.refs)
+            assertEquals(UnifiedMediaLibrary.identities(rows),result.identities)
+            return result
+        }
+        val first=verify()
+        assertEquals(IncrementalMediaIndex.Work.FULL, first.work)
+        val unchanged = verify()
+        assertEquals(IncrementalMediaIndex.Work.UNCHANGED,unchanged.work)
+        assertSame(first.refs,unchanged.refs)
+        rows = rows.filterNot { it.key=="bridge" }
+        val split = verify()
+        assertEquals(IncrementalMediaIndex.Work.DELTA,split.work)
+        assertEquals(2,split.rebuiltRows)
+        assertSame(first.refs.single { it.key=="safe-100" },split.refs.single { it.key=="safe-100" })
+        assertTrue(split.refs.any { it.key=="b" })
+        rows = rows + bridge.copy(item=bridge.item.copy(isPrivate=true))
+        val blocked=verify()
+        assertEquals(IncrementalMediaIndex.Work.DELTA,blocked.work)
+        assertFalse(blocked.refs.any { it.key in setOf("a","b","bridge") })
+        assertTrue(blocked.identities.containsAll(setOf("left","right")))
+        assertEquals(IncrementalMediaIndex.Work.FULL,verify(setOf("left")).work)
+        assertEquals(IncrementalMediaIndex.Work.FULL,verify(setOf("left"),"revoked").work)
+        rows=rows.reversed()
+        assertEquals(IncrementalMediaIndex.Work.FULL,verify(setOf("left"),"revoked").work)
+        rows=rows+rows.first()
+        assertEquals(IncrementalMediaIndex.Work.FULL,verify(setOf("left"),"revoked").work)
+
+        val random=kotlin.random.Random(971)
+        rows=safe
+        verify()
+        repeat(150) { step ->
+            val n=random.nextInt(240)
+            val id="safe-$n"
+            val old=rows.firstOrNull { it.key==id }
+            rows=if(old==null) rows+ref(id,"content://safe/$n",date=step.toLong(),
+                aliases=setOf("cluster-${n%19}"))
+            else if(random.nextBoolean()) rows.filterNot { it.key==id }
+            else rows.map { if(it.key==id) it.copy(
+                item=it.item.copy(createdAtEpochMillis=step.toLong(),isPrivate=step%7==0),
+                aliases=it.aliases+setOf("cluster-${step%19}")) else it }
+            verify()
+        }
+    }
+
+    @Test fun independentKindsReuseVisualAndRejectCrossKindAliasesEvenWhenSuppressed() {
+        val visual=IncrementalMediaIndex()
+        val audio=IncrementalMediaIndex()
+        val v=ref("image","content://image",date=10,aliases=setOf("physical"))
+        val a=ref("sound","content://sound",date=20).let { it.copy(item=it.item.copy(mediaType=MediaType.AUDIO)) }
+        val first=visual.update(listOf(v),emptySet(),1)
+        val music=audio.update(listOf(a),emptySet(),1)
+        assertEquals(UnifiedMediaLibrary.merge(listOf(v,a),emptyList(),emptySet()),joinIndependentMediaKinds(first,music))
+        val next=audio.update(listOf(a.copy(item=a.item.copy(createdAtEpochMillis=2))),emptySet(),1)
+        val warm=visual.update(listOf(v),emptySet(),1)
+        assertSame(first.refs,warm.refs)
+        assertEquals(IncrementalMediaIndex.Work.UNCHANGED,warm.work)
+        assertEquals(listOf("image","sound"),joinIndependentMediaKinds(warm,next)?.map { it.key })
+        val privateAudio=a.copy(aliases=a.aliases+"physical",item=a.item.copy(isPrivate=true))
+        val collision=audio.update(listOf(privateAudio),emptySet(),1)
+        assertTrue(collision.refs.isEmpty())
+        assertNull(joinIndependentMediaKinds(warm,collision))
+        assertTrue(UnifiedMediaLibrary.merge(listOf(v,privateAudio),emptyList(),emptySet()).isEmpty())
+        val sameKey=audio.update(listOf(a.copy(key=v.key)),emptySet(),1)
+        assertNull(joinIndependentMediaKinds(warm,sameKey))
+        val sameId=audio.update(listOf(a.copy(item=a.item.copy(id=v.item.id))),emptySet(),1)
+        assertNull(joinIndependentMediaKinds(warm,sameId))
+    }
+    @Test fun visualCatalogChecksRawAudioAliasesIncludingPrivateAndHiddenGroups() {
+        val photo = ref("photo", "content://photo", aliases = setOf("physical"))
+        val visual = IncrementalMediaIndex().update(listOf(photo), emptySet(), 1)
+        val song = ref("song", "content://song").let { it.copy(item = it.item.copy(mediaType = MediaType.AUDIO)) }
+        assertTrue(visualKindIsIndependent(visual, listOf(song)))
+        assertSame(visual.refs, visual.refs.takeIf { visualKindIsIndependent(visual, listOf(song)) })
+        val collision = song.copy(aliases = song.aliases + "physical", item = song.item.copy(isPrivate = true))
+        assertFalse(visualKindIsIndependent(visual, listOf(collision)))
+        assertTrue(UnifiedMediaLibrary.merge(listOf(photo, collision), emptyList(), emptySet()).isEmpty())
+        assertFalse(visualKindIsIndependent(visual, listOf(song.copy(key = photo.key))))
+        assertFalse(visualKindIsIndependent(visual, listOf(song.copy(item = song.item.copy(id = photo.item.id, hidden = true)))))
+        // Suppressed visual groups retain their identities too: the independent
+        // path must not lose the mixed merge's privacy decision through a bridge.
+        val blocked = IncrementalMediaIndex().update(listOf(photo), setOf("physical"), 1)
+        assertTrue(blocked.refs.isEmpty())
+        assertFalse(visualKindIsIndependent(blocked, listOf(collision)))
+    }
+
 }

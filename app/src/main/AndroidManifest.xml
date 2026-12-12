@@ -41,6 +41,8 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.MediaLoader">
 
+        <receiver android:name=".data.tasks.TaskNotificationCommandReceiver" android:exported="false" />
+
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize"
@@ -102,6 +104,9 @@
                 <action android:name="androidx.media3.session.MediaSessionService" />
             </intent-filter>
         </service>
+        <service android:name=".data.playback.alignment.LyricsAlignmentService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync|mediaProcessing" />
         <service android:name=".data.playback.FloatingVideoService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
