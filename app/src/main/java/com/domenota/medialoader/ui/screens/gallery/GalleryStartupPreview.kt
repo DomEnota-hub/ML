@@ -190,6 +190,7 @@ private fun StartupThumbnail(display:GalleryStartupDisplay,media:StartupMedia?,
     fun valid()=display.valid()&&GalleryThumbnailDiskFence.current(epoch)
     var bitmap by remember(display,media,epoch){mutableStateOf<Bitmap?>(null)}
     var detail by remember(display,media,epoch){mutableStateOf<Bitmap?>(null)}
+    var detailSize by remember(display,media,epoch){mutableStateOf(IntSize.Zero)}
     var size by remember { mutableStateOf(IntSize.Zero) }
     LaunchedEffect(display,media,epoch,allowQuick){
         val row=media?:return@LaunchedEffect
@@ -220,17 +221,19 @@ private fun StartupThumbnail(display:GalleryStartupDisplay,media:StartupMedia?,
     LaunchedEffect(display,media,epoch,bitmap,size,allowDetail,allowQuick) {
         val row=media?:return@LaunchedEffect
         val version=row.version?:return@LaunchedEffect
-        if(!allowQuick||!allowDetail||detail!=null||bitmap==null||size.width<=96||size.height<=0||!valid())return@LaunchedEffect
+        if(!allowQuick||!allowDetail||(detail!=null&&detailSize==size)||bitmap==null||size.width<=96||size.height<=0||!valid())return@LaunchedEffect
         // The cheap frame gets its own draw opportunity. Refinement is
         // cancellable when the cell leaves the screen or the live grid takes over.
         withFrameNanos { }
         delay(180L)
         val started=SystemClock.elapsedRealtime()
         if(!valid())return@LaunchedEffect
+        val measured=size
         val refined=prepareGalleryStartupDetail(context,row.uri,row.row().toUi().kind,version,
-            size.width,size.height,::valid){display.verify(row)}
-        if(refined!=null&&valid()) {
+            measured.width,measured.height,::valid){display.verify(row)}
+        if(refined!=null&&valid()&&size==measured) {
             detail=refined
+            detailSize=measured
             com.domenota.medialoader.core.logging.AppLog.verboseSampled("Thumbnail","gallery-preview-detail",
                 "Gallery preview detail · result=READY · ms=${SystemClock.elapsedRealtime()-started}")
         }

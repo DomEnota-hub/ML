@@ -17,7 +17,12 @@ internal class IncrementalMediaIndex {
     private data class Snapshot(
         val raw: List<LibraryMediaRef>, val privacy: Set<String>, val fence: Any,
         val components: List<Component>, val owners: Map<String, Component>, val result: Result,
+        val rawByKey: Map<String,LibraryMediaRef>?,
     )
+    private fun uniqueKeys(rows:List<LibraryMediaRef>):Map<String,LibraryMediaRef>? {
+        val keyed=rows.associateBy { it.key }
+        return keyed.takeIf{it.size==rows.size}
+    }
     private var previous: Snapshot? = null
 
     /** A cancellation or a guard change cannot mutate an already returned generation. */
@@ -27,17 +32,40 @@ internal class IncrementalMediaIndex {
         if (old != null && old.raw == raw) return old.result.copy(work = Work.UNCHANGED, rebuiltRows = 0)
         if (old == null) return full(raw, privacy, fence)
 
-        val before = old.raw.toHashSet()
-        val after = raw.toHashSet()
-        // Duplicate records and order-sensitive first-cover selection require
-        // exactly the original full merge semantics.
-        if (before.size != old.raw.size || after.size != raw.size)
-            return full(raw, privacy, fence)
-        val removed = before - after
-        val added = after - before
-        if (removed.size + added.size > maxOf(32, raw.size / 4) ||
-            old.raw.filterNot { it in removed } != raw.filterNot { it in added })
-            return full(raw, privacy, fence)
+        // A one-row MediaStore delta must not hash every alias set and
+        // DownloadEntity twice. For unique stable keys, compare exact rows
+        // by key and check the unchanged relative order; duplicates keep
+        // the original full-row set algorithm.
+        val beforeKeys=old.rawByKey
+        val afterKeys=uniqueKeys(raw)
+        val removed:Set<LibraryMediaRef>
+        val added:Set<LibraryMediaRef>
+        val addedKeys:Set<String>?
+        if(beforeKeys!=null&&afterKeys!=null) {
+            removed=old.raw.filterTo(HashSet()){afterKeys[it.key]!=it}
+            added=raw.filterTo(HashSet()){beforeKeys[it.key]!=it}
+            if(removed.size+added.size>maxOf(32,raw.size/4))return full(raw,privacy,fence)
+            val removedKeys=removed.mapTo(HashSet()){it.key}
+            val newKeys=added.mapTo(HashSet()){it.key}
+            addedKeys=newKeys
+            val retainedBefore=old.raw.asSequence().filterNot{it.key in removedKeys}.map{it.key}.iterator()
+            val retainedAfter=raw.asSequence().filterNot{it.key in newKeys}.map{it.key}.iterator()
+            while(retainedBefore.hasNext()&&retainedAfter.hasNext()) {
+                if(retainedBefore.next()!=retainedAfter.next())return full(raw,privacy,fence)
+            }
+            if(retainedBefore.hasNext()||retainedAfter.hasNext())return full(raw,privacy,fence)
+        } else {
+            val before=old.raw.toHashSet()
+            val after=raw.toHashSet()
+            // Duplicate records and order-sensitive first-cover selection
+            // still require exactly the original merge semantics.
+            if(before.size!=old.raw.size||after.size!=raw.size)return full(raw,privacy,fence)
+            removed=before-after
+            added=after-before
+            addedKeys=null
+            if(removed.size+added.size>maxOf(32,raw.size/4)||
+                old.raw.filterNot{it in removed}!=raw.filterNot{it in added})return full(raw,privacy,fence)
+        }
 
         val touched = HashSet<Component>()
         for (row in removed + added) {
@@ -47,7 +75,7 @@ internal class IncrementalMediaIndex {
         // Every old connected component touching an added/deleted identity
         // is rebuilt in full. Deleting a bridge may split it; adding a bridge
         // may join several. Previously private groups are included too.
-        val affected = raw.filter { it in added || old.owners[it.key]?.let(touched::contains) == true }
+        val affected = raw.filter { (addedKeys?.contains(it.key) ?: (it in added)) || old.owners[it.key]?.let(touched::contains) == true }
         val kept = old.components.filterNot { it in touched }
         val rebuilt = components(affected, privacy)
         val owners = HashMap(old.owners)
@@ -80,7 +108,7 @@ internal class IncrementalMediaIndex {
         prepared: List<LibraryMediaRef>? = null): Result {
         val refs = prepared ?: components.mapNotNull { it.resolved }.sortedWith(UnifiedMediaLibrary.order)
         val result = Result(refs, owners.keys, work, rebuiltRows)
-        previous = Snapshot(raw, privacy, fence, components, owners, result)
+        previous = Snapshot(raw, privacy, fence, components, owners, result, uniqueKeys(raw))
         return result
     }
 }
