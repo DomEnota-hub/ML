@@ -34,12 +34,20 @@ internal object PhoneLibraryChronology {
         sort: Boolean): List<DownloadEntity> {
         if (!sort) return phone
 
-        return phone.map { row ->
+        val reconciled=phone.map { row ->
             val appRow = row.savedUri?.let(exactMatches::get)
             if (appRow != null && appRow.mediaType == row.mediaType &&
                 appRow.createdAtEpochMillis != row.createdAtEpochMillis) {
                 row.copy(createdAtEpochMillis = appRow.createdAtEpochMillis)
             } else row
-        }.sortedWith(compareByDescending<DownloadEntity> { it.createdAtEpochMillis }.thenBy { it.id })
+        }
+        val order=compareByDescending<DownloadEntity> { it.createdAtEpochMillis }.thenBy { it.id }
+        // The provider receipt is normally already date-ordered. Restoring
+        // history timestamps can change that, so only skip an unnecessary sort
+        // after checking the exact existing comparator.
+        for(i in 1 until reconciled.size) {
+            if(order.compare(reconciled[i-1],reconciled[i])>0)return reconciled.sortedWith(order)
+        }
+        return reconciled
     }
 }

@@ -9,23 +9,24 @@ import java.util.Locale
 /** Labels must match LazyVerticalGrid indices, not just date-section indices. */
 internal fun galleryFastScrollLabels(rows: List<DownloadEntity>, grouped: Boolean,
     zone: ZoneId = ZoneId.systemDefault()): List<String> {
-    if (rows.isEmpty()) return listOf("")
-    val format = DateTimeFormatter.ofPattern("dd.MM.yyyy", Locale.ROOT)
+    return galleryFastScrollLabelsFromDates(rows.map {
+        Instant.ofEpochMilli(it.createdAtEpochMillis).atZone(zone).toLocalDate()
+    },grouped)
+}
+
+/** Reuse the days already computed by the grid's worker. */
+internal fun galleryFastScrollLabelsFromDates(dates:List<java.time.LocalDate>,grouped:Boolean):List<String> {
+    if(dates.isEmpty())return listOf("")
+    val format=DateTimeFormatter.ofPattern("dd.MM.yyyy",Locale.ROOT)
     val labels=HashMap<java.time.LocalDate,String>()
-    fun label(row: DownloadEntity):String {
-        val date=Instant.ofEpochMilli(row.createdAtEpochMillis).atZone(zone).toLocalDate()
-        return labels.getOrPut(date){date.format(format)}
-    }
-    // The grid groups by date in first-seen order, even for non-contiguous dates.
-    // Keep identical labels and indices without creating a list per date or formatting every row.
-    val first=label(rows.first())
-    return buildList(rows.size+1) {
-        add(first)
-        if(grouped){
+    fun label(date:java.time.LocalDate)=labels.getOrPut(date){date.format(format)}
+    return buildList(dates.size+1) {
+        add(label(dates.first()))
+        if(grouped) {
             val counts=LinkedHashMap<String,Int>()
-            rows.forEach{val date=label(it);counts[date]=(counts[date]?:0)+1}
-            counts.forEach{(date,count)->repeat(count+1){add(date)}}
-        }else rows.forEach{add(label(it))}
+            dates.forEach{val day=label(it);counts[day]=(counts[day]?:0)+1}
+            counts.forEach{(day,count)->repeat(count+1){add(day)}}
+        }else dates.forEach{add(label(it))}
     }
 }
 

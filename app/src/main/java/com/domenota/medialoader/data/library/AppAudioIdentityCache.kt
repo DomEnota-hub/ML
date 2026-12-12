@@ -142,12 +142,10 @@ internal data class VerifiedVisualIdentitySnapshot(
                 // Re-stat the exact indexed path. MediaStore fingerprints can
                 // lag an out-of-band file replacement; never reuse an old inode
                 // merely because the URI/size or store revision still matches.
-                val expected=keys.filterTo(mutableSetOf()){it.startsWith("file-stat:")}
-                if(expected.size!=1)continue
-                val paths=keys.filter{it.startsWith("file:")}
-                if(paths.size!=1)continue
-                val current=pathKeys(paths.single().removePrefix("file:"))
-                if(current.filterTo(mutableSetOf()){it.startsWith("file-stat:")}!=expected ||
+                val expected=keys.singleOrNull{it.startsWith("file-stat:")}?:continue
+                val path=keys.singleOrNull{it.startsWith("file:")}?:continue
+                val current=pathKeys(path.removePrefix("file:"))
+                if(current.singleOrNull{it.startsWith("file-stat:")}!=expected ||
                     current.any(blocked::contains))continue
                 put(uri,keys)
             }
@@ -224,7 +222,8 @@ internal data class VisualCandidateSnapshot(val generation: String?, val aliases
         if(generation==null||stamp.generation!=generation||stamp.versions==null)return emptyMap()
         return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             val result=HashMap<String,Set<String>>()
-            val targets=rows.filter{it.id !in blocked}.mapNotNull(::visualIdentityTarget)
+            val targets=rows.asSequence().filter{it.id !in blocked && it.savedUri in aliases}
+                .mapNotNull(::visualIdentityTarget)
                 .groupBy{it.uri}.values.mapNotNull{it.distinct().singleOrNull()}
             val chunks=targets.chunked(((targets.size+3)/4).coerceAtLeast(1))
             val verified=kotlinx.coroutines.coroutineScope {

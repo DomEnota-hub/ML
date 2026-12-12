@@ -2,7 +2,6 @@ package com.domenota.medialoader.ui.screens.gallery
 
 import com.domenota.medialoader.core.database.DownloadEntity
 import com.domenota.medialoader.ui.screens.GalleryDateRange
-import com.domenota.medialoader.ui.screens.galleryDateRange
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -60,11 +59,20 @@ internal data class GalleryGridInventory(val allVisible:List<DownloadEntity> = e
                 if(key.search.isBlank())all else selected.filter{row->visibleInGalleryMedia(row,browse.catalog[row.id],browse.buckets[row.id],key.excluded)}
             } else selected
             val ordered=if(key.detail)GalleryAlbumFileOrder.sorted(visible,key.sort) else visible
-            val queue=ordered.map{it.id}
-            val sections=ordered.groupBy{Instant.ofEpochMilli(it.createdAtEpochMillis).atZone(key.zone).toLocalDate()}
+            val queue=ArrayList<String>(ordered.size)
+            val dates=ArrayList<LocalDate>(ordered.size)
+            val sections=LinkedHashMap<LocalDate,MutableList<DownloadEntity>>()
+            var first:LocalDate?=null
+            for(row in ordered) {
+                val day=Instant.ofEpochMilli(row.createdAtEpochMillis).atZone(key.zone).toLocalDate()
+                queue.add(row.id);dates.add(day)
+                sections.getOrPut(day){ArrayList()}.add(row)
+                val earliest=first
+                if(row.createdAtEpochMillis>0L&&!day.isAfter(key.today)&&(earliest==null||day.isBefore(earliest)))first=day
+            }
             return GalleryGridInventory(all,visible,ordered,queue,queue.toHashSet(),sections,
-                galleryFastScrollLabels(ordered,!key.detail||GalleryAlbumFileOrder.groupedByDate(key.sort),key.zone),
-                galleryDateRange(visible.map{it.createdAtEpochMillis},key.today,key.zone))
+                galleryFastScrollLabelsFromDates(dates,!key.detail||GalleryAlbumFileOrder.groupedByDate(key.sort)),
+                first?.let{GalleryDateRange(it,key.today)})
         }
     }
 }
