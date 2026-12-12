@@ -165,8 +165,14 @@ internal fun GalleryStartupPreview(display:GalleryStartupDisplay,tab:Int,selecti
                 }
                 items(items,key={it.id}){row->
                     Box(Modifier.aspectRatio(1f).background(MaterialTheme.colorScheme.surfaceContainer)){
+                        // Lazy layout owns the real viewport. Do not spend proof
+                        // permits on prefetched off-screen cells once it is known.
+                        val visible=viewportIds.isEmpty()||row.id in viewportIds
+                        DisposableEffect(display,row.id) {
+                            onDispose { quickResults.remove(row.id) }
+                        }
                         StartupThumbnail(display,row,allowDetail=allowDetail,proofGate=proofGate,
-                            onQuickFinished={ready->quickResults[row.id]=ready})
+                            allowQuick=visible,onQuickFinished={ready->quickResults[row.id]=ready})
                     }
                 }
             }
@@ -177,24 +183,19 @@ internal fun GalleryStartupPreview(display:GalleryStartupDisplay,tab:Int,selecti
 
 @Composable
 private fun StartupThumbnail(display:GalleryStartupDisplay,media:StartupMedia?,
-    allowDetail:Boolean=true,proofGate:Semaphore?=null,onQuickFinished:(Boolean)->Unit={}) {
+    allowDetail:Boolean=true,proofGate:Semaphore?=null,allowQuick:Boolean=true,
+    onQuickFinished:(Boolean)->Unit={}) {
     val context=LocalContext.current
     val epoch=GalleryThumbnailDiskFence.generation(media?.version)
     fun valid()=display.valid()&&GalleryThumbnailDiskFence.current(epoch)
-    // Only the just-verified startup frame is eligible for synchronous
-    // composition. Later visits always take the regular addressed proof.
-    val prepared=remember(display,media,epoch) {
-        media?.let { display.preparedQuick[it] }?.takeIf {
-            it.epoch==epoch&&valid()&&SystemClock.elapsedRealtime()-it.verifiedAt<=350L
-        }
-    }
-    var bitmap by remember(display,media,epoch){mutableStateOf(prepared?.bitmap)}
+    var bitmap by remember(display,media,epoch){mutableStateOf<Bitmap?>(null)}
     var detail by remember(display,media,epoch){mutableStateOf<Bitmap?>(null)}
     var size by remember { mutableStateOf(IntSize.Zero) }
-    LaunchedEffect(display,media,epoch){
+    LaunchedEffect(display,media,epoch,allowQuick){
         val row=media?:return@LaunchedEffect
         val version=row.version?:run{onQuickFinished(false);return@LaunchedEffect}
-        if(prepared!=null&&valid()) {
+        if(!allowQuick||!valid())return@LaunchedEffect
+        if(bitmap!=null) {
             onQuickFinished(true)
             return@LaunchedEffect
         }
@@ -216,10 +217,10 @@ private fun StartupThumbnail(display:GalleryStartupDisplay,media:StartupMedia?,
                 "Gallery preview thumbnail · result=${if(quick!=null)"READY" else "MISSING"} · proofMs=$proofMs · quickMs=${SystemClock.elapsedRealtime()-started-proofMs}")
         }
     }
-    LaunchedEffect(display,media,epoch,bitmap,size,allowDetail) {
+    LaunchedEffect(display,media,epoch,bitmap,size,allowDetail,allowQuick) {
         val row=media?:return@LaunchedEffect
         val version=row.version?:return@LaunchedEffect
-        if(!allowDetail||bitmap==null||size.width<=96||size.height<=0||!valid())return@LaunchedEffect
+        if(!allowQuick||!allowDetail||detail!=null||bitmap==null||size.width<=96||size.height<=0||!valid())return@LaunchedEffect
         // The cheap frame gets its own draw opportunity. Refinement is
         // cancellable when the cell leaves the screen or the live grid takes over.
         withFrameNanos { }

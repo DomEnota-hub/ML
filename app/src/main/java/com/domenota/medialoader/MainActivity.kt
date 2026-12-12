@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.core.view.doOnPreDraw
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.ViewModelProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
@@ -113,6 +114,30 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             val initialLibrarySettings=launchSettings.await()
             if(isFinishing||isDestroyed)return@launch
+            // Start the same activity-owned models before Compose constructs
+            // navigation, archive UI, themes and the root library collectors.
+            // Their eager durable metadata flows can run during first layout.
+            // Do not guess a restored route or start another mode's provider.
+            val appMode=com.domenota.medialoader.data.library.AppMode.GALLERY
+            if(savedInstanceState==null&&initialLibrarySettings.mode==appMode&&
+                (shortcutMode==null||shortcutMode==appMode)&&!openDuplicates&&
+                sharedText==null&&floatingVideoRequest==null&&currentPlayerRequests.pending==0) {
+                val started=android.os.SystemClock.elapsedRealtime()
+                val models=ViewModelProvider(this@MainActivity)
+                val library=models[com.domenota.medialoader.ui.LibraryViewModel::class.java]
+                library.setForegroundLibraryMode(appMode)
+                models[com.domenota.medialoader.ui.MediaLoaderViewModel::class.java]
+                if(initialLibrarySettings.gallery==com.domenota.medialoader.data.library.LibrarySource.PHONE&&
+                    listOf(com.domenota.medialoader.core.model.MediaType.PHOTO,
+                        com.domenota.medialoader.core.model.MediaType.VIDEO).all { kind ->
+                        com.domenota.medialoader.data.library.PhoneMediaLibrary.canReadMissingMetadata(
+                            kind,android.os.Build.VERSION.SDK_INT) {
+                            androidx.core.content.ContextCompat.checkSelfPermission(this@MainActivity,it)==
+                                android.content.pm.PackageManager.PERMISSION_GRANTED
+                        }
+                    })library.refresh(appMode)
+                AppLog.d("Library","Gallery early models · ms=${android.os.SystemClock.elapsedRealtime()-started}")
+            }
             setContent {
                 com.domenota.medialoader.ui.model.FileNameDisplayProvider {
                     MediaLoaderTheme {

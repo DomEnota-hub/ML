@@ -1259,6 +1259,14 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                 com.domenota.medialoader.core.logging.AppLog.verboseSampled("Library","gallery-index-wait-links",
                     "Gallery visual index deferred · reason=INITIAL_VISUAL_LINKS · rows=${pictures.items.size}")
                 VisualCatalogQueries()
+            } else if(!input.recovering&&foregroundLibraryMode.value==AppMode.GALLERY&&
+                pictures.loading&&!pictures.loaded&&pictures.revision==1L) {
+                // A normal cold PHONE gallery already has the guarded SQL
+                // presentation. An app-only canonical build while the first
+                // provider receipt is pending is immediately superseded.
+                com.domenota.medialoader.core.logging.AppLog.verboseSampled("Library","gallery-index-wait-provider",
+                    "Gallery visual index deferred · reason=INITIAL_PROVIDER")
+                VisualCatalogQueries()
             } else withContext(Dispatchers.IO) {
                 val visualStarted = android.os.SystemClock.elapsedRealtime()
                 val appRefs = app?.refs.orEmpty()

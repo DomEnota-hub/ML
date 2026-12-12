@@ -258,13 +258,22 @@ fun DownloadThumbnail(
                 modifier = Modifier.size(38.dp),
                 tint = MaterialTheme.colorScheme.primary)
         }
-        val shown = (local ?: quickBitmap).takeIf { current() }
+        // The startup cell refined at its measured size, whereas the new
+        // canonical cell is initially composed with MAX_THUMBNAIL_SIDE.
+        // On the first measured layout, use that exact authenticated cache
+        // key synchronously instead of flashing the 96px tier again.
+        val measuredDetail=if(galleryProgressive&&!sourceFirst&&savedUri!=null&&current())
+            thumbnailMemory.get(memoryKey(savedUri,kind,requestedSide,galleryVersion,gallerySquare,galleryEpoch))
+        else null
+        val detailFrame=measuredDetail?:local
+        val shown = (detailFrame ?: quickBitmap).takeIf { current() }
         if (shown != null) {
-            val detail = local != null
+            val detail = detailFrame != null
             Image(
                 bitmap = shown.asImageBitmap(),
                 contentDescription = null,
                 modifier = Modifier.fillMaxSize().drawWithContent {
+                    if(!current())return@drawWithContent
                     drawContent()
                     if (galleryVersion != null) {
                         val trace=com.domenota.medialoader.core.logging.GalleryStartupTrace

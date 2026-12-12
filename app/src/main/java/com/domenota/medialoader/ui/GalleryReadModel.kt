@@ -184,7 +184,7 @@ internal fun rememberGalleryReadModel(
     val savedStartup = rememberGalleryStartupDisplay(gallerySource, startupForeground,
         libraryModel, libraryPrivateKeys, visibilityGuard, historySnapshot, catalogFolders,
         archive, galleryAccessEpoch, phoneGallery, galleryBrowse.value,
-        galleryCatalogComplete, visualAppComplete, galleryPublicRefs,prepareInitialGrid)
+        galleryCatalogComplete, visualAppComplete, galleryPublicRefs)
     val providerStartup = rememberVisualProviderPreview(
         gallerySource == LibrarySource.PHONE && galleryForeground && savedStartup == null,
         libraryModel, phoneGallery, libraryPrivateKeys, visibilityGuard, archive, galleryCatalogComplete)
