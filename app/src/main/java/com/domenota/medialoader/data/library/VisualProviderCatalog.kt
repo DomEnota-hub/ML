@@ -59,7 +59,13 @@ internal class VisualProviderCatalog(context: Context) {
                             cursor.getInt(0) to cursor.getString(1)
                         }
                         if (storedGeneration != generation &&
-                            !(forReconciliation && generationsAdvance(storedGeneration, generation))) return@withReadLock miss("GENERATION_MISMATCH")
+                            !(forReconciliation && generationsAdvance(storedGeneration, generation))) {
+                            // Log whether the provider advanced or reset; never
+                            // treat an older receipt as permission to use aliases.
+                            com.domenota.medialoader.core.logging.AppLog.verboseSampled("Library","gallery-provider-generation",
+                                "Gallery provider generation changed · advanced=${generationsAdvance(storedGeneration,generation)} · addressed=${addresses!=null}")
+                            return@withReadLock miss("GENERATION_MISMATCH")
+                        }
                         require(total in 0..MAX_ROWS)
                         val rows = ArrayList<DownloadEntity>(minOf(total, addresses?.size ?: total))
                         val identities = HashMap<String, Set<String>>()

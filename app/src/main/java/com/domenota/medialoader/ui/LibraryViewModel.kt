@@ -690,7 +690,14 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                 // These independent durable reads previously queued in series.
                 // Keep the equality and final live fences; only overlap I/O.
                 val metadataStart=android.os.SystemClock.elapsedRealtime()
-                val metadataMatches=coroutineScope {
+                val prepared=coroutineScope {
+                    // The digest is pure over the immutable basis; overlap
+                    // its CPU work with the independent durable metadata reads.
+                    val digest=async(Dispatchers.Default) {
+                        val started=android.os.SystemClock.elapsedRealtime()
+                        galleryStartupFence(stamp,basis) to
+                            (android.os.SystemClock.elapsedRealtime()-started)
+                    }
                     val rows=async { mediaRepository.downloads.first().filter {
                         it.state==com.domenota.medialoader.core.model.DownloadState.COMPLETED||it.hidden||it.isPrivate
                     }.associateBy{it.id} }
@@ -698,15 +705,14 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                     val assignments=async { mediaRepository.catalogAssignments.first() }
                     val external=async { externalCatalog.visibilityEntries() }
                     val archive=async { com.domenota.medialoader.data.archive.SimpleArchiveStore(context).refresh() }
-                    rows.await()==basis.history.rows&&folders.await()==basis.folders&&
+                    val matches=rows.await()==basis.history.rows&&folders.await()==basis.folders&&
                         assignments.await()==basis.visibility.assignments&&external.await()==basis.visibility.external&&
                         archive.await()==basis.archive
-                }
-                if(!metadataMatches)return@withContext miss("DURABLE_METADATA_CHANGED")
-                val metadataMs=android.os.SystemClock.elapsedRealtime()-metadataStart
-                val tagStart=android.os.SystemClock.elapsedRealtime()
-                val tag=galleryStartupFence(stamp,basis)
-                val tagMs=android.os.SystemClock.elapsedRealtime()-tagStart
+                    val metadataMs=android.os.SystemClock.elapsedRealtime()-metadataStart
+                    if(!matches) { digest.cancel(); null }
+                    else digest.await().let { (tag,tagMs)->Triple(tag,metadataMs,tagMs) }
+                }?:return@withContext miss("DURABLE_METADATA_CHANGED")
+                val (tag,metadataMs,tagMs)=prepared
                 if(!galleryStartupStampCompatible(stamp,phone.storeStamp(),writing) || !galleryStartupStillAllowed(basis) ||
                     (writing&&!galleryStartupVerifiedWrite(basis,stamp)))miss("PROOF_CHANGED")
                 else GalleryStartupProof(tag,stamp).also {
@@ -946,11 +952,26 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                     val matchStart = android.os.SystemClock.elapsedRealtime()
                     // The provider scan can finish during the addressed SQL read.
                     // Reuse only its exact receipt, never stale aliases.
-                    val provider = verified ?: durable ?: verifiedVisualIdentity.value?.takeIf {
+                    var provider = verified ?: durable ?: verifiedVisualIdentity.value?.takeIf {
                         pending.isNotEmpty() && it.matchesGeneration(wantedStamp, epoch, phonePrivacy)
                     }
-                    val matched=if(provider!=null)withContext(Dispatchers.IO){
-                        provider.matchingAliasesParallel(pending,cacheBlocked)
+                    // If the addressed disk receipt is stale, a cold provider
+                    // delta may already be reconciling it. Join that exact
+                    // receipt briefly instead of immediately starting 1k
+                    // duplicate provider lookups. Timeout preserves fresh fallback.
+                    if(provider==null&&pending.size>=128&&galleryScanInProgress.value&&cacheValid()) {
+                        val waitStarted=android.os.SystemClock.elapsedRealtime()
+                        provider=withTimeoutOrNull(350L) {
+                            verifiedVisualIdentity.filterNotNull().first {
+                                it.matchesGeneration(wantedStamp,epoch,phonePrivacy)
+                            }
+                        }?.takeIf{cacheValid()&&epoch==galleryAccessEpochState.value}
+                        com.domenota.medialoader.core.logging.AppLog.verboseSampled("Library","gallery-links-provider-join",
+                            "Gallery links provider join · result=${if(provider!=null)"READY" else "FALLBACK"} · pending=${pending.size} · ms=${android.os.SystemClock.elapsedRealtime()-waitStarted}")
+                    }
+                    val admittedProvider=provider
+                    val matched=if(admittedProvider!=null)withContext(Dispatchers.IO){
+                        admittedProvider.matchingAliasesParallel(pending,cacheBlocked)
                     }else emptyMap()
                     providerMatchMs += android.os.SystemClock.elapsedRealtime() - matchStart
                     val missing=pending.filter{it.savedUri !in matched}
