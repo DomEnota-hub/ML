@@ -23,7 +23,7 @@ internal object AiModelCatalog {
     )
 
     val entries = listOf(
-        Entry(Kind.GIGAAM, "GigaAM-v3 CTC", "Синхронизация русского текста песни · экспериментально", "225 МБ",
+        Entry(Kind.GIGAAM, "GigaAM-v3 CTC", "Синхронизация русского текста песни", "225 МБ",
             GigaAmModelStore.REVISION, "https://huggingface.co/istupakov/gigaam-v3-onnx", "MIT",
             Distribution.UPSTREAM_DOWNLOAD, listOf(ExpectedModelBlob(GigaAmModelStore.FILENAME, GigaAmModelStore.SHA256, GigaAmModelStore.BYTES)),
             "istupakov/gigaam-v3-onnx"),
@@ -50,8 +50,9 @@ internal object AiModelCatalog {
     )
 
     // Retain reviewed research pins without exposing installation or update actions.
-    val activeEntries = entries.filterNot { it.kind == Kind.GIGAAM }
-    fun visibleEntries(experimental:Boolean):List<Entry> = if(experimental)entries else activeEntries
+    val activeEntries = entries
+    @Suppress("UNUSED_PARAMETER")
+    fun visibleEntries(experimental:Boolean):List<Entry> = entries
 
     fun entry(kind: Kind): Entry = entries.single { it.kind == kind }
 
