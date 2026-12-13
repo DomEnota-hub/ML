@@ -19,7 +19,7 @@ import kotlinx.coroutines.withContext
 internal class GigaAmModelStore(context:Context) {
     private val app=context.applicationContext
     private fun allowed()=com.domenota.medialoader.data.playback.alignment.ExperimentalLyricsAccess.allowed(app)
-    private fun requireAllowed(){check(allowed()){"Экспериментальный режим выключен"}}
+    private fun requireAllowed(){check(allowed()){"Синхронизация недоступна"}}
     private val folder=File(context.applicationContext.filesDir,"ai-models/gigaam-v3-ctc")
     private val model get()=File(folder,FILENAME)
     companion object {
