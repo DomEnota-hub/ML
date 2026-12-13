@@ -1134,7 +1134,7 @@ internal fun MusicModeScreen(
                         if(onShareSelected!=null)BulkSelectionAction("Поделиться","Поделиться выбранными",Modifier.weight(1f).testTag("music-selected-share"),true,
                             {onShareSelected(selectedPublicIds.toList())}){Icon(Icons.Rounded.Share,null,Modifier.size(22.dp))}
                         if(onSimpleArchive!=null)BulkSelectionAction("В архив","В архив",Modifier.weight(1f).testTag("music-selected-archive"),true,
-                            {onSimpleArchive(selectedPublicIds.toList())}){ArchiveActionIcon(null,tint=MaterialTheme.colorScheme.primary)}
+                            {onSimpleArchive(selectedPublicIds.toList())}){ArchiveActionIcon(null,tint=MaterialTheme.colorScheme.onSurface)}
                         Spacer(Modifier.weight(1f))
                     }
                 }

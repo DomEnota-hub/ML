@@ -1718,7 +1718,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
             pendingMediaChanges += mode
             return
         }
-        val canonical = index.value
+        val canonical = if (mode == AppMode.GALLERY) visualCatalog.value.index else index.value
         val indexedRevision = if (mode == AppMode.GALLERY) canonical.galleryRevision else canonical.musicRevision
         val silent = canRefreshLibrarySilently(state.value, canonical, indexedRevision,
             changedAccess, partial, invalidate)
@@ -1934,7 +1934,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                         onMetrics = { scanMetrics = it }, valid = { stillAllowed() && phone.storeStamp() == stamp })
                 } else null
                 if(mode==AppMode.GALLERY)com.domenota.medialoader.core.logging.AppLog.i("Library",
-                    "Gallery scan strategy · result=${if(delta!=null)"DELTA" else if(previous!=null)"FULL_REUSE" else "FULL_COLD"} · baseline=${catalogBaseline?.items?.size?:0} · seed=${visualReconciliationSeed?.items?.size?:0} · protected=${protectedPhysicalKeys.size}")
+                    "Gallery scan strategy · result=${if(delta!=null)"DELTA" else if(previous!=null)"FULL_REUSE" else "FULL_COLD"} · baseline=${catalogBaseline?.items?.size?:0} · seed=${visualReconciliationSeed?.items?.size?:0} · protected=${protectedPhysicalKeys.size} · fullAccess=$fullVisualAccess · partial=$partial · baselineGeneration=${baselineStamp?.generation!=null} · addressed=${visualAddresses.size}")
                 val snapshot = delta ?: phone.scanSnapshotMeasured(mode, previous, protectedPhysicalKeys, progress) { scanMetrics=it }
                 com.domenota.medialoader.core.logging.DetailedPerformance.end(com.domenota.medialoader.core.logging.PerfWork.PHONE_SCAN,scanTiming)
                 com.domenota.medialoader.core.logging.DetailedPerformance.end(com.domenota.medialoader.core.logging.PerfWork.PHONE_SCAN_RECOVERY,recoveryTiming)

@@ -530,7 +530,7 @@ internal fun GalleryModeScreen(
             }
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(2.dp)){
                 BulkSelectionAction("В архив","В архив",Modifier.weight(1f).testTag("gallery-selected-archive"),batchReady&&onSimpleArchive!=null,
-                    {onSimpleArchive?.invoke(selectedBatch)}){ArchiveActionIcon(null,tint=MaterialTheme.colorScheme.primary)}
+                    {onSimpleArchive?.invoke(selectedBatch)}){ArchiveActionIcon(null,tint=MaterialTheme.colorScheme.onSurface)}
                 BulkSelectionAction("Личное","Переместить в личное",Modifier.weight(1f),privateBatchReady&&onPrivateSelected!=null,
                     {onPrivateSelected?.invoke(selectedBatch)}){Icon(Icons.Rounded.Lock,null,Modifier.size(22.dp))}
                 BulkSelectionAction("Удалить","Удалить выбранное",Modifier.weight(1f),batchReady&&onDeleteSelected!=null,
@@ -897,7 +897,8 @@ internal fun GalleryModeScreen(
                             { renameTarget = row }, { onMoveToPrivate(row.id) },
                             selecting = selecting, selected = row.id in selectedSet,
                             onSelect = { toggle(row.id) },
-                            onLongSelect = { selectedIds = ArrayList(selectedIds.toSet() + row.id) }, highlighted = row.id == highlightedMedia, thumbnailVersion = thumbnailVersion(row))
+                            onLongSelect = { selectedIds = ArrayList(selectedIds.toSet() + row.id) }, highlighted = row.id == highlightedMedia, thumbnailVersion = thumbnailVersion(row),
+                            onArchive = onSimpleArchive?.let { action -> { action(listOf(row.id)) } })
                     }
                 } else dateSections.forEach { (date, rows) ->
                         item(key = "date:$date", span = { GridItemSpan(maxLineSpan) }) {
@@ -938,7 +939,8 @@ internal fun GalleryModeScreen(
                                 { shareMedia(row.id) }, { onDelete(row.id) }, { renameTarget = row }, { onMoveToPrivate(row.id) },
                                 selecting = selecting, selected = row.id in selectedSet,
                                 onSelect = { toggle(row.id) },
-                                onLongSelect = { selectedIds = ArrayList(selectedIds.toSet() + row.id) }, highlighted = row.id == highlightedMedia, thumbnailVersion = thumbnailVersion(row))
+                                onLongSelect = { selectedIds = ArrayList(selectedIds.toSet() + row.id) }, highlighted = row.id == highlightedMedia, thumbnailVersion = thumbnailVersion(row),
+                            onArchive = onSimpleArchive?.let { action -> { action(listOf(row.id)) } })
                         }
                     }
             }
@@ -1081,12 +1083,57 @@ internal fun GalleryModeScreen(
     renameTarget?.let { row -> LibraryNameDialog("Переименовать", row.originalName, { renameTarget = null }) { name ->
         onRename(row.id, name); renameTarget = null
     } }
-    folderTarget?.let { id -> AlertDialog(onDismissRequest = { folderTarget = null }, title = { Text("Выбрать папку") },
-        text = { Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
-            TextButton({ mutate { onSetFolder(id, null); folderTarget = null } }) { Text("Без папки") }
-            folders.forEach { folder -> TextButton({ mutate { onSetFolder(id, folder.id); folderTarget = null } }) { Text(folder.name) } }
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        } }, confirmButton = { TextButton({ folderTarget = null }) { Text("Закрыть") } }) }
+    folderTarget?.let { id ->
+        if (browse.items.any { it.id == id } && preparedBrowse?.usable != false) {
+            GalleryFolderPickerSheet(folders, catalog[id]?.folderId, { folderTarget = null }) { folder ->
+                mutate { onSetFolder(id, folder); folderTarget = null }
+            }
+        } else LaunchedEffect(id) { folderTarget = null }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun GalleryFolderPickerSheet(folders: List<CatalogFolderEntity>, currentFolder: String?,
+    onDismiss: () -> Unit, onChoose: (String?) -> Unit) {
+    var search by remember { mutableStateOf("") }
+    com.domenota.medialoader.ui.components.NoticeSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 16.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Выбрать папку", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold)
+                IconButton(onDismiss) { Icon(Icons.Rounded.Close, "Закрыть") }
+            }
+            if (folders.size > 5) OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                singleLine = true, placeholder = { Text("Поиск папки") },
+                leadingIcon = { Icon(Icons.Rounded.Search, null) }, shape = RoundedCornerShape(12.dp))
+            Column(Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                GalleryFolderPickerRow("Без папки", null, currentFolder == null) { onChoose(null) }
+                if (folders.isNotEmpty()) HorizontalDivider(Modifier.padding(vertical = 5.dp))
+                folders.filter { it.name.contains(search.trim(), ignoreCase = true) }.forEach { folder ->
+                    GalleryFolderPickerRow(folder.name, folder.id, currentFolder == folder.id) { onChoose(folder.id) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GalleryFolderPickerRow(name: String, id: String?, selected: Boolean, onClick: () -> Unit) {
+    Surface(onClick = onClick, modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surface) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Icon(if (id == null) Icons.Rounded.FolderOff else Icons.Rounded.Folder, null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (selected) Icon(Icons.Rounded.Check, "Текущая папка", tint = MaterialTheme.colorScheme.primary)
+        }
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -1174,7 +1221,8 @@ private fun GallerySectionTitle(text: String) { Text(text, Modifier.padding(hori
 private fun GalleryMediaCell(item: DownloadEntity, favorite: Boolean, onOpen: () -> Unit, onFavorite: () -> Unit,
                              onFolder: () -> Unit, onShare: () -> Unit, onDelete: () -> Unit, onRename: () -> Unit, onPrivate: () -> Unit,
                              selecting: Boolean, selected: Boolean, onSelect: () -> Unit,
-                             onLongSelect: () -> Unit, highlighted: Boolean = false, thumbnailVersion: String? = null) {
+                             onLongSelect: () -> Unit, highlighted: Boolean = false, thumbnailVersion: String? = null,
+                             onArchive: (() -> Unit)? = null) {
     val shownName = displayFileName(item)
     val thumbnailKind = remember(item.mediaType) { item.toUi().kind }
     var menu by remember { mutableStateOf(false) }
@@ -1210,6 +1258,8 @@ private fun GalleryMediaCell(item: DownloadEntity, favorite: Boolean, onOpen: ()
         DropdownMenu(menu, { menu = false }) {
             DropdownMenuItem({ Text(if (favorite) "Убрать из избранного" else "В избранное") }, { menu = false; onFavorite() }, leadingIcon = { Icon(Icons.Rounded.FavoriteBorder, null) })
             DropdownMenuItem({ Text("Добавить в папку") }, { menu = false; onFolder() }, leadingIcon = { Icon(Icons.Rounded.FolderOpen, null) })
+            if (onArchive != null) DropdownMenuItem({ Text("В архив") }, { menu = false; onArchive() },
+                leadingIcon = { ArchiveActionIcon(null, tint = MaterialTheme.colorScheme.onSurfaceVariant) })
             DropdownMenuItem({ Text("Поделиться") }, { menu = false; onShare() }, leadingIcon = { Icon(Icons.Rounded.Share, null) })
             if (item.providerId != "device") {
                 DropdownMenuItem({ Text("Переименовать") }, { menu = false; onRename() }, leadingIcon = { Icon(com.domenota.medialoader.ui.components.MediaEditOutline, null) })

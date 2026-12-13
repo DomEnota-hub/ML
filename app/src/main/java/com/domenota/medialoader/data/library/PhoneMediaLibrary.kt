@@ -218,14 +218,18 @@ class PhoneMediaLibrary(context: Context) {
         after: PhoneStoreStamp, addresses: Set<String>, protectedPhysicalKeys: Set<String>,
         onMetrics: (PhoneScanMetrics) -> Unit = {},
         valid: suspend () -> Boolean = { storeStamp() == after }): PhoneMediaSnapshot? = withContext(Dispatchers.IO) {
+        fun miss(reason: String): PhoneMediaSnapshot? {
+            com.domenota.medialoader.core.logging.AppLog.i("Library", "Gallery delta fallback · reason=$reason")
+            return null
+        }
         if (Build.VERSION.SDK_INT < 30 || before.versions == null || before.versions != after.versions)
-            return@withContext null
-        val floor = providerGenerationFloor(before.generation, after.generation) ?: return@withContext null
+            return@withContext miss("PROVIDER_VERSION")
+        val floor = providerGenerationFloor(before.generation, after.generation) ?: return@withContext miss("GENERATION")
         val kinds = listOf(MediaType.PHOTO, MediaType.VIDEO)
         fun fullAccess() = kinds.all { accessLevel(it) == 2 }
         if (!fullAccess() || previous.items.any { row ->
                 row.savedUri?.let { previous.fingerprints[it]?.substringAfterLast('\u0000')?.toLongOrNull()?.takeIf { generation -> generation >= 0 } } == null
-            }) return@withContext null
+            }) return@withContext miss("ACCESS_OR_FINGERPRINT")
         try {
             val changed = scanSnapshotImpl(AppMode.GALLERY, previous, protectedPhysicalKeys,
                 true, null, onMetrics, changedAfter = floor)
@@ -246,7 +250,7 @@ class PhoneMediaLibrary(context: Context) {
                         com.domenota.medialoader.core.logging.LibraryWork.MEDIASTORE_QUERY)
                     val cursor = context.contentResolver.query(collection, arrayOf("_id"),
                         "_id IN (${ids.joinToString(",") { "?" }})", ids.toTypedArray(), null)
-                        ?: return@withContext null
+                        ?: return@withContext miss("QUERY_UNAVAILABLE")
                     cursor.use {
                         while (it.moveToNext()) {
                             coroutineContext.ensureActive()
@@ -263,7 +267,7 @@ class PhoneMediaLibrary(context: Context) {
                 com.domenota.medialoader.core.logging.LibraryWorkCounters.increment(
                     com.domenota.medialoader.core.logging.LibraryWork.MEDIASTORE_QUERY)
                 val cursor = context.contentResolver.query(uri, arrayOf("COUNT(_id)"), null, null, null)
-                    ?: return@withContext null
+                    ?: return@withContext miss("QUERY_UNAVAILABLE")
                 cursor.use {
                     check(it.columnCount == 1 && it.moveToFirst() && !it.isNull(0) && it.getType(0) == Cursor.FIELD_TYPE_INTEGER)
                     val total = it.getLong(0)
@@ -272,10 +276,10 @@ class PhoneMediaLibrary(context: Context) {
                 }
             }
             coroutineContext.ensureActive()
-            if (!fullAccess() || !valid()) return@withContext null
-            mergeVisualProviderDelta(previous, changed, removed, counts)
+            if (!fullAccess() || !valid()) return@withContext miss("VALIDATION_CHANGED")
+            mergeVisualProviderDelta(previous, changed, removed, counts) ?: miss("COUNTS_OR_IDENTITIES")
         } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-        catch (_: Exception) { null }
+        catch (e: Exception) { miss("QUERY_ERROR_${e.javaClass.simpleName}") }
     }
 
     /** Batch the exact typed app locators when no current per-file phone
