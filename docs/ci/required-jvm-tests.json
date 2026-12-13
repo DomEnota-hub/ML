@@ -12105,5 +12105,17 @@
   "com.domenota.medialoader.core.diagnostics.DiagnosticCoordinatorTest#selectedComponentRunsOnlyItsLocalProbesWithoutNetworkConsent": {
     "skipped": false,
     "failed": false
+  },
+  "com.domenota.medialoader.data.playback.alignment.LyricsHardTracksTest#russianLoanwordsUseExplicitReadingsWithoutExpandingLanguageScope": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.alignment.Stage13FusionTest#conflictRepairProposesSearchWindowsButDoesNotChangeRetainedIntervals": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.alignment.Stage13FusionTest#vocalBudgetPreservesMandatoryGapsAndOnlyAdmitsWholeWindows": {
+    "skipped": false,
+    "failed": false
   }
 }
