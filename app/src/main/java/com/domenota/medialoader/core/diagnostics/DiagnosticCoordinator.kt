@@ -30,6 +30,7 @@ class DiagnosticCoordinator(
                 DiagnosticComponent.PHOTO_EDITOR -> 4
                 DiagnosticComponent.FAULT_JOURNAL -> 5
                 DiagnosticComponent.DEVICE -> 6
+                else -> 7 + it.value.spec.component.ordinal
             }
         }.thenBy { it.index }
     ).map { it.value }
@@ -54,6 +55,7 @@ class DiagnosticCoordinator(
     suspend fun run(
         mode: DiagnosticMode = DiagnosticMode.LOCAL,
         networkConsent: Boolean = false,
+        components: Set<DiagnosticComponent>? = null,
         onFinding: (DiagnosticFinding) -> Unit = {},
     ): DiagnosticRun {
         require(mode == DiagnosticMode.LOCAL || networkConsent) {
@@ -63,7 +65,7 @@ class DiagnosticCoordinator(
         try {
             val started = clockMillis()
             val findings = mutableListOf<DiagnosticFinding>()
-            val selectedCodes = specificationsFor(mode).mapTo(HashSet()) { it.code }
+            val selectedCodes = specificationsFor(mode).filter{components==null||it.component in components}.mapTo(HashSet()) { it.code }
             for (probe in checks) {
                 currentCoroutineContext().ensureActive()
                 val spec = probe.spec
