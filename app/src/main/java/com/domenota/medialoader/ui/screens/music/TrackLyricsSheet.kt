@@ -64,6 +64,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -471,8 +472,10 @@ internal fun TrackLyricsSheet(
     LaunchedEffect(data,active,follow,browsing,settingsOpen) {
         if(follow && !browsing && active>=0 && !settingsOpen){
             // Scroll the current row near the middle, including after a seek or reopening.
-            val offset=-(listState.layoutInfo.viewportSize.height/2-
-                (listState.layoutInfo.visibleItemsInfo.firstOrNull{it.index==active}?.size?:0)/2).coerceAtLeast(0)
+            val height=listState.layoutInfo.viewportEndOffset-listState.layoutInfo.viewportStartOffset
+            val rowHeight=listState.layoutInfo.visibleItemsInfo.firstOrNull{it.index==active}?.size
+                ?:listState.layoutInfo.visibleItemsInfo.firstOrNull()?.size?:0
+            val offset=-((height-rowHeight)/2).coerceAtLeast(0)
             listState.animateScrollToItem(active,offset)
         }
     }
