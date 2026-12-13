@@ -141,10 +141,10 @@ class MusicPlayerControlsTest {
         val state=com.domenota.medialoader.data.playback.alignment.LyricsAlignmentCoordinator.State()
         compose.setContent { MaterialTheme {
             com.domenota.medialoader.ui.screens.music.LyricsAlignmentCard(state,false,null,null,true,
-                onStart={recomputed++},onCancel={},onPreview={opened++},prepared="Подготовлены фрагменты: 64/64")
+                onStart={recomputed++},onCancel={},onRepair={opened++},prepared="Синхронизировано: 61/62")
         } }
-        compose.onNodeWithText("Подготовлены фрагменты: 64/64").assertIsDisplayed()
-        compose.onNodeWithTag("lyrics-open-preview").performClick()
+        compose.onNodeWithText("Синхронизировано: 61/62").assertIsDisplayed()
+        compose.onNodeWithText("К строкам без интервала").performClick()
         compose.runOnIdle{assertEquals(1,opened);assertEquals(0,recomputed)}
         compose.onNodeWithText("Синхронизировать заново").performClick()
         compose.runOnIdle{assertEquals(1,opened);assertEquals(1,recomputed)}
