@@ -23,6 +23,7 @@ final class Stage13GapSearch {
         }
         // With no acoustic anchor do not pretend uniform lyric spacing is evidence.
         if(!hasAnchor)return result;
+        // Independent recovery is restricted to a second acoustic pass, not uniform timing.
         for(int i=0;i<n;){
             if(starts[i]>=0){i++;continue;}
             int first=i;
@@ -58,6 +59,24 @@ final class Stage13GapSearch {
             }
         }
         return result;
+    }
+    /** Entire-track proposals are allowed only for a short track with plausible phone density.
+     * Each proposal still requires strong acoustic evidence and ordered selection. */
+    static Plan independent(int[] phones,long duration){
+        Plan p=new Plan(phones.length);
+        if(phones.length==0||phones.length>100||duration<1000||duration>240000)return p;
+        long total=0;for(int n:phones)total+=Math.max(n,8);
+        if(total==0||duration/(double)total<25||duration/(double)total>350)return p;
+        long offset=0;
+        for(int i=0;i<phones.length;i++){
+            long a=duration*offset/total;offset+=Math.max(phones[i],8);
+            long b=duration*offset/total;
+            if(phones[i]<=0)continue;
+            long s=Math.max(0,a-3500),e=Math.min(duration,b+3500);
+            if(e-s>12000){long center=(s+e)/2;s=center-6000;e=center+6000;}
+            if(e-s>1000){p.windows[i]=new Stage13LocalAp.Window(s,e);p.estimated[i]=true;}
+        }
+        return p;
     }
     static boolean admissible(Stage13Fusion.Candidate c,int phones){
         if(c==null||phones<=0||!c.strong())return false;
