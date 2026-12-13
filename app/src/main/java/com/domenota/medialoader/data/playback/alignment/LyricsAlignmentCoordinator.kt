@@ -229,11 +229,15 @@ internal object LyricsAlignmentCoordinator {
                 }else{
                     progress("Сохранение синхронизации",null)
                     check(catalog.current()){"Доступ к медиатеке изменился"}
-                    val rows=lines.mapIndexed{i,line->
+                    val fresh=lines.mapIndexed{i,line->
                         if(aligned.onsetsMs[i]<0) LyricTimingRow(line)
                         else LyricTimingRow(line,aligned.onsetsMs[i],aligned.endsMs[i],
                             if(aligned.trusted[i])LyricTimingStatus.AI else LyricTimingStatus.DRAFT)
                     }
+                    val prior=store.readWithExperimentalAlignment(access,::current)?.timingRows
+                    checkRunning();check(current())
+                    val rows=LyricTiming.preserveAiCoverage(prior,fresh,86400000)
+                    AppLog.i("LyricsAlignment","ALIGNMENT_RETRY_COVERAGE · previous=${prior?.count{LyricTiming.hasInterval(it)}?:0} · fresh=${fresh.count{LyricTiming.hasInterval(it)}} · saved=${rows.count{LyricTiming.hasInterval(it)}}")
                     check(store.saveAiIntervals(access,r.version,original,rows,::current)){"Текст изменился или результат не сохранён"}
                     val usable=rows.count{LyricTiming.hasInterval(it)}
                     status=if(usable==rows.size)TaskStatus.COMPLETE else TaskStatus.PARTIAL
