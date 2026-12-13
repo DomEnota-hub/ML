@@ -122,6 +122,21 @@ public final class Stage13Fusion {
         return wanted;
     }
 
+    /** Skip expensive refinement of already strong, ordered lines when coverage is nearly complete.
+     * Missing or weak rows are always kept eligible. No quality threshold is relaxed. */
+    public static boolean[] prioritizeVocal(Candidate[] anchors,Candidate[] mix,Result result,boolean[] eligible){
+        boolean[] wanted=needsVocal(anchors,mix,result,eligible);
+        int n=mix.length;
+        if(result.matched()*100L<n*95L)return wanted;
+        for(int i=0;i<n;i++){
+            Candidate a=anchors[i],m=mix[i];
+            if(wanted[i]&&result.sources[i]==MIX&&m!=null&&m.strong()&&a!=null&&
+                Math.abs(a.start-m.start)<=1200&&Math.abs(a.end-m.end)<=1200)
+                wanted[i]=false;
+        }
+        return wanted;
+    }
+
     /** UVR works on its original 44.1 kHz fixed grid. Include margin for resampling/filter context.
      * Every requested window is covered, unused cores are not fed to the neural network.
      */
