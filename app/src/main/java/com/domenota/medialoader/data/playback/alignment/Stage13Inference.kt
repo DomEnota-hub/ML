@@ -8,7 +8,9 @@ import android.os.SystemClock
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
+import ai.onnxruntime.OrtException
 import com.domenota.medialoader.core.logging.AppLog
+import com.domenota.medialoader.data.editor.GigaAmModelStore
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -16,6 +18,7 @@ import java.nio.FloatBuffer
 import java.nio.LongBuffer
 import java.text.Normalizer
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import org.json.JSONObject
@@ -23,9 +26,10 @@ import org.json.JSONObject
 /** Explicit single-track, local research pipeline. All refined intervals are drafts. */
 internal object Stage13Inference {
     private val env get()=OrtEnvironment.getEnvironment()
-    private fun session(file:File):OrtSession=OrtSession.SessionOptions().use{options->
+    private fun session(file:File,optimization:OrtSession.SessionOptions.OptLevel?=null):OrtSession=OrtSession.SessionOptions().use{options->
         options.setIntraOpNumThreads(2);options.setInterOpNumThreads(1)
-        options.setCPUArenaAllocator(false);options.setMemoryPatternOptimization(false)
+        options.setCPUArenaAllocator(optimization!=null);options.setMemoryPatternOptimization(false)
+        if(optimization!=null)options.setOptimizationLevel(optimization)
         env.createSession(file.path,options)
     }
     private fun memory(context:Context,required:Long=900L*1024*1024) {
@@ -48,52 +52,117 @@ internal object Stage13Inference {
     private fun floats(result:OrtSession.Result,name:String,size:Int):FloatArray{
         val tensor=result.get(name).orElseThrow{IllegalStateException("Нет выхода модели: $name")} as OnnxTensor
         val b=tensor.floatBuffer
-        require(b.remaining()==size){"Неверная форма выхода $name"}
-        return FloatArray(size).also{b.get(it);require(it.all{v->v.isFinite()}){"Нечисловой выход модели"}}
+        require(b.remaining()==size){"Output $name: expected $size elements, got ${b.remaining()}"}
+        return FloatArray(size).also{b.get(it);require(it.all{v->v.isFinite()}){"Nonfinite output $name"}}
     }
     private fun floatTensor(a:FloatArray,vararg shape:Long)=OnnxTensor.createTensor(env,FloatBuffer.wrap(a),shape)
     private fun longTensor(a:LongArray,vararg shape:Long)=OnnxTensor.createTensor(env,LongBuffer.wrap(a),shape)
 
-    private fun g2p(root:File,words:Set<String>,known:MutableMap<String,List<String>>,check:()->Unit){
-        val missing=words.filter{known[it]==null&&known[it.replace('ё','е')]==null}
-        if(missing.isEmpty())return
-        val chars=JSONObject(File(root,"g2p_char.json").readText())
-        val phones=JSONObject(File(root,"g2p_phonemes.json").readText())
-        val reverse=phones.keys().asSequence().associateBy{phones.getInt(it)}
-        session(File(root,"g2p_encoder.onnx")).use{enc->
-            session(File(root,"g2p_decoder.onnx")).use{dec->
-                for(word in missing){
-                    check();if(word.length>80||word.any{!chars.has(it.toString())})continue
-                    val ids=(listOf(2L)+word.map{chars.getLong(it.toString())}+3L).toLongArray()
-                    longTensor(ids,1,ids.size.toLong()).use{input->
-                        enc.run(mapOf("input_ids" to input)).use{result->
-                            val encData=floats(result,"encoder_outputs",ids.size*128)
-                            var h=floats(result,"hidden",2*256);var c=floats(result,"cell",2*257)
-                            floatTensor(encData,1,ids.size.toLong(),128).use{encoded->
-                                var token=2L;val out=ArrayList<String>();var done=false;var supported=true
-                                for(step in 0 until 48){
-                                    check()
-                                    longTensor(longArrayOf(token),1,1).use{tin->
-                                        floatTensor(h,2,1,256).use{hin->
-                                            floatTensor(c,2,1,257).use{cin->
-                                                dec.run(mapOf("decoder_input" to tin,"hidden" to hin,"cell" to cin,"encoder_outputs" to encoded)).use{r->
-                                                    val logits=floats(r,"logits",49)
-                                                    var best=0;for(i in 1 until logits.size)if(logits[i]>logits[best])best=i
-                                                    token=best.toLong();h=floats(r,"hidden_out",2*256);c=floats(r,"cell_out",2*257)
-                                                }
-                                            }
-                                        }
+    /** G2P diagnostics contain only model operation names, tensor errors and aggregate counts. */
+    private class G2pTrace {
+        var stage="START"
+        var step=-1
+        fun mark(name:String,index:Int=-1){stage=name;step=index}
+        fun failed(error:Exception,mode:String,scope:String) {
+            val detail=if(error is OrtException)error.message.orEmpty()
+                .replace(Regex("""[/\\][^\s,;]+"""),"<path>").replace('\n',' ').replace('\r',' ').take(700)
+                else if(error is IllegalArgumentException && error.message.orEmpty().startsWith("Output "))error.message.orEmpty()
+                else ""
+            AppLog.w("LyricsAlignment","STAGE13_G2P_ERROR · mode=$mode · scope=$scope · stage=$stage · step=$step · type=${error.javaClass.simpleName} · detail=$detail")
+        }
+    }
+    private fun g2pWord(word:String,chars:JSONObject,reverse:Map<Int,String>,enc:OrtSession,dec:OrtSession,
+        trace:G2pTrace,check:()->Unit):List<String>?{
+        check();if(word.isEmpty()||word.length>80||word.any{!chars.has(it.toString())})return null
+        trace.mark("ENCODER_INPUT")
+        val ids=(listOf(2L)+word.map{chars.getLong(it.toString())}+3L).toLongArray()
+        longTensor(ids,1,ids.size.toLong()).use{input->
+            trace.mark("ENCODER_RUN")
+            enc.run(mapOf("input_ids" to input)).use{result->
+                trace.mark("ENCODER_OUTPUT")
+                val encData=floats(result,"encoder_outputs",ids.size*128)
+                var h=floats(result,"hidden",2*256);var c=floats(result,"cell",2*257)
+                floatTensor(encData,1,ids.size.toLong(),128).use{encoded->
+                    var token=2L;val out=ArrayList<String>()
+                    for(step in 0 until 48){
+                        check();trace.mark("DECODER_INPUT",step)
+                        longTensor(longArrayOf(token),1,1).use{tin->
+                            floatTensor(h,2,1,256).use{hin->
+                                floatTensor(c,2,1,257).use{cin->
+                                    trace.mark("DECODER_RUN",step)
+                                    dec.run(mapOf("decoder_input" to tin,"hidden" to hin,"cell" to cin,"encoder_outputs" to encoded)).use{r->
+                                        trace.mark("DECODER_OUTPUT",step)
+                                        val logits=floats(r,"logits",49)
+                                        var best=0;for(k in 1 until logits.size)if(logits[k]>logits[best])best=k
+                                        token=best.toLong();h=floats(r,"hidden_out",2*256);c=floats(r,"cell_out",2*257)
                                     }
-                                    if(token==3L){done=true;break}
-                                    if(token>3){val p=reverse[token.toInt()];if(p==null){supported=false;break};out.add(p)}
                                 }
-                                if(done&&supported&&out.isNotEmpty())known[word]=out
                             }
                         }
+                        if(token==3L)return out.takeIf{it.isNotEmpty()}
+                        if(token<=3)return null // UNK/PAD/BOS are not actual phonemes.
+                        val p=reverse[token.toInt()]?:return null
+                        out.add(p)
                     }
                 }
             }
         }
+        return null // No EOS: never use truncated or invented phonemes.
+    }
+    private fun g2p(root:File,words:Set<String>,known:MutableMap<String,List<String>>,check:()->Unit){
+        val missing=words.filter{known[it]==null&&known[it.replace('ё','е')]==null}
+        AppLog.i("LyricsAlignment","STAGE13_G2P · stage=DICTIONARY_READY · words=${words.size} · missing=${missing.size}")
+        if(missing.isEmpty()){
+            AppLog.i("LyricsAlignment","STAGE13_G2P · stage=NOT_NEEDED")
+            return
+        }
+        val trace=G2pTrace()
+        trace.mark("VOCABULARIES")
+        val chars=JSONObject(File(root,"g2p_char.json").readText())
+        val phones=JSONObject(File(root,"g2p_phonemes.json").readText())
+        val reverse=phones.keys().asSequence().associateBy{phones.getInt(it)}
+        val expected=listOf("ny","e","j","r","ax","sy","e","ty")
+        val pending=missing.toMutableSet()
+        var generated=0
+        for(mode in listOf(OrtSession.SessionOptions.OptLevel.BASIC_OPT,OrtSession.SessionOptions.OptLevel.NO_OPT)){
+            check()
+            if(pending.isEmpty())break
+            try {
+                trace.mark("ENCODER_SESSION")
+                AppLog.i("LyricsAlignment","STAGE13_G2P · stage=ENCODER_OPEN · mode=$mode")
+                session(File(root,"g2p_encoder.onnx"),mode).use{enc->
+                    trace.mark("DECODER_SESSION")
+                    AppLog.i("LyricsAlignment","STAGE13_G2P · stage=DECODER_OPEN · mode=$mode")
+                    session(File(root,"g2p_decoder.onnx"),mode).use{dec->
+                        check()
+                        require(g2pWord("нейросеть",chars,reverse,enc,dec,trace,check)==expected){"G2P reference mismatch"}
+                        AppLog.i("LyricsAlignment","STAGE13_G2P · stage=PROBE_OK · mode=$mode")
+                        var consecutive=0
+                        for(word in pending.toList()){
+                            check()
+                            try {
+                                val result=g2pWord(word,chars,reverse,enc,dec,trace,check)
+                                if(result!=null){known[word]=result;generated++}
+                                // Unsupported words are rejected, not retried as a runtime error.
+                                pending.remove(word);consecutive=0
+                            }catch(error:Exception){
+                                if(error is CancellationException||error is AlignmentMemoryUnavailable)throw error
+                                check()
+                                trace.failed(error,mode.name,"WORD")
+                                if(++consecutive>=3)break
+                            }
+                        }
+                    }
+                }
+            }catch(error:Exception){
+                if(error is CancellationException||error is AlignmentMemoryUnavailable)throw error
+                check()
+                trace.failed(error,mode.name,"SESSION_OR_PROBE")
+            }
+        }
+        val unresolved=missing.count{known[it]==null}
+        AppLog.i("LyricsAlignment","STAGE13_G2P · stage=COMPLETE · generated=$generated · unresolved=$unresolved · runtimePending=${pending.size}")
+        if(unresolved>0)AppLog.w("LyricsAlignment","STAGE13_G2P · stage=PARTIAL · unresolved=$unresolved · affectedLinesRemainUnset=true")
     }
     private fun encode(root:File,lines:List<String>,check:()->Unit):List<Encoded?> {
         val normalized=lines.map{Normalizer.normalize(it,Normalizer.Form.NFC).lowercase(Locale.ROOT)}
@@ -141,7 +210,10 @@ internal object Stage13Inference {
         val mel=FloatArray(80*1025)
         ByteBuffer.wrap(File(root,"tifa_mel.f32").readBytes()).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().get(mel)
         memory(context)
+        AppLog.i("LyricsAlignment","STAGE13_MODEL · model=TIFA · mode=$mode · stage=SESSION_OPEN")
         session(File(root,"tifa.onnx")).use{model->
+            AppLog.i("LyricsAlignment","STAGE13_MODEL · model=TIFA · mode=$mode · stage=SESSION_READY")
+            var firstRun=true
             for(i in encoded.indices){
                 check()
                 try{
@@ -164,6 +236,7 @@ internal object Stage13Inference {
                                 val sim=r.get("similarity").orElseThrow{IllegalStateException("Нет выхода TIFA")}.value as Array<FloatArray>
                                 val conf=floats(r,"confidence",ids.size)
                                 require(sim.size==frames&&sim.all{it.size==ids.size})
+                                if(firstRun){AppLog.i("LyricsAlignment","STAGE13_MODEL · model=TIFA · mode=$mode · stage=RUN_OK · frames=$frames · tokens=${ids.size}");firstRun=false}
                                 val spans=Stage13LocalAp.decode(sim,tokens.groups,check)
                                 val b=spans.indices.filter{tokens.real[it]&&spans[it][1]>spans[it][0]}
                                 if(b.isNotEmpty()){
@@ -190,7 +263,9 @@ internal object Stage13Inference {
         val source=Stage13Dsp.Resample(mix,44100)
         val count=source.size();val vocal=Stage13Dsp.Pcm(44100,1)
         memory(context)
+        AppLog.i("LyricsAlignment","STAGE13_MODEL · model=UVR · stage=SESSION_OPEN")
         session(File(root,"uvr.onnx")).use{uvr->
+            AppLog.i("LyricsAlignment","STAGE13_MODEL · model=UVR · stage=SESSION_READY")
             var pos=0
             while(pos<count){
                 check();memory(context)
@@ -198,6 +273,7 @@ internal object Stage13Inference {
                 floatTensor(data,1,4,2048,256).use{input->
                     uvr.run(mapOf("input" to input)).use{result->
                         val planes=floats(result,"output",data.size)
+                        if(pos==0)AppLog.i("LyricsAlignment","STAGE13_MODEL · model=UVR · stage=RUN_OK · elements=${planes.size}")
                         Stage13Dsp.appendVocal(planes,vocal,minOf(Stage13Dsp.CORE,count-pos),check)
                     }
                 }
@@ -207,7 +283,8 @@ internal object Stage13Inference {
         check(vocal.size()==count){"UVR изменил длительность"}
         return vocal
     }
-    suspend fun align(context:Context,uri:Uri,lines:List<String>,allowed:()->Boolean,progress:(String,Int?)->Unit):CtcLyricsAligner.Result?{
+    suspend fun align(context:Context,uri:Uri,lines:List<String>,allowed:()->Boolean,progress:(String,Int?)->Unit,
+        cachedAnchors:()->CtcLyricsAligner.Result?={null},rememberAnchors:(CtcLyricsAligner.Result)->Unit={}):CtcLyricsAligner.Result?{
         val coroutine=currentCoroutineContext()
         fun check(){coroutine.ensureActive();check(allowed()&&ExperimentalLyricsAccess.allowed(context)){"Доступ отозван"}}
         check();require(lines.size in 1..500);memory(context)
@@ -215,16 +292,28 @@ internal object Stage13Inference {
         progress("Проверка пакета UVR + TIFA",0)
         return Stage13Models(context).withVerified{root->
             check();trace.phase("MODELS_VERIFIED")
-            val anchors=GigaAmInference.align(context,uri,lines,allowed,{phase,percent->
-                progress(phase,percent?.let{it*25/100})
+            progress("Подготовка фонем",1)
+            val encoded=encode(root,lines,::check)
+            trace.phase("G2P_DONE"," · supported=${encoded.count{it!=null}} · total=${lines.size}")
+            if(encoded.none{it!=null}){
+                AppLog.w("LyricsAlignment","STAGE13_REJECT · reason=NO_SUPPORTED_PHONEMES")
+                return@withVerified null
+            }
+            check()
+            val retry=cachedAnchors()
+            val anchors=if(retry!=null && GigaAmModelStore(context).verifyInstalled()){
+                check();progress("Повторное использование анализа",25)
+                trace.phase("GIGAAM_REUSED"," · anchors=${retry.onsetsMs.count{it>=0}}")
+                retry
+            }else GigaAmInference.align(context,uri,lines,allowed,{phase,percent->
+                progress(phase,percent?.let{2+it*23/100})
             },research=true)
             if(anchors==null||anchors.onsetsMs.none{it>=0}){
                 AppLog.i("LyricsAlignment","STAGE13_REJECT · reason=NO_ACOUSTIC_ANCHOR")
                 return@withVerified null
             }
+            check();rememberAnchors(anchors)
             trace.phase("GIGAAM_DONE"," · anchors=${anchors.onsetsMs.count{it>=0}} · lines=${lines.size}")
-            progress("Подготовка фонем",25);val encoded=encode(root,lines,::check)
-            trace.phase("G2P_DONE"," · supported=${encoded.count{it!=null}}")
             progress("Декодирование стерео",26);val mix=LyricsAudioDecoder.decodeNative(context,uri,::check)
             val duration=mix.durationMs()
             // The final CTC frame can round beyond the decoder duration. Never use an invalid anchor.
