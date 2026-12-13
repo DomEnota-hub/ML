@@ -18,17 +18,30 @@ public final class Stage13Dsp {
         public int size(){return size;}
         public void add(float left,float right){
             if(size>=rate*600||!Float.isFinite(left)||!Float.isFinite(right))throw new IllegalArgumentException("PCM limit");
-            if(size%BLOCK==0){
+            if(size%BLOCK==0)blocks.add(null);
+            float[] b=blocks.get(size/BLOCK);
+            if(b==null){
                 long used=Runtime.getRuntime().totalMemory()-Runtime.getRuntime().freeMemory();
                 if(Runtime.getRuntime().maxMemory()-used<48L*1024*1024)throw new IllegalStateException("PCM heap budget");
-                blocks.add(new float[BLOCK*channels]);
+                b=new float[BLOCK*channels];blocks.set(size/BLOCK,b);
             }
-            float[] b=blocks.get(size/BLOCK);int i=size%BLOCK*channels;
+            int i=size%BLOCK*channels;
             b[i]=left;if(channels==2)b[i+1]=right;size++;
+        }
+        /** Timeline placeholder for unrequested UVR cores; no allocation for whole unused blocks. */
+        public void appendSilence(int count,Runnable check){
+            if(count<0||count>rate*600-size)throw new IllegalArgumentException("PCM limit");
+            while(count>0){
+                check.run();
+                if(size%BLOCK==0)blocks.add(null);
+                int n=Math.min(count,BLOCK-size%BLOCK);
+                size+=n;count-=n;
+            }
         }
         public float get(int i,int channel){
             if(i<0||i>=size)return 0;
-            return blocks.get(i/BLOCK)[i%BLOCK*channels+Math.min(channel,channels-1)];
+            float[] b=blocks.get(i/BLOCK);
+            return b==null?0:b[i%BLOCK*channels+Math.min(channel,channels-1)];
         }
         public long durationMs(){return Math.round(size*1000.0/rate);}
         public void clear(){blocks.clear();size=0;}
@@ -131,11 +144,21 @@ public final class Stage13Dsp {
         int frames=pcm.length/480;float[][] out=new float[frames][80];
         double[] re=new double[2048],im=new double[2048],mag=new double[1025];
         double[] window=new double[2048];for(int i=0;i<window.length;i++)window[i]=hann(i,2048);
+        // Mel triangles are sparse. Preserve nonzero multiplication and summation order.
+        int[] first=new int[80],last=new int[80];
+        for(int m=0;m<80;m++){
+            first[m]=1025;last[m]=0;
+            for(int f=0;f<1025;f++){
+                float value=mel[m*1025+f];
+                if(!Float.isFinite(value))throw new IllegalArgumentException("Nonfinite mel");
+                if(value!=0){first[m]=Math.min(first[m],f);last[m]=f+1;}
+            }
+        }
         for(int t=0;t<frames;t++){
             check.run();
             for(int i=0;i<2048;i++){re[i]=pcm[reflect(t*480+i-784,pcm.length)]*window[i];im[i]=0;}
             fft(re,im,false);for(int f=0;f<1025;f++)mag[f]=Math.hypot(re[f],im[f]);
-            for(int m=0;m<80;m++){double sum=0;for(int f=0;f<1025;f++)sum+=mel[m*1025+f]*mag[f];out[t][m]=(float)Math.log(Math.max(1e-5,sum));}
+            for(int m=0;m<80;m++){double sum=0;for(int f=first[m];f<last[m];f++)sum+=mel[m*1025+f]*mag[f];out[t][m]=(float)Math.log(Math.max(1e-5,sum));}
         }
         return out;
     }
