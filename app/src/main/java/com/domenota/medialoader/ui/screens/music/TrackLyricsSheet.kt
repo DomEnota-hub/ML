@@ -420,12 +420,12 @@ internal fun TrackLyricsSheet(
     }
     val availablePlayback=remember(lyrics,ready,timingReady,manualTiming,alignedLyrics,durationMs,experimental){
         lyrics?.takeIf{ready}?.let{base->
-            LyricTiming.playback(base,manualTiming,alignedLyrics?.takeIf{timingReady},durationMs,experimental)
+            LyricTiming.playback(base,manualTiming.takeIf{timingReady},alignedLyrics?.takeIf{timingReady},durationMs,experimental)
         }
     }
-    val playback=remember(availablePlayback,aiPreview,lyrics,manualTiming,durationMs){
+    val playback=remember(availablePlayback,aiPreview,lyrics,manualTiming,timingReady,durationMs){
         if(aiPreview)availablePlayback else lyrics?.takeIf{availablePlayback!=null}?.let{
-            LyricTiming.playback(it,manualTiming,null,durationMs,false)
+            LyricTiming.playback(it,manualTiming.takeIf{timingReady},null,durationMs,false)
         }
     }
     val data=playback?.lyrics
@@ -614,7 +614,11 @@ internal fun TrackLyricsSheet(
                             LyricsAlignmentCard(alignmentState,alignmentForTrack,alignmentNotice,
                                 com.domenota.medialoader.data.playback.alignment.LyricsAlignmentCoordinator.messageFor(alignmentState,data).takeIf{alignmentForTrack},
                                 enabled=!busy && !alignmentState.running,onStart=::startAlignment,
-                                onCancel={com.domenota.medialoader.data.playback.alignment.LyricsAlignmentCoordinator.cancel()})
+                                onCancel={com.domenota.medialoader.data.playback.alignment.LyricsAlignmentCoordinator.cancel()},
+                                onPreview=if(availablePlayback?.experimental==true)({aiPreview=true;follow=true;settingsOpen=false})else null,
+                                prepared=availablePlayback?.takeIf{it.experimental}?.lyrics?.timingRows?.let{rows->
+                                    "Подготовлены фрагменты: ${rows.count{it.startMs!=null&&it.endMs!=null}}/${rows.size}"
+                                })
                         }
                     }
                     if(!manualOpen && availablePlayback?.experimental==true) {
