@@ -2,6 +2,9 @@ package com.domenota.medialoader.data.playback.alignment;
 
 import java.text.Normalizer;
 import java.util.Locale;
+import java.util.LinkedHashSet;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -27,6 +30,7 @@ public final class LyricsPhoneticText {
     private static String token(String t){
         if(t.equals("2д")||t.equals("2d"))return "два дэ";
         if(t.equals("3д")||t.equals("3d"))return "три дэ";
+        if(t.matches("[а-яё]+[0-9]{1,4}"))return null;
         if(t.matches("[0-9]{1,4}")){
             if(t.length()>1&&t.charAt(0)=='0'){
                 StringBuilder b=new StringBuilder();
@@ -41,7 +45,7 @@ public final class LyricsPhoneticText {
     }
     public static String normalize(String line){
         if(line==null||line.length()>4096)return null;
-        String text=Normalizer.normalize(line,Normalizer.Form.NFC).toLowerCase(Locale.ROOT);
+        String text=Normalizer.normalize(line,Normalizer.Form.NFKC).toLowerCase(Locale.ROOT).replace("\u200b","").replace("\u00ad","").replace("\ufeff","");
         // Reject decimals, ratios and complex numeric spellings rather than changing their meaning.
         if(Pattern.compile("[0-9][.,:/-][0-9]").matcher(text).find())return null;
         Matcher m=TOKENS.matcher(text);
@@ -58,13 +62,31 @@ public final class LyricsPhoneticText {
         if(!separator(text,last,text.length()))return null;
         return out.length()==0?null:out.toString();
     }
+    /** Bounded explicit Russian pronunciation alternatives. Do not transliterate arbitrary foreign text. */
+    static List<String> alternatives(String line){
+        String base=normalize(line);
+        if(base==null)return java.util.Collections.emptyList();
+        LinkedHashSet<String> variants=new LinkedHashSet<>();
+        variants.add(base);
+        String other=base.replace("два дэ","ту ди").replace("три дэ","три ди");
+        variants.add(other);
+        variants.add(base.replace("два дэ","два де").replace("три дэ","три де"));
+        return new ArrayList<>(variants);
+    }
+    static String rejection(String line){
+        if(line==null||line.trim().isEmpty())return "EMPTY";
+        if(line.length()>4096)return "LENGTH";
+        if(Pattern.compile("[0-9][.,:/-][0-9]").matcher(line).find())return "COMPLEX_NUMBER";
+        if(Pattern.compile("[a-zA-Z]").matcher(line).find())return "LATIN_OR_MIXED";
+        return "UNSUPPORTED_TOKEN_OR_SYMBOL";
+    }
     private static boolean separator(String s,int a,int b){
         for(int i=a;i<b;){
             int c=s.codePointAt(i);i+=Character.charCount(c);
             int t=Character.getType(c);
             if(Character.isWhitespace(c)||Character.isSpaceChar(c)||t==Character.DASH_PUNCTUATION||
                t==Character.START_PUNCTUATION||t==Character.END_PUNCTUATION||t==Character.CONNECTOR_PUNCTUATION||
-               t==Character.OTHER_PUNCTUATION||t==Character.INITIAL_QUOTE_PUNCTUATION||t==Character.FINAL_QUOTE_PUNCTUATION)continue;
+               t==Character.OTHER_PUNCTUATION||t==Character.INITIAL_QUOTE_PUNCTUATION||t==Character.FINAL_QUOTE_PUNCTUATION||c==0x2026)continue;
             return false;
         }
         return true;
