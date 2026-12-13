@@ -136,6 +136,19 @@ class MusicPlayerControlsTest {
         compose.runOnIdle{assertEquals(1,started);assertEquals(1,cancelled)}
         compose.onNodeWithTag("lyrics-alignment-progress").assertDoesNotExist()
     }
+    @Test fun savedAlignmentHasIndependentPreviewAndRecomputeActions() {
+        var opened=0;var recomputed=0
+        val state=com.domenota.medialoader.data.playback.alignment.LyricsAlignmentCoordinator.State()
+        compose.setContent { MaterialTheme {
+            com.domenota.medialoader.ui.screens.music.LyricsAlignmentCard(state,false,null,null,true,
+                onStart={recomputed++},onCancel={},onPreview={opened++},prepared="Подготовлены фрагменты: 64/64")
+        } }
+        compose.onNodeWithText("Подготовлены фрагменты: 64/64").assertIsDisplayed()
+        compose.onNodeWithTag("lyrics-open-preview").performClick()
+        compose.runOnIdle{assertEquals(1,opened);assertEquals(0,recomputed)}
+        compose.onNodeWithText("Синхронизировать заново").performClick()
+        compose.runOnIdle{assertEquals(1,opened);assertEquals(1,recomputed)}
+    }
     @Test fun plainLyricsCanScrollToLastLineInBothPanelHeights() {
         val lines=(1..120).map { "Test line $it" }
         compose.setContent { MaterialTheme {
