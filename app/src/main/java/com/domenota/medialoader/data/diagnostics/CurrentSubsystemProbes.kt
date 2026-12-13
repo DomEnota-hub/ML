@@ -14,6 +14,7 @@ import com.domenota.medialoader.core.database.DownloadEntity
 import com.domenota.medialoader.core.diagnostics.*
 import com.domenota.medialoader.core.model.DownloadState
 import com.domenota.medialoader.core.model.MediaType
+import com.domenota.medialoader.core.logging.PerformanceLog
 import com.domenota.medialoader.data.editor.*
 import com.domenota.medialoader.data.library.*
 import com.domenota.medialoader.data.playback.*
@@ -27,9 +28,9 @@ import kotlinx.coroutines.withContext
 /** Isolated fixtures, existing model integrity checks and bounded system observations.
  * Never scan personal media, enqueue production tasks, unlock private access or start playback. */
 internal object CurrentSubsystemProbes {
-    private fun probe(code:String,component:DiagnosticComponent,timeout:Long=10_000,
+    private fun probe(code:String,component:DiagnosticComponent,timeout:Long=10_000,scope:DiagnosticScope=DiagnosticScope.LOCAL,
         action:suspend ()->DiagnosticOutcome):DiagnosticProbe=object:DiagnosticProbe {
-        override val spec=DiagnosticCheckSpec(code,component,DiagnosticImpact.OPTIONAL,timeoutMillis=timeout)
+        override val spec=DiagnosticCheckSpec(code,component,DiagnosticImpact.OPTIONAL,scope=scope,timeoutMillis=timeout)
         override suspend fun check()=withContext(Dispatchers.IO){action()}
     }
     private fun verified(ok:Boolean,description:String)=DiagnosticOutcome(
@@ -85,6 +86,12 @@ internal object CurrentSubsystemProbes {
                 if(hasAvc)DiagnosticOutcome(DiagnosticState.UNAVAILABLE,DiagnosticEvidence.OBSERVED,
                     "Система объявляет декодер H.264. Реальное воспроизведение в этой проверке не запускалось.","VIDEO_DECODER_DECLARED")
                 else verified(false,"")
+            },
+            probe("music.codec",DiagnosticComponent.MUSIC,15_000,DiagnosticScope.FULL){
+                verified(CodecDiagnosticProbe.decode(app,"audio/"),"AAC: контрольный звук декодирован в буферы. Вывод на динамик не проверялся.")
+            },
+            probe("video.codec",DiagnosticComponent.VIDEO,15_000,DiagnosticScope.FULL){
+                verified(CodecDiagnosticProbe.decode(app,"video/"),"H.264: контрольные видеокадры декодированы. Отображение на экране не проверялось.")
             },
             model("ai.gigaam",giga::installed,giga::verifyInstalled),
             model("ai.stage13",stage::installed,stage::verifyInstalled),
@@ -151,6 +158,15 @@ internal object CurrentSubsystemProbes {
                 registry.publish(TaskOwner.EXPORT,listOf(row.copy(status=TaskStatus.COMPLETE,percent=100)))
                 verified(running&&registry.tasks.value.any{it.id==row.id&&it.status==TaskStatus.COMPLETE},
                     "Изолированный диспетчер зарегистрировал и завершил контрольную задачу; реальные задания не изменялись.")
+            },
+            probe("performance.frames",DiagnosticComponent.PERFORMANCE){
+                val frames=PerformanceLog.recentFrames()
+                if(frames==null)DiagnosticOutcome.unchecked("Нет свежего десятисекундного окна наблюдения за кадрами.")
+                else if(frames.worstMs>=250||frames.slowFrames>=10)DiagnosticOutcome(DiagnosticState.WARNING,DiagnosticEvidence.OBSERVED,
+                    "В свежем окне: паузы от 50 мс: ${frames.slowFrames}, максимальная: ${frames.worstMs} мс.",
+                    "FRAME_GAPS_OBSERVED","Повторите действия в проблемном разделе и сохраните технический журнал.")
+                else DiagnosticOutcome(DiagnosticState.OK,DiagnosticEvidence.VERIFIED,
+                    "В свежем окне не обнаружено значительного количества длинных пауз. Это не тест всей галереи.","FRAME_WINDOW_OK")
             },
             probe("performance.memory",DiagnosticComponent.PERFORMANCE){
                 val manager=app.getSystemService(ActivityManager::class.java)
