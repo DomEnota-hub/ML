@@ -6614,6 +6614,14 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.data.playback.LyricTimingTest#conflictingRetryCannotReplaceConfirmedAiOrReduceCoverage": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.LyricTimingTest#inferiorRetryPreservesExistingCoverageAndFillsCompatibleMissingRows": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.data.playback.LyricTimingTest#missingIntervalNavigationKeepsOriginalOccurrencesAndPreviousEnd": {
     "skipped": false,
     "failed": false
@@ -7043,6 +7051,42 @@
     "failed": false
   },
   "com.domenota.medialoader.data.playback.WaveformWorkPolicyTest#librarySweepRunsWithoutDozeAndStillRequiresHealthyBattery": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.alignment.LyricsHardTracksTest#russianDigitsAndMixedDimensionalAbbreviationsNormalizeOnlyForAnalysis": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.alignment.LyricsHardTracksTest#unsupportedLineDoesNotDestroySupportedNeighbors": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.alignment.LyricsHardTracksTest#digitLineGetsAcousticTimingWithoutChangingOriginal": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.alignment.LyricsHardTracksTest#recoveryToleratesAnInternalAcousticSubstitution": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.alignment.LyricsHardTracksTest#repeatedLinesUseDistinctStableOccurrences": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.alignment.LyricsHardTracksTest#ambiguousSingleOccurrenceIsNotAssignedToTwoRepeatedRows": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.alignment.LyricsHardTracksTest#unrelatedAudioIsNotFabricated": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.alignment.LyricsHardTracksTest#wideGapUsesBoundedSearchNotSavedIntervals": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.alignment.LyricsHardTracksTest#noAnchorsDoNotCreateUniformTimingAndWeakGapCandidatesAreRejected": {
     "skipped": false,
     "failed": false
   },
