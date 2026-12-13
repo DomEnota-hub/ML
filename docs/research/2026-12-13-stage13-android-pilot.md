@@ -70,3 +70,5 @@ Current state: SOURCE_RESTORED / LOCAL_AP_CORE_PORTED / TIFA_EXPORT_PENDING / NO
 - Retry preserves previous coverage or fills compatible missing rows, protects confirmed AI intervals, leaves manual overlays untouched. Coverage is not a calibrated measure of acoustic correctness.
 - CI116 build-only failed at TrackLyricsSheet.kt:696 from a missing concatenation operator in colon formatting. Fixed on this branch. Baseline working branch left at 8cb52aaa; no merge until validation.
 - Added nine hard-track tests and two retry-preservation tests. Request 77 selected checks, lint and ARM64 build. No new models or full test suite. Re-run the same difficult composition and previously successful songs on device; log normalized/unsupported indices, recovery count, eligible/search windows, UVR cores, source counts, runtime and audible timing.
+
+- CI117: all three JVM shards stopped before test execution at LocalTrackLyricsTest.kt:320 (suspend presence called outside coroutine). Test now uses runBlocking, matching existing fixture style. Production code unchanged. Retry only the 77 selected JVM checks.
