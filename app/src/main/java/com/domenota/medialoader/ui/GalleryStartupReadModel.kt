@@ -282,7 +282,8 @@ internal fun galleryStartupPublicPayload(inventory:GalleryBrowseInventory,refs:L
 internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boolean,model:LibraryViewModel,
     privacy:Set<String>?,visibility:FolderVisibilityLibraryGuard?,history:CollectionHistorySnapshot?,
     folders:List<CatalogFolderEntity>,archive:List<SimpleArchiveRecord>?,epoch:Long,pictures:PhoneLibraryState,
-    inventory:GalleryBrowseInventory,complete:Boolean,appComplete:Boolean,refs:List<LibraryMediaRef>):GalleryStartupDisplay? {
+    inventory:GalleryBrowseInventory,complete:Boolean,appComplete:Boolean,refs:List<LibraryMediaRef>,
+    allowRead:Boolean=true):GalleryStartupDisplay? {
     val context=LocalContext.current.applicationContext
     val cache=remember(context){GalleryStartupCatalog(context)}
     val generation by DuplicatePrivacyGuard.changes.collectAsStateWithLifecycle()
@@ -329,9 +330,9 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
     var lastCommitted by remember(cache,source,basis){mutableStateOf<Pair<GalleryStartupProof,GalleryBrowseInventory>?>(null)}
     // A provider revision retries a missed early read, but does not discard an
     // admitted frame or repeat the snapshot query on a routine refresh.
-    LaunchedEffect(basis,source,foreground,complete) {
+    LaunchedEffect(basis,source,foreground,complete,allowRead) {
         val expected=basis?:return@LaunchedEffect
-        if(!foreground||complete)return@LaunchedEffect
+        if(!foreground||complete||!allowRead)return@LaunchedEffect
         // Sequential revision observation: a provider notification retries a
         // miss, but cannot cancel a valid in-flight first-screen SQL read.
         snapshotFlow { latestRevision }.collect {

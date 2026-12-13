@@ -1054,7 +1054,7 @@ fun MediaLoaderApp(
     val galleryRead = rememberGalleryReadModel(
         gallerySource, appMode, currentRoute, phoneGallery,
         visibleLibraryValidationPending(AppMode.GALLERY, visualCatalog, phoneGallery, PhoneLibraryState()),
-        galleryAlbumCatalogComplete(visualCatalog, phoneGallery, gallerySource == LibrarySource.PHONE, true, true),
+        galleryAlbumCatalogComplete(visualCatalog, phoneGallery, gallerySource == LibrarySource.PHONE, true, true) && visualState.displayCurrent,
         galleryAccessEpoch, libraryPrivateKeys, visualGuard,
         visualAccess, visibilityGuard, visibilityFolders,
         galleryItems, visualDisplay.refs, visualDisplay.deviceAlbums, visualFolderRefs,

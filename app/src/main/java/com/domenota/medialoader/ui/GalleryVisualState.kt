@@ -16,6 +16,7 @@ import com.domenota.medialoader.core.model.MediaType
 internal data class GalleryVisualState(
     val refs: List<LibraryMediaRef>, val display: GalleryDisplayInventory,
     val access: FolderVisibilityLibraryGuard?, val guard: Set<String>?, val scoped: List<LibraryMediaRef>,
+    val displayCurrent: Boolean,
 )
 
 @Composable
@@ -35,20 +36,29 @@ internal fun rememberGalleryVisualState(queries: VisualCatalogQueries, visibilit
     }
     val usePreparedDisplay = guardedVisualRefs != null && simpleArchiveLoaded && archivedRecords.isEmpty() &&
         visualCatalog.visibility == visibilityGuard && guardedVisualRefs === visualCatalog.refs
-    var filteredDisplay by remember(visualPublicRefs, visibilityGuard, guardedVisualRefs, simpleArchiveLoaded) {
-        mutableStateOf<GalleryDisplayInventory?>(null)
+    val storageGranted = FolderVisibilityStorageAccess.granted()
+    val eligible = guardedVisualRefs != null && simpleArchiveLoaded && visibilityGuard != null &&
+        libraryPrivateKeys != null && visualCatalog.galleryAccessEpoch == phoneGallery.accessEpoch &&
+        !(phoneGallery.requiresValidation && visualCatalog.galleryRevision != phoneGallery.revision)
+    val external = visibilityGuard?.external.orEmpty()
+    val projected = com.domenota.medialoader.ui.components.backgroundLibraryProjection(
+        GalleryDisplayInventory.EMPTY, libraryPrivateKeys.takeIf { eligible },
+        visualPublicRefs, external, usePreparedDisplay,
+        accessGuard = visibilityGuard.takeIf { eligible },
+        retentionGuard = Triple(libraryPrivateKeys, phoneGallery.accessEpoch, storageGranted).takeIf { eligible },
+        reuseExactInput = true,
+        revalidateRetained = { previous -> previous.retainCurrent(visualPublicRefs, external) },
+        equivalentContent = { old, next -> old.refs == next.refs && old.appItems == next.appItems &&
+            old.deviceAlbums == next.deviceAlbums },
+        kind = com.domenota.medialoader.core.logging.LibraryProjectionKind.OTHER
+    ) {
+        if (usePreparedDisplay) queries.display else GalleryDisplayInventory.build(visualPublicRefs, external)
     }
-    LaunchedEffect(visualPublicRefs, visibilityGuard, guardedVisualRefs, simpleArchiveLoaded, usePreparedDisplay) {
-        if (!usePreparedDisplay && guardedVisualRefs != null && simpleArchiveLoaded) {
-            filteredDisplay = withContext(Dispatchers.Default) {
-                GalleryDisplayInventory.build(visualPublicRefs, visibilityGuard?.external.orEmpty())
-            }
-        }
-    }
-    val visualDisplay = if (usePreparedDisplay) queries.display else filteredDisplay ?: GalleryDisplayInventory.EMPTY
-    val visualAccess = visibilityGuard.takeIf {
-        guardedVisualRefs != null && simpleArchiveLoaded && (usePreparedDisplay || filteredDisplay != null)
-    }
+    // A routine refresh may keep the removal-only display while preparing the
+    // new data. A real authorization change still clears it synchronously.
+    val displayCurrent = eligible && (usePreparedDisplay || projected.ready)
+    val visualDisplay = if (eligible && usePreparedDisplay) queries.display else projected.value
+    val visualAccess = visibilityGuard.takeIf { eligible && (usePreparedDisplay || projected.usable) }
     val visualGuard = remember(libraryPrivateKeys, visualAccess, archivedRecords, guardedVisualRefs) {
         libraryPrivateKeys?.takeIf { visualAccess != null }?.let { privacy ->
             buildSet {
@@ -66,7 +76,7 @@ internal fun rememberGalleryVisualState(queries: VisualCatalogQueries, visibilit
         visualCatalog.privacyKeys == libraryPrivateKeys && visualCatalog.galleryAccessEpoch == phoneGallery.accessEpoch &&
         FolderVisibilityStorageAccess.granted())
         visualCatalog.hiddenRefs else emptyList()
-    return GalleryVisualState(visualPublicRefs, visualDisplay, visualAccess, visualGuard, visualFolderRefs)
+    return GalleryVisualState(visualPublicRefs, visualDisplay, visualAccess, visualGuard, visualFolderRefs, displayCurrent)
 }
 
 @Composable

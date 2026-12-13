@@ -42,7 +42,16 @@ internal class GalleryDisplayInventory private constructor(
     val items: List<DownloadEntity>,
     val appItems: List<DownloadEntity>,
     val deviceAlbums: Map<String, DeviceAlbum>,
+    private val external: List<ExternalMediaEntry> = emptyList(),
 ) {
+    /** Only remove from the already admitted display. A new or changed ref
+     * is admitted by the next complete worker publication, never this bridge. */
+    fun retainCurrent(current: List<LibraryMediaRef>, external: List<ExternalMediaEntry>): GalleryDisplayInventory {
+        val byKey = current.associateBy { it.key }
+        val kept = refs.filter { byKey[it.key] == it }
+        return if (kept.size == refs.size && this.external == external) this
+            else build(kept, external)
+    }
     companion object {
         val EMPTY = GalleryDisplayInventory(emptyList(), emptyList(), emptyList(), emptyMap())
         fun build(refs: List<LibraryMediaRef>, external: List<ExternalMediaEntry>): GalleryDisplayInventory {
@@ -57,7 +66,7 @@ internal class GalleryDisplayInventory private constructor(
                     put(ref.key, DeviceAlbum(it, ref.deviceAlbumName ?: "Без альбома"))
                 } }
             }
-            return GalleryDisplayInventory(visual, items, appDisplayItems(visual, external), albums)
+            return GalleryDisplayInventory(visual, items, appDisplayItems(visual, external), albums, external)
         }
     }
 }
