@@ -156,6 +156,64 @@ public final class Stage13Fusion {
         return out;
     }
 
+    /** A conflict retry searches two adjacent windows again, never crops or invents a timing.
+     * Return proposals only for a missing row that overlaps a retained acoustic neighbour. */
+    static Stage13LocalAp.Window[] conflictWindows(int missing,int neighbour,Candidate[] mix,
+            Result result,Stage13LocalAp.Window[] original){
+        int n=mix.length;
+        if(missing<0||neighbour<0||missing>=n||neighbour>=n||Math.abs(missing-neighbour)!=1||
+            result.sources[missing]!=NONE||result.sources[neighbour]==NONE)return null;
+        int left=Math.min(missing,neighbour),right=left+1;
+        Candidate a=mix[left],b=mix[right];
+        if(a==null||b==null||!a.strong()||!b.strong()||compatible(a,b)||
+            a.start>b.end||b.start>=a.end||original[left]==null||original[right]==null)return null;
+        long lo=Math.max(a.start,b.start),hi=Math.min(a.end,b.end);
+        if(hi-lo<=200)return null;
+        long cut=lo+(hi-lo)/2;
+        long s1=Math.max(original[left].startMs,a.start-400),e1=Math.min(original[left].endMs,cut+100);
+        long s2=Math.max(original[right].startMs,cut-100),e2=Math.min(original[right].endMs,b.end+400);
+        if(e1-s1<=1000||e2-s2<=1000)return null;
+        Stage13LocalAp.Window[] w=new Stage13LocalAp.Window[n];
+        w[left]=new Stage13LocalAp.Window(s1,e1);
+        w[right]=new Stage13LocalAp.Window(s2,e2);
+        return w;
+    }
+
+    /** At high coverage, mandatory gaps and their conflicting neighbours are never budgeted away.
+     * Optional refinement spends at most a third of the original core grid in additional cores.
+     * Admit entire windows, not partial windows with silent gaps. */
+    static boolean[] budgetVocal(Stage13LocalAp.Window[] windows,boolean[] wanted,Candidate[] mix,
+            Result result,int samples){
+        if(result.matched()*100L<result.sources.length*95L)return wanted.clone();
+        int n=wanted.length;
+        boolean[] chosen=new boolean[n];
+        for(int i=0;i<n;i++)if(wanted[i]&&windows[i]!=null&&result.sources[i]==NONE){
+            chosen[i]=true;
+            for(int j=Math.max(0,i-1);j<=Math.min(n-1,i+1);j++){
+                if(j==i||windows[j]==null||mix[i]==null||mix[j]==null)continue;
+                Candidate a=mix[Math.min(i,j)],b=mix[Math.max(i,j)];
+                if(!compatible(a,b))chosen[j]=true;
+            }
+        }
+        boolean[] mandatory=vocalCores(windows,chosen,samples);
+        int required=0;for(boolean c:mandatory)if(c)required++;
+        int limit=Math.min(mandatory.length,required+Math.max(1,mandatory.length/3));
+        ArrayList<Integer> optional=new ArrayList<>();
+        for(int i=0;i<n;i++)if(wanted[i]&&!chosen[i]&&windows[i]!=null)optional.add(i);
+        // Prefer absent/weak original evidence rather than already strong selected candidates.
+        optional.sort((i,j)->{
+            Candidate a=mix[i],b=mix[j];
+            double x=a==null?-1:a.coverage+a.agreement,y=b==null?-1:b.coverage+b.agreement;
+            int order=Double.compare(x,y);return order!=0?order:Integer.compare(i,j);
+        });
+        for(int i:optional){
+            chosen[i]=true;int cost=0;
+            for(boolean c:vocalCores(windows,chosen,samples))if(c)cost++;
+            if(cost>limit)chosen[i]=false;
+        }
+        return chosen;
+    }
+
     /** UVR works on its original 44.1 kHz fixed grid. Include margin for resampling/filter context.
      * Every requested window is covered, unused cores are not fed to the neural network.
      */
