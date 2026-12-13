@@ -7062,6 +7062,50 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.data.playback.alignment.Stage13FusionTest#doubleTrimPreservesMiddleRow": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.alignment.Stage13FusionTest#duplicateOccurrenceIsNotAssignedTwice": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.alignment.Stage13FusionTest#fusionChecksCancellation": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.alignment.Stage13FusionTest#invalidEvidenceAndDurationAreRejected": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.alignment.Stage13FusionTest#largeOverlapUsesAlternateModelRatherThanDiscardingBoth": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.alignment.Stage13FusionTest#missingEvidenceStaysMissing": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.alignment.Stage13FusionTest#qualifiedAnchorRemainsDraftFallback": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.alignment.Stage13FusionTest#smallOverlapKeepsBothAcousticLines": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.alignment.Stage13FusionTest#sparsePcmPreservesClockAcrossBlockBoundaries": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.alignment.Stage13FusionTest#strongMixDoesNotRequireVocalPass": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.alignment.Stage13FusionTest#vocalCorePlanIncludesBoundaryAndSkipsUnusedAreas": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.data.playback.alignment.Stage13LocalApTest#apPreservesWordGroupsAndRealMask": {
     "skipped": false,
     "failed": false
