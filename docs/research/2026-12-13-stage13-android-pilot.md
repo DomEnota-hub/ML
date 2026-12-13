@@ -72,3 +72,12 @@ Current state: SOURCE_RESTORED / LOCAL_AP_CORE_PORTED / TIFA_EXPORT_PENDING / NO
 - Added nine hard-track tests and two retry-preservation tests. Request 77 selected checks, lint and ARM64 build. No new models or full test suite. Re-run the same difficult composition and previously successful songs on device; log normalized/unsupported indices, recovery count, eligible/search windows, UVR cores, source counts, runtime and audible timing.
 
 - CI117: all three JVM shards stopped before test execution at LocalTrackLyricsTest.kt:320 (suspend presence called outside coroutine). Test now uses runBlocking, matching existing fixture style. Production code unchanged. Retry only the 77 selected JVM checks.
+
+
+## Follow-up after CI117 device acceptance
+
+- Retain `research/lyrics-ci117-accepted-checkpoint` at `cf296686f39c36600b3e57961d8fcdfc2bc65092`. CI117 Antigeroy: 70/73, 242565 ms; vocal separation 17/25 cores, 125643 ms, no net increase after fusion. Do not equate coverage with verified acoustic accuracy.
+- Russian normalization: NFKC, explicit dimensional abbreviations, contextual mixed-script lookalikes, alternate pronunciations and indexed rejection reasons. Independent bounded acoustic search only when anchors are absent; strict evidence required. Reduce optional vocal refinement for already strongly supported rows, keeping full windows for missing rows. No new models or language expansion.
+- Diagnostics: current subsystem groups, local/network/full and selected runs, isolated functional fixtures, model integrity checks, synthetic AAC/AVC decode in full mode, recent frame observations, safe reports. Missing or unverified capabilities must not be reported as confirmed success. Codec probes do not prove complete playback or rendering; model integrity does not prove inference. Selected runs leave other checks unchecked.
+- Recents: admit ordinary diagnostics and explicitly public editor routes; retain fail-closed private/unknown routes, sensitive overlays and rendered-frame gate. Add policy reason logs without media content. Xiaomi task snapshot behavior requires device confirmation; the precise cause of the reported gray card is not established.
+- Validate 127 targeted JVM cases, lint and build together before merging or releasing. Main working branch unchanged until validation.
