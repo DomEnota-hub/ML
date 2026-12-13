@@ -29,28 +29,49 @@ public final class LyricsPhoneticText {
     }
     // A small explicit lexicon of Russian readings, not an English recognizer.
     // Unknown Latin words still fail normalization instead of being silently omitted.
-    private static final java.util.Map<String,String> LOANWORDS=java.util.Map.ofEntries(
-        java.util.Map.entry("flex","флекс"),java.util.Map.entry("crash","краш"),
-        java.util.Map.entry("crush","краш"),java.util.Map.entry("rap","рэп"),
-        java.util.Map.entry("trap","трэп"),java.util.Map.entry("drill","дрилл"),
-        java.util.Map.entry("swag","свэг"),java.util.Map.entry("hype","хайп"),
-        java.util.Map.entry("flow","флоу"),java.util.Map.entry("beat","бит"),
-        java.util.Map.entry("bass","бас"),java.util.Map.entry("baby","бейби"),
-        java.util.Map.entry("boy","бой"),java.util.Map.entry("girl","гёрл"),
-        java.util.Map.entry("bro","бро"),java.util.Map.entry("cash","кэш"),
-        java.util.Map.entry("money","мани"),java.util.Map.entry("gang","гэнг"),
-        java.util.Map.entry("life","лайф"),java.util.Map.entry("like","лайк"),
-        java.util.Map.entry("love","лав"),java.util.Map.entry("wow","вау"),
-        java.util.Map.entry("ok","окей"),java.util.Map.entry("okay","окей"),
-        java.util.Map.entry("vip","вип"),java.util.Map.entry("dj","диджей"),
-        java.util.Map.entry("ai","эй ай"),java.util.Map.entry("hd","эйч ди"),
-        java.util.Map.entry("tv","ти ви"),java.util.Map.entry("usa","ю эс эй"),
-        java.util.Map.entry("usb","ю эс би"),java.util.Map.entry("wi","вай"),
-        java.util.Map.entry("fi","фай"),java.util.Map.entry("sorry","сорри"),
-        java.util.Map.entry("hello","хеллоу"),java.util.Map.entry("bye","бай")
-    );
+    private static String loanword(String t){
+        switch(t){
+            case "flex": return "флекс";
+            case "crash": return "краш";
+            case "crush": return "краш";
+            case "rap": return "рэп";
+            case "trap": return "трэп";
+            case "drill": return "дрилл";
+            case "swag": return "свэг";
+            case "hype": return "хайп";
+            case "flow": return "флоу";
+            case "beat": return "бит";
+            case "bass": return "бас";
+            case "baby": return "бейби";
+            case "boy": return "бой";
+            case "girl": return "гёрл";
+            case "bro": return "бро";
+            case "cash": return "кэш";
+            case "money": return "мани";
+            case "gang": return "гэнг";
+            case "life": return "лайф";
+            case "like": return "лайк";
+            case "love": return "лав";
+            case "wow": return "вау";
+            case "ok": return "окей";
+            case "okay": return "окей";
+            case "vip": return "вип";
+            case "dj": return "диджей";
+            case "ai": return "эй ай";
+            case "hd": return "эйч ди";
+            case "tv": return "ти ви";
+            case "usa": return "ю эс эй";
+            case "usb": return "ю эс би";
+            case "wi": return "вай";
+            case "fi": return "фай";
+            case "sorry": return "сорри";
+            case "hello": return "хеллоу";
+            case "bye": return "бай";
+            default: return null;
+        }
+    }
     private static String token(String t){
-        String loan=LOANWORDS.get(t);
+        String loan=loanword(t);
         if(loan!=null)return loan;
         if(t.equals("2д")||t.equals("2d"))return "два дэ";
         if(t.equals("3д")||t.equals("3d"))return "три дэ";
