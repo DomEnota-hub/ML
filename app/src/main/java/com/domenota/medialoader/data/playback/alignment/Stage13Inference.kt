@@ -46,9 +46,6 @@ internal object Stage13Inference {
         }
     }
     private data class Encoded(val ids:IntArray,val groups:IntArray)
-    private data class Rows(val start:LongArray,val end:LongArray){
-        fun count()=start.count{it>=0}
-    }
     private fun floats(result:OrtSession.Result,name:String,size:Int):FloatArray{
         val tensor=result.get(name).orElseThrow{IllegalStateException("Нет выхода модели: $name")} as OnnxTensor
         val b=tensor.floatBuffer
@@ -80,9 +77,13 @@ internal object Stage13Inference {
             trace.mark("ENCODER_RUN")
             enc.run(mapOf("input_ids" to input)).use{result->
                 trace.mark("ENCODER_OUTPUT")
-                val encData=floats(result,"encoder_outputs",ids.size*128)
+                // The pinned encoder strips BOS/EOS: confirmed actual output [1, word.length, 128].
+                val positions=word.length
+                val output=result.get("encoder_outputs").orElseThrow{IllegalStateException("Нет выхода энкодера")} as OnnxTensor
+                require(output.info.shape.contentEquals(longArrayOf(1,positions.toLong(),128))){"G2P encoder shape mismatch"}
+                val encData=floats(result,"encoder_outputs",positions*128)
                 var h=floats(result,"hidden",2*256);var c=floats(result,"cell",2*257)
-                floatTensor(encData,1,ids.size.toLong(),128).use{encoded->
+                floatTensor(encData,1,positions.toLong(),128).use{encoded->
                     var token=2L;val out=ArrayList<String>()
                     for(step in 0 until 48){
                         check();trace.mark("DECODER_INPUT",step)
@@ -204,8 +205,9 @@ internal object Stage13Inference {
         }
     }
     private fun refine(context:Context,root:File,audio:Stage13Dsp.Pcm,encoded:List<Encoded?>,anchors:CtcLyricsAligner.Result,
-        duration:Long,mode:String,check:()->Unit,progress:(Int)->Unit):Rows {
-        val start=LongArray(encoded.size){-1};val end=LongArray(encoded.size){-1}
+        duration:Long,mode:String,windows:Array<Stage13LocalAp.Window?>,wanted:BooleanArray,
+        check:()->Unit,progress:(Int)->Unit):Array<Stage13Fusion.Candidate?> {
+        val rows=arrayOfNulls<Stage13Fusion.Candidate>(encoded.size)
         val resample=Stage13Dsp.Resample(audio,48000)
         val mel=FloatArray(80*1025)
         ByteBuffer.wrap(File(root,"tifa_mel.f32").readBytes()).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().get(mel)
@@ -217,8 +219,9 @@ internal object Stage13Inference {
             for(i in encoded.indices){
                 check()
                 try{
+                    if(!wanted[i])continue
                     val text=encoded[i]?:continue
-                    val w=Stage13LocalAp.window(anchors.onsetsMs,anchors.endsMs,i,duration)?:continue
+                    val w=windows[i]?:continue
                     val from=(w.startMs*48).toInt().coerceIn(0,resample.size())
                     val to=(w.endMs*48).toInt().coerceIn(from,resample.size())
                     if(to-from<=48000)continue
@@ -239,41 +242,52 @@ internal object Stage13Inference {
                                 if(firstRun){AppLog.i("LyricsAlignment","STAGE13_MODEL · model=TIFA · mode=$mode · stage=RUN_OK · frames=$frames · tokens=${ids.size}");firstRun=false}
                                 val spans=Stage13LocalAp.decode(sim,tokens.groups,check)
                                 val b=spans.indices.filter{tokens.real[it]&&spans[it][1]>spans[it][0]}
+                                val agreement=conf.average()
                                 if(b.isNotEmpty()){
                                     val s=w.startMs+spans[b.first()][0]*10L
                                     val e=w.startMs+spans[b.last()][1]*10L
-                                    if(s>=0&&e>s&&e<=duration&&e<=w.endMs){start[i]=s;end[i]=e}
+                                    val edges=b.first()==tokens.real.indexOfFirst{it}&&b.last()==tokens.real.indexOfLast{it}
+                                    if(s>=0&&e>s&&e<=duration&&e<=w.endMs)rows[i]=Stage13Fusion.Candidate(
+                                        s,e,if(mode=="MIX")Stage13Fusion.MIX else Stage13Fusion.VOCAL,
+                                        b.size.toDouble()/text.ids.size,agreement,edges)
                                 }
-                                AppLog.i("LyricsAlignment","STAGE13_LINE · mode=$mode · index=$i · startMs=${start[i]} · endMs=${end[i]} · phones=${text.ids.size} · emitted=${b.size} · agreement=${conf.average()} · anchor=${anchors.onsetsMs[i]>=0}")
+                                AppLog.i("LyricsAlignment","STAGE13_LINE · mode=$mode · index=$i · startMs=${rows[i]?.start?:-1} · endMs=${rows[i]?.end?:-1} · phones=${text.ids.size} · emitted=${b.size} · agreement=$agreement · edges=${rows[i]?.edges?:false} · anchor=${anchors.onsetsMs[i]>=0}")
                             }
                         }
                     }
+                }catch(error:OrtException){
+                    check();AppLog.w("LyricsAlignment","STAGE13_LINE_ERROR · mode=$mode · index=$i · type=${error.javaClass.simpleName}")
+                }catch(error:IllegalArgumentException){
+                    check();AppLog.w("LyricsAlignment","STAGE13_LINE_ERROR · mode=$mode · index=$i · type=${error.javaClass.simpleName}")
                 }finally{progress(i+1)}
             }
         }
-        // Uncertain local windows may overlap. Do not silently clamp or choose one occurrence.
-        val conflict=BooleanArray(start.size)
-        for(i in start.indices)if(start[i]>=0)for(j in i+1 until start.size)if(start[j]>=0&&end[i]>start[j]){
-            conflict[i]=true;conflict[j]=true
-        }
-        for(i in start.indices)if(conflict[i]){start[i]=-1;end[i]=-1}
-        return Rows(start,end)
+        return rows
     }
-    private fun separate(context:Context,root:File,mix:Stage13Dsp.Pcm,check:()->Unit,progress:(Int)->Unit):Stage13Dsp.Pcm{
+    private fun separate(context:Context,root:File,mix:Stage13Dsp.Pcm,cores:BooleanArray,check:()->Unit,progress:(Int)->Unit):Stage13Dsp.Pcm{
         val source=Stage13Dsp.Resample(mix,44100)
         val count=source.size();val vocal=Stage13Dsp.Pcm(44100,1)
+        require(cores.size==(count+Stage13Dsp.CORE-1)/Stage13Dsp.CORE)
+        var ran=false
         memory(context)
         AppLog.i("LyricsAlignment","STAGE13_MODEL · model=UVR · stage=SESSION_OPEN")
         session(File(root,"uvr.onnx")).use{uvr->
             AppLog.i("LyricsAlignment","STAGE13_MODEL · model=UVR · stage=SESSION_READY")
             var pos=0
             while(pos<count){
-                check();memory(context)
+                check()
+                val length=minOf(Stage13Dsp.CORE,count-pos)
+                if(!cores[pos/Stage13Dsp.CORE]){
+                    // Sparse zero blocks are never read by a selected TIFA window.
+                    vocal.appendSilence(length,check)
+                    pos+=length;progress((pos*100L/count).toInt());continue
+                }
+                memory(context)
                 val data=Stage13Dsp.uvrInput(source,pos,check)
                 floatTensor(data,1,4,2048,256).use{input->
                     uvr.run(mapOf("input" to input)).use{result->
                         val planes=floats(result,"output",data.size)
-                        if(pos==0)AppLog.i("LyricsAlignment","STAGE13_MODEL · model=UVR · stage=RUN_OK · elements=${planes.size}")
+                        if(!ran){AppLog.i("LyricsAlignment","STAGE13_MODEL · model=UVR · stage=RUN_OK · elements=${planes.size}");ran=true}
                         Stage13Dsp.appendVocal(planes,vocal,minOf(Stage13Dsp.CORE,count-pos),check)
                     }
                 }
@@ -300,6 +314,7 @@ internal object Stage13Inference {
                 return@withVerified null
             }
             check()
+            var decoded:Stage13Dsp.Pcm?=null
             val retry=cachedAnchors()
             val anchors=if(retry!=null && GigaAmModelStore(context).verifyInstalled()){
                 check();progress("Повторное использование анализа",25)
@@ -307,39 +322,75 @@ internal object Stage13Inference {
                 retry
             }else GigaAmInference.align(context,uri,lines,allowed,{phase,percent->
                 progress(phase,percent?.let{2+it*23/100})
-            },research=true)
+            },research=true,decodeAudio={
+                val both=LyricsAudioDecoder.decodeBoth(context,uri,::check)
+                decoded=both.native
+                both.mono
+            })
             if(anchors==null||anchors.onsetsMs.none{it>=0}){
+                decoded?.clear()
                 AppLog.i("LyricsAlignment","STAGE13_REJECT · reason=NO_ACOUSTIC_ANCHOR")
                 return@withVerified null
             }
             check();rememberAnchors(anchors)
             trace.phase("GIGAAM_DONE"," · anchors=${anchors.onsetsMs.count{it>=0}} · lines=${lines.size}")
-            progress("Декодирование стерео",26);val mix=LyricsAudioDecoder.decodeNative(context,uri,::check)
+            progress("Декодирование стерео",26)
+            val reusedPcm=decoded!=null
+            val mix=decoded?:LyricsAudioDecoder.decodeNative(context,uri,::check)
+            decoded=null
             val duration=mix.durationMs()
             // The final CTC frame can round beyond the decoder duration. Never use an invalid anchor.
             for(i in anchors.onsetsMs.indices)if(anchors.onsetsMs[i]>=duration||anchors.endsMs[i]>duration){
                 anchors.onsetsMs[i]=-1;anchors.endsMs[i]=-1
             }
-            if(anchors.onsetsMs.none{it>=0})return@withVerified null
-            trace.phase("STEREO_READY"," · durationMs=$duration · rate=${mix.rate}")
-            progress("TIFA · исходное аудио",27)
-            val a=refine(context,root,mix,encoded,anchors,duration,"MIX",::check){n->
-                progress("TIFA · исходное аудио",27+n*23/lines.size)
+            if(anchors.onsetsMs.none{it>=0}){mix.clear();return@withVerified null}
+            trace.phase("STEREO_READY"," · durationMs=$duration · rate=${mix.rate} · sharedDecode=$reusedPcm")
+            val base=Array<Stage13Fusion.Candidate?>(lines.size){i->
+                if(anchors.onsetsMs[i]>=0&&anchors.endsMs[i]>anchors.onsetsMs[i])
+                    Stage13Fusion.Candidate(anchors.onsetsMs[i],anchors.endsMs[i],Stage13Fusion.GIGA,0.0,0.0,true)
+                else null
             }
-            trace.phase("MIX_DONE"," · matched=${a.count()}")
-            progress("UVR · отделение вокала",50)
-            val vocals=separate(context,root,mix,::check){p->progress("UVR · отделение вокала",50+p*25/100)}
-            mix.clear();trace.phase("UVR_DONE"," · samples=${vocals.size()}")
-            progress("TIFA · вокал",75)
-            val b=refine(context,root,vocals,encoded,anchors,duration,"VOCAL",::check){n->
-                progress("TIFA · вокал",75+n*23/lines.size)
+            val windows=Array<Stage13LocalAp.Window?>(lines.size){i->
+                if(encoded[i]==null)null else Stage13LocalAp.window(anchors.onsetsMs,anchors.endsMs,i,duration)
             }
-            vocals.clear();check()
-            trace.phase("DONE"," · mix=${a.count()} · vocal=${b.count()} · total=${lines.size} · confirmed=0")
-            progress("Проверка синхронизации",99)
-            // Frozen vocal comparator; no confidence calibration or tuning on the test phone.
-            // No fallback that silently presents the old GigaAM result as the new chain.
-            if(b.count()==0)null else CtcLyricsAligner.Result(b.start,b.end,anchors.globalCer,BooleanArray(lines.size))
+            val eligible=BooleanArray(lines.size){windows[it]!=null}
+            var vocals:Stage13Dsp.Pcm?=null
+            try {
+                progress("TIFA · исходное аудио",27)
+                val a=refine(context,root,mix,encoded,anchors,duration,"MIX",windows,eligible,::check){n->
+                    progress("TIFA · исходное аудио",27+n*23/lines.size)
+                }
+                val empty=arrayOfNulls<Stage13Fusion.Candidate>(lines.size)
+                val first=Stage13Fusion.fuse(base,a,empty,duration,::check)
+                trace.phase("MIX_DONE"," · candidates=${a.count{it!=null}} · matched=${first.matched()} · mix=${first.count(Stage13Fusion.MIX)} · giga=${first.count(Stage13Fusion.GIGA)} · adjusted=${first.adjusted}")
+                val wanted=Stage13Fusion.needsVocal(base,a,first,eligible)
+                val samples=Stage13Dsp.Resample(mix,44100).size()
+                val cores=Stage13Fusion.vocalCores(windows,wanted,samples)
+                AppLog.i("LyricsAlignment","STAGE13_UVR_PLAN · rows=${wanted.count{it}} · cores=${cores.count{it}} · totalCores=${cores.size}")
+                var b=empty
+                if(cores.any{it}){
+                    try{
+                        progress("UVR · отделение вокала",50)
+                        val v=separate(context,root,mix,cores,::check){p->progress("UVR · отделение вокала",50+p*25/100)}
+                        vocals=v
+                        mix.clear();trace.phase("UVR_DONE"," · samples=${v.size()} · cores=${cores.count{it}}")
+                        progress("TIFA · вокал",75)
+                        b=refine(context,root,v,encoded,anchors,duration,"VOCAL",windows,wanted,::check){n->
+                            progress("TIFA · вокал",75+n*23/lines.size)
+                        }
+                    }catch(error:OrtException){
+                        check();AppLog.w("LyricsAlignment","STAGE13_OPTIONAL_VOCAL_FAILED · type=${error.javaClass.simpleName}")
+                    }catch(error:AlignmentMemoryUnavailable){
+                        check();AppLog.w("LyricsAlignment","STAGE13_OPTIONAL_VOCAL_FAILED · type=MEMORY")
+                    }
+                }else trace.phase("UVR_SKIPPED"," · reason=MIX_SUFFICIENT")
+                check()
+                val merged=Stage13Fusion.fuse(base,a,b,duration,::check)
+                trace.phase("DONE"," · mix=${merged.count(Stage13Fusion.MIX)} · vocal=${merged.count(Stage13Fusion.VOCAL)} · giga=${merged.count(Stage13Fusion.GIGA)} · adjusted=${merged.adjusted} · total=${lines.size} · matched=${merged.matched()} · confirmed=0")
+                progress("Проверка синхронизации",99)
+                // Never promote acoustic heuristics to confirmed timestamps.
+                if(merged.matched()==0)null else CtcLyricsAligner.Result(merged.starts,merged.ends,anchors.globalCer,BooleanArray(lines.size))
+            }finally{mix.clear();vocals?.clear()}
         }
     }
 }
