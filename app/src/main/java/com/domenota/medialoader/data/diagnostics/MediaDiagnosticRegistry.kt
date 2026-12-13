@@ -18,6 +18,7 @@ object MediaDiagnosticRegistry {
         fullInput: () -> FullDiagnosticInput = { FullDiagnosticInput.EMPTY },
     ): List<DiagnosticProbe> =
         LocalDiagnosticProbes.probes(context, repository) +
+            CurrentSubsystemProbes.probes(context) +
             ActiveLocalDiagnosticProbes.probes(context) +
             SourceDiagnosticProbes.probes(context, repository, transport) +
             ActiveSourceDiagnosticProbes.probes(context, repository, fullInput) +
