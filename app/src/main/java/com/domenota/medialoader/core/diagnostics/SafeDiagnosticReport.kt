@@ -41,7 +41,7 @@ object SafeDiagnosticReport {
         val summary = DiagnosticAssessment.application(
             activeSpecs, visibleFindings, input.generatedAtMillis)
         val mode = when (input.lastCompletedRun?.mode) {
-            DiagnosticMode.LOCAL -> "Только локальная диагностика"
+            DiagnosticMode.LOCAL -> if(input.lastCompletedRun.findings.size==activeSpecs.size)"Только локальная диагностика" else "Выборочная локальная диагностика"
             DiagnosticMode.WITH_NETWORK -> "Локальная и анонимная сетевая диагностика"
             DiagnosticMode.FULL -> "Полная функциональная диагностика"
             null -> if (input.latestRunReadable) "Проверка ещё не выполнялась"
