@@ -891,8 +891,17 @@ fun MediaLoaderApp(
         backStackEntry?.savedStateHandle?.get<Boolean>("private_viewer") == true
     // Only an explicitly public, settled destination may supply a snapshot.
     // Unknown routes, scoped hidden media, private transitions and startup stay blank.
+    val editorRecentsPublic = if(currentRoute in setOf(VIDEO_EDITOR_ROUTE,AUDIO_EDITOR_ROUTE,PHOTO_EDITOR_ROUTE)) {
+        val id=backStackEntry?.arguments?.getString("downloadId")
+        id!=null&&publicProjectionGuard!=null&&libraryPrivateKeys!=null&&
+            id !in libraryPrivateKeys.orEmpty()&&id !in visibilityBlocked&&id !in archiveBlocked&&
+            publicLibraryRefs.any{(it.key==id||it.item.id==id||id in it.aliases)&&!it.item.isPrivate&&
+                it.aliases.none{key->key in libraryPrivateKeys.orEmpty()||key in visibilityBlocked||key in archiveBlocked}}
+    }else false
     val ordinaryRecentsRoute = currentRoute in setOf(AppDestination.Home.route,AppDestination.Downloads.route,
-        FAVORITES_ROUTE,MUSIC_SEARCH_ROUTE,"collections","equalizer",AppDestination.Settings.route,"drawer-settings","task-center") ||
+        FAVORITES_ROUTE,MUSIC_SEARCH_ROUTE,"collections","equalizer",AppDestination.Settings.route,
+        "drawer-settings","task-center","diagnostics") ||
+        editorRecentsPublic ||
         (currentRoute == MEDIA_VIEWER_ROUTE && backStackEntry?.savedStateHandle?.get<Boolean>("private_viewer") == false &&
             backStackEntry?.savedStateHandle?.get<String>("folder_visibility_scope") == null)
     // Destination safety and transition settlement are independent. Recents itself
