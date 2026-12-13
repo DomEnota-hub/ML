@@ -83,3 +83,15 @@ Current state: SOURCE_RESTORED / LOCAL_AP_CORE_PORTED / TIFA_EXPORT_PENDING / NO
 - Validate 127 targeted JVM cases, lint and build together before merging or releasing. Main working branch unchanged until validation.
 
 - CI154 JVM checks: 126/127 passed; only SafeDiagnosticReportTest.offlineRunRetainsNetworkUncheckedAndNeverCallsAnything failed on a renamed offline-mode label. Preserve the mode label and report missing coverage separately by registered check identity. Extend the existing regression to cover both partial and complete offline reports. Rebuild due to production report change, rerun only report tests and lint.
+
+
+## 1.7.276 (336): device-driven follow-up
+
+CI157 device run: Antigeroy 70/73, 298381 ms versus CI117 242565 ms. GigaAM 65396 ms; MIX 67265 ms; UVR 140576 ms, 17/25 cores; VOCAL 22320 ms. Alternatives accepted none after two additional sessions. Missing original rows (1-based): 32, 63, 72. Latin-token rejection at 32 and 72; ordered evidence conflict at 63. Exact unsupported words were not logged, and accuracy was not measured against ground truth.
+
+- Reuse one MIX TIFA session and mel table through primary, alternative and conflict passes; close before UVR. Skip alternative readings where original acoustic evidence is strong. Log requested and accepted counts.
+- Small explicit Russian-reading lexicon for common Latin loanwords. Reject unknown words; no English/German alignment expansion and no replacement of stored lyrics.
+- Up to four adjacent conflict re-inference attempts, proposed windows only. Require new strong acoustic evidence for both rows and improved coverage without losing previously covered rows. Never loosen the final overlap allowance.
+- At >=95% initial coverage, preserve eligible missing rows and conflicting neighbours, prioritize optional weak evidence subject to an additional one-third-core budget; only run complete requested windows. Lower coverage retains unrestricted original plan. Quality and latency trade-off requires device verification.
+- Journal shows newest first at initialization and reset. Manual sorting and chronological export unchanged. Set release versionName 1.7.276, versionCode 336. Use version-named delivery folder after acceptance.
+- Validate 81 selected JVM tests, lint and ARM64 build. No full-suite rerun. Main working branch remains unchanged until device verification.
