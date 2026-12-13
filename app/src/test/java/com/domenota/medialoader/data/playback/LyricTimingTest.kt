@@ -150,4 +150,26 @@ class LyricTimingTest {
         assertTrue(LyricTiming.hasInterval(LyricTimingRow("LRC",100,status=LyricTimingStatus.SOURCE)))
         assertFalse(rows[0].confirmed)
     }
+
+    @Test fun inferiorRetryPreservesExistingCoverageAndFillsCompatibleMissingRows() {
+        val old=listOf(LyricTimingRow("Первая",100,500,LyricTimingStatus.DRAFT),
+            LyricTimingRow("Припев",700,1000,LyricTimingStatus.DRAFT),LyricTimingRow("Припев"))
+        val fresh=listOf(LyricTimingRow("Первая"),LyricTimingRow("Припев"),
+            LyricTimingRow("Припев",8000,9000,LyricTimingStatus.DRAFT))
+        val merged=LyricTiming.preserveAiCoverage(old,fresh,10000)
+        assertEquals(old.take(2),merged.take(2))
+        assertEquals(fresh[2],merged[2])
+        assertEquals(3,merged.count{LyricTiming.hasInterval(it)})
+    }
+
+    @Test fun conflictingRetryCannotReplaceConfirmedAiOrReduceCoverage() {
+        val old=listOf(LyricTimingRow("Первая",100,500,LyricTimingStatus.AI),
+            LyricTimingRow("Припев",700,1000,LyricTimingStatus.DRAFT),LyricTimingRow("Припев"))
+        val fresh=listOf(old[0].copy(startMs=200),LyricTimingRow("Припев"),
+            LyricTimingRow("Припев",800,1200,LyricTimingStatus.DRAFT))
+        assertEquals(old,LyricTiming.preserveAiCoverage(old,fresh,10000))
+        val better=listOf(old[0].copy(status=LyricTimingStatus.DRAFT),old[1],
+            LyricTimingRow("Припев",8000,9000,LyricTimingStatus.DRAFT))
+        assertEquals(old[0],LyricTiming.preserveAiCoverage(old,better,10000)[0])
+    }
 }
