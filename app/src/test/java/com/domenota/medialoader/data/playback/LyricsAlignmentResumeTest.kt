@@ -32,11 +32,9 @@ class LyricsAlignmentResumeTest {
         val prefs=context.getSharedPreferences("ui",0)
         val gate=com.domenota.medialoader.data.playback.alignment.ExperimentalLyricsAccess
         try {
-            gate.setEnabled(context,false)
-            assertTrue(runCatching{LyricsAlignmentCoordinator.start(context,access,"a".repeat(64),TrackLyrics("Original",emptyList(),LyricsOrigin.IMPORTED))}.isFailure)
+            com.domenota.medialoader.ui.navigation.JournalAccess.setAllowed(prefs,false)
+            assertTrue(gate.allowed(context))
             assertNull(LyricsAlignmentCoordinator.token())
-            com.domenota.medialoader.ui.navigation.JournalAccess.setAllowed(prefs,true)
-            gate.setEnabled(context,true)
             LyricsAlignmentCoordinator.start(context,access,"a".repeat(64),TrackLyrics("Original",emptyList(),LyricsOrigin.IMPORTED))
             val taskId=requireNotNull(LyricsAlignmentCoordinator.notificationTaskId)
             ownTaskId=taskId
@@ -57,8 +55,10 @@ class LyricsAlignmentResumeTest {
             LyricsAlignmentCoordinator.serviceStopped(first)
             assertTrue(LyricsAlignmentCoordinator.state.value.running)
             assertEquals(second,LyricsAlignmentCoordinator.token())
-            // Revocation also invalidates a queued service token, not just its UI.
-            gate.setEnabled(context,false)
+            // Explicit cancellation invalidates queued ownership; hiding developer settings does not.
+            com.domenota.medialoader.ui.navigation.JournalAccess.setAllowed(prefs,false)
+            assertEquals(second,LyricsAlignmentCoordinator.token())
+            LyricsAlignmentCoordinator.cancel()
             assertNull(LyricsAlignmentCoordinator.token())
             assertFalse(LyricsAlignmentCoordinator.state.value.running)
             assertEquals(TaskStatus.CANCELLED,TaskCenter.registry.tasks.value.single{it.id==paused.id}.status)
@@ -69,7 +69,6 @@ class LyricsAlignmentResumeTest {
                 TaskCenter.registry.dispatch(id,TaskCommand.CANCEL)
                 TaskCenter.registry.remove(TaskOwner.LYRICS,id)
             }
-            gate.setEnabled(context,false)
             com.domenota.medialoader.ui.navigation.JournalAccess.setAllowed(prefs,false)
             audio.delete()
         }
