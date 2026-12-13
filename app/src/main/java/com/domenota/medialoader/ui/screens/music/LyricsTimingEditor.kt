@@ -86,9 +86,8 @@ internal fun LyricsTimingEditor(player:Player,positionMs:Long,durationMs:Long,in
     val row=rows.getOrNull(selected)
     // Only explicit edits become manual. Unchanged AI drafts retain provenance.
     val saveRows=remember(rows,initial){
-        rows.mapIndexed{i,r->
-            val old=initial.getOrNull(i)
-            if(r.status==LyricTimingStatus.DRAFT&&LyricTiming.hasInterval(r)&&r!=old)
+        rows.map{r->
+            if(r.status==LyricTimingStatus.DRAFT&&LyricTiming.hasInterval(r)&&r !in initial)
                 r.copy(status=LyricTimingStatus.MANUAL) else r
         }
     }
