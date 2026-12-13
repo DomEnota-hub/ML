@@ -212,8 +212,9 @@ internal fun TrackLyricsSheet(
     }
     var lyrics by remember(key){mutableStateOf<TrackLyrics?>(null)}
     var alignmentNotice by remember(key,experimental){mutableStateOf<String?>(null)}
-    var alignedLyrics by remember(key,experimental){mutableStateOf<TrackLyrics?>(null)}
     var loadedVersion by remember(key){mutableStateOf<String?>(null)}
+    var alignedLyrics by remember(key,experimental,lyrics,loadedVersion){mutableStateOf<TrackLyrics?>(null)}
+    var aiPreview by remember(key,experimental,lyrics,loadedVersion){mutableStateOf(true)}
     var timingOpen by remember(key){mutableStateOf(false)}
     var manualTiming by remember(key){mutableStateOf<List<LyricTimingRow>?>(null)}
     var timingReady by remember(key){mutableStateOf(false)}
@@ -417,11 +418,18 @@ internal fun TrackLyricsSheet(
         }catch(cancelled:CancellationException){throw cancelled}
         catch(_:Exception){/* fail closed */}
     }
-    val data=lyrics?.takeIf{ready}?.let{base->
-        val manual=manualTiming
-        if(manual!=null)LyricTiming.display(base,manual)
-        else if(experimental && base.timed.isEmpty())alignedLyrics?.takeIf{(it.timingRows!=null || it.plain==base.plain) && it.origin==base.origin}?:base else base
+    val availablePlayback=remember(lyrics,ready,timingReady,manualTiming,alignedLyrics,durationMs,experimental){
+        lyrics?.takeIf{ready}?.let{base->
+            LyricTiming.playback(base,manualTiming,alignedLyrics?.takeIf{timingReady},durationMs,experimental)
+        }
     }
+    val playback=remember(availablePlayback,aiPreview,lyrics,manualTiming,durationMs){
+        if(aiPreview)availablePlayback else lyrics?.takeIf{availablePlayback!=null}?.let{
+            LyricTiming.playback(it,manualTiming,null,durationMs,false)
+        }
+    }
+    val data=playback?.lyrics
+    val currentPlayback by rememberUpdatedState(playback)
     fun startAlignment(){
         val expected=lyrics?:return
         val version=loadedVersion?:return
@@ -449,12 +457,17 @@ internal fun TrackLyricsSheet(
         }
     }
     val alignmentForTrack=experimental && loadedVersion!=null && alignmentState.version==loadedVersion
+    LaunchedEffect(key,alignmentForTrack,alignmentState.serial,alignmentState.running){
+        if(alignmentForTrack&&!alignmentState.running&&alignmentState.terminalStatus in setOf(
+            com.domenota.medialoader.data.tasks.TaskStatus.COMPLETE,
+            com.domenota.medialoader.data.tasks.TaskStatus.PARTIAL))aiPreview=true
+    }
     val plainLines=remember(data){data?.plain?.lines().orEmpty()}
     val listState=rememberLazyListState()
     val plainListState=rememberLazyListState()
     val settingsListState=rememberLazyListState()
     LaunchedEffect(settingsOpen,manualOpen){if(settingsOpen && manualOpen)settingsListState.scrollToItem(0)}
-    val previewDrafts=experimental&&manualTiming==null&&lyrics?.timed?.isEmpty()==true&&data?.timingRows?.any{it.status==com.domenota.medialoader.data.playback.LyricTimingStatus.DRAFT}==true
+    val previewDrafts=playback?.includeDrafts==true
     val active=data?.active(positionMs,correction,includeDrafts=previewDrafts) ?: -1
     LaunchedEffect(data,active,follow,settingsOpen) {
         if(follow && active>=0 && !settingsOpen)listState.animateScrollToItem(active)
@@ -466,7 +479,8 @@ internal fun TrackLyricsSheet(
             try {
                 val verified=authorize()
                 check(verified.keys.any{it in access?.keys.orEmpty()} && currentMedia()!=null)
-                if(manualTiming==null && lyrics?.timed?.isEmpty()==true && !com.domenota.medialoader.data.playback.alignment.ExperimentalLyricsAccess.allowed(context))return@launch
+                if(key!==latestKey || currentPlayback!=playback)return@launch
+                if(playback?.experimental==true && !com.domenota.medialoader.data.playback.alignment.ExperimentalLyricsAccess.allowed(context))return@launch
                 val actual=player.duration.takeIf{it>0} ?: durationMs
                 if(target<actual && player.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)) player.seekTo(target)
             } catch(cancelled:CancellationException){throw cancelled}
@@ -474,12 +488,7 @@ internal fun TrackLyricsSheet(
         }
     }
     if(timingOpen && ready && timingReady && lyrics!=null && data!=null) {
-        val base=requireNotNull(lyrics);val seed=remember(key){
-            val ai=alignedLyrics?.timingRows
-            val manual=manualTiming
-            if(manual!=null && experimental && ai!=null)LyricTiming.merge(manual,ai,durationMs)
-            else manual?:LyricTiming.seed(requireNotNull(data))
-        }
+        val base=requireNotNull(lyrics);val seed=remember(key){LyricTiming.seed(requireNotNull(data))}
         val expected=manualTiming
         val editorArchiveRevision=remember(key){com.domenota.medialoader.data.archive.SimpleArchiveStore.revision()}
         val verifiedAccess=access
@@ -579,7 +588,7 @@ internal fun TrackLyricsSheet(
                 LazyColumn(state=settingsListState,modifier=Modifier.fillMaxWidth().weight(1f),
                     contentPadding=PaddingValues(top=4.dp,bottom=20.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                     if(!manualOpen && ready && data!=null) {
-                        item { LyricsSourceSummary(data,experimental && manualTiming==null && lyrics?.timed?.isEmpty()==true && (data.timed.isNotEmpty()||data.timingRows!=null)) }
+                        item { LyricsSourceSummary(data,playback?.experimental==true) }
                     }
                     if(!manualOpen && ready) {
                         item {
@@ -608,7 +617,16 @@ internal fun TrackLyricsSheet(
                                 onCancel={com.domenota.medialoader.data.playback.alignment.LyricsAlignmentCoordinator.cancel()})
                         }
                     }
-                    if(!manualOpen && data?.timed?.isNotEmpty()==true) {
+                    if(!manualOpen && availablePlayback?.experimental==true) {
+                        item {
+                            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
+                                horizontalArrangement=Arrangement.SpaceBetween) {
+                                Text("Предпросмотр AI",Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
+                                Switch(checked=aiPreview,onCheckedChange={aiPreview=it},modifier=Modifier.testTag("lyrics-ai-preview"))
+                            }
+                        }
+                    }
+                    if(!manualOpen && playback?.hasTiming==true) {
                         item {
                             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
                                 horizontalArrangement=Arrangement.SpaceBetween) {
@@ -701,7 +719,7 @@ internal fun TrackLyricsSheet(
                 }
             } else {
                 if(data!=null) {
-                    if(previewDrafts)Text("Экспериментальная синхронизация · черновик",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    if(playback?.experimental==true)Text(if(previewDrafts)"AI-синхронизация · предпросмотр" else "AI-синхронизация",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                     if(data.timed.isNotEmpty() || data.timingRows!=null) {
                         LazyColumn(state=listState,modifier=Modifier.fillMaxWidth().weight(1f).clipToBounds().testTag("lyrics-timed-list"),
                             contentPadding=PaddingValues(top=4.dp,bottom=24.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
