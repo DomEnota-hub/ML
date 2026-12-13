@@ -348,16 +348,25 @@ internal object Stage13Inference {
                     Stage13Fusion.Candidate(anchors.onsetsMs[i],anchors.endsMs[i],Stage13Fusion.GIGA,0.0,0.0,true)
                 else null
             }
-            val windows=Array<Stage13LocalAp.Window?>(lines.size){i->
-                if(encoded[i]==null)null else Stage13LocalAp.window(anchors.onsetsMs,anchors.endsMs,i,duration)
-            }
+            val phoneCounts=IntArray(lines.size){encoded[it]?.ids?.size?:0}
+            val search=Stage13GapSearch.plan(anchors.onsetsMs,anchors.endsMs,phoneCounts,duration)
+            val windows=search.windows
             val eligible=BooleanArray(lines.size){windows[it]!=null}
+            AppLog.i("LyricsAlignment","STAGE13_WINDOW_PLAN · eligible=${eligible.count{it}} · gapSearch=${search.estimated.count{it}} · total=${lines.size} · windowMs=${windows.filterNotNull().sumOf{it.endMs-it.startMs}}")
+            fun filterSearch(rows:Array<Stage13Fusion.Candidate?>):Array<Stage13Fusion.Candidate?>{
+                var rejected=0
+                for(i in rows.indices)if(search.estimated[i]&&rows[i]!=null&&!Stage13GapSearch.admissible(rows[i],phoneCounts[i])){
+                    rows[i]=null;rejected++
+                }
+                AppLog.i("LyricsAlignment","STAGE13_GAP_FILTER · rejected=$rejected")
+                return rows
+            }
             var vocals:Stage13Dsp.Pcm?=null
             try {
                 progress("TIFA · исходное аудио",27)
-                val a=refine(context,root,mix,encoded,anchors,duration,"MIX",windows,eligible,::check){n->
+                val a=filterSearch(refine(context,root,mix,encoded,anchors,duration,"MIX",windows,eligible,::check){n->
                     progress("TIFA · исходное аудио",27+n*23/lines.size)
-                }
+                })
                 val empty=arrayOfNulls<Stage13Fusion.Candidate>(lines.size)
                 val first=Stage13Fusion.fuse(base,a,empty,duration,::check)
                 trace.phase("MIX_DONE"," · candidates=${a.count{it!=null}} · matched=${first.matched()} · mix=${first.count(Stage13Fusion.MIX)} · giga=${first.count(Stage13Fusion.GIGA)} · adjusted=${first.adjusted}")
@@ -373,9 +382,9 @@ internal object Stage13Inference {
                         vocals=v
                         mix.clear();trace.phase("UVR_DONE"," · samples=${v.size()} · cores=${cores.count{it}}")
                         progress("TIFA · вокал",75)
-                        b=refine(context,root,v,encoded,anchors,duration,"VOCAL",windows,wanted,::check){n->
+                        b=filterSearch(refine(context,root,v,encoded,anchors,duration,"VOCAL",windows,wanted,::check){n->
                             progress("TIFA · вокал",75+n*23/lines.size)
-                        }
+                        })
                     }catch(error:OrtException){
                         check();AppLog.w("LyricsAlignment","STAGE13_OPTIONAL_VOCAL_FAILED · type=${error.javaClass.simpleName}")
                     }catch(error:AlignmentMemoryUnavailable){
