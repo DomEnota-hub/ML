@@ -191,7 +191,7 @@ class LocalTrackLyricsTest {
             assertNull(store.saveAlignment(a,version,base,timed){false})
             assertEquals(base.copy(timed=timed),store.saveAlignment(a,version,base,timed){true})
             assertEquals(base,LocalTrackLyrics(context).read(a){true})
-            assertEquals(LyricsPresence.PLAIN,store.presence(a,0,0){true})
+            assertEquals(LyricsPresence.TIMED,store.presence(a,0,0){true})
             assertEquals(base.copy(timed=timed),LocalTrackLyrics(context).readWithExperimentalAlignment(a){true})
             assertArrayEquals(byteArrayOf(1,2,3),audio.readBytes())
             text="Другой текст";store.importDocument(a,doc){true}
@@ -317,6 +317,7 @@ class LocalTrackLyricsTest {
             assertTrue(store.saveAiIntervals(a,v,base,ai){true})
             assertEquals(manual,store.readManualTiming(a,base){true})
             assertEquals(ai,store.readWithExperimentalAlignment(a){true}?.timingRows)
+            assertEquals(LyricsPresence.TIMED,store.presence(a,0,0){true})
             val reopened=LocalTrackLyrics(context)
             val preview=LyricTiming.playback(base,reopened.readManualTiming(a,base){true},
                 reopened.readWithExperimentalAlignment(a){true},5000,true)
