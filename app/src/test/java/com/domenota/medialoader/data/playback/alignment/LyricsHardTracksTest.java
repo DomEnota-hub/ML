@@ -128,4 +128,13 @@ public class LyricsHardTracksTest {
         assertSame(windows[1],narrowed[1]);
         assertTrue(narrowed[2].endMs-narrowed[2].startMs<windows[2].endMs-windows[2].startMs);
     }
+
+    @Test public void russianLoanwordsUseExplicitReadingsWithoutExpandingLanguageScope(){
+        assertEquals("флекс и хайп",LyricsPhoneticText.normalize("Flex и HYPE"));
+        assertEquals("слушаю рэп и диджей",LyricsPhoneticText.normalize("слушаю rap и DJ"));
+        assertEquals("вип и эй ай",LyricsPhoneticText.normalize("VIP и AI"));
+        assertNull(LyricsPhoneticText.normalize("слово unknownforeign"));
+        assertNull(LyricsPhoneticText.normalize("Deutsch"));
+        assertNull(LyricsPhoneticText.normalize("3.14"));
+    }
 }
