@@ -79,4 +79,50 @@ public class Stage13FusionTest {
     @Test(expected=IllegalStateException.class) public void fusionChecksCancellation(){
         fuse(empty(1),empty(1),empty(1),1000,()->{throw new IllegalStateException("cancelled");});
     }
+
+    @Test public void conflictRepairProposesSearchWindowsButDoesNotChangeRetainedIntervals(){
+        Candidate[] mix={c(1000,3100,MIX),c(2200,4300,MIX)};
+        Result first=fuse(empty(2),mix,empty(2),6000,()->{});
+        assertEquals(1,first.matched());
+        int missing=first.sources[0]==NONE?0:1;
+        Stage13LocalAp.Window[] original={new Stage13LocalAp.Window(0,4000),new Stage13LocalAp.Window(1000,5000)};
+        Stage13LocalAp.Window[] plan=conflictWindows(missing,1-missing,mix,first,original);
+        assertNotNull(plan);
+        assertTrue(plan[0].endMs-plan[1].startMs<=200);
+        assertEquals(-1,first.starts[missing]);
+        assertEquals(1,first.matched());
+        assertNull(conflictWindows(1-missing,missing,mix,first,original));
+        Candidate[] retried={c(1000,2600,MIX),c(2700,4300,MIX)};
+        assertEquals(2,fuse(empty(2),retried,empty(2),6000,()->{}).matched());
+    }
+
+    @Test public void vocalBudgetPreservesMandatoryGapsAndOnlyAdmitsWholeWindows(){
+        int n=25;
+        Stage13LocalAp.Window[] windows=new Stage13LocalAp.Window[n];
+        Candidate[] mix=new Candidate[n];
+        long[] start=new long[n],end=new long[n];
+        int[] sources=new int[n];
+        boolean[] wanted=new boolean[n];
+        java.util.Arrays.fill(wanted,true);
+        for(int i=0;i<n;i++){
+            long s=(long)i*Stage13Dsp.CORE*1000/44100+500;
+            windows[i]=new Stage13LocalAp.Window(s,s+1500);
+            start[i]=s;end[i]=s+1000;sources[i]=MIX;
+            mix[i]=c(s,s+1000,MIX);
+        }
+        sources[12]=NONE;start[12]=-1;end[12]=-1;mix[12]=null;
+        Result high=new Result(start,end,sources,0);
+        boolean[] admitted=budgetVocal(windows,wanted,mix,high,Stage13Dsp.CORE*n);
+        assertTrue(admitted[12]);
+        boolean[] cores=vocalCores(windows,admitted,Stage13Dsp.CORE*n);
+        int count=0;for(boolean core:cores)if(core)count++;
+        assertTrue(count<=1+n/3);assertTrue(count<n);
+        for(int i=0;i<n;i++)if(admitted[i]){
+            boolean[] single=new boolean[n];single[i]=true;
+            boolean[] needed=vocalCores(windows,single,Stage13Dsp.CORE*n);
+            for(int j=0;j<n;j++)if(needed[j])assertTrue(cores[j]);
+        }
+        sources[11]=NONE;
+        assertArrayEquals(wanted,budgetVocal(windows,wanted,mix,new Result(start,end,sources,0),Stage13Dsp.CORE*n));
+    }
 }
