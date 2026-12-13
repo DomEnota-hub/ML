@@ -24,14 +24,14 @@ internal class AlignmentMemoryUnavailable : IllegalStateException("Недост�
 internal object GigaAmInference {
     // Phase-boundary samples only; no media identifiers, lyrics, paths or PCM in the journal.
     // PSS and heap values are process-wide observations, not model-only or peak measurements.
-    private class Probe(private val context:Context) {
+    private class Probe(private val context:Context,private val engine:String) {
         private val started=SystemClock.elapsedRealtime()
         private var previous=started
         fun mark(stage:String,frames:Int?=null,lines:Int?=null) {
             val now=SystemClock.elapsedRealtime()
             val runtime=Runtime.getRuntime()
             val memory=ActivityManager.MemoryInfo().also{context.getSystemService(ActivityManager::class.java).getMemoryInfo(it)}
-            AppLog.i("LyricsAlignment","ALIGNMENT_PROBE · engine=GIGAAM_QA4 · stage=$stage · elapsedMs=${now-started} · phaseMs=${now-previous}"+
+            AppLog.i("LyricsAlignment","ALIGNMENT_PROBE · engine=$engine · stage=$stage · elapsedMs=${now-started} · phaseMs=${now-previous}"+
                 " · javaHeapKiB=${(runtime.totalMemory()-runtime.freeMemory())/1024} · nativeHeapKiB=${Debug.getNativeHeapAllocatedSize()/1024}"+
                 " · processPssKiB=${Debug.getPss()} · availableMiB=${memory.availMem/(1024*1024)} · lowMemory=${memory.lowMemory}"+
                 (frames?.let{" · frames=$it"}?:"")+(lines?.let{" · lines=$it"}?:""))
@@ -43,7 +43,8 @@ internal object GigaAmInference {
         val coroutine=currentCoroutineContext()
         fun check(){coroutine.ensureActive();check(allowed()){ "Трек изменился или доступ отозван" }}
         check()
-        val probe=Probe(context)
+        val engine=if(research)"GIGAAM_STAGE13_ANCHORS" else "GIGAAM_QA4"
+        val probe=Probe(context,engine)
         probe.mark("START",lines=lines.size)
         val memory=ActivityManager.MemoryInfo().also{context.getSystemService(ActivityManager::class.java).getMemoryInfo(it)}
         if(memory.lowMemory || memory.availMem<900L*1024*1024)throw AlignmentMemoryUnavailable()
@@ -100,7 +101,7 @@ internal object GigaAmInference {
             probe.mark("ALIGNMENT_DONE",frames=emissions.size,lines=lines.size)
             val matched=result?.onsetsMs?.count{it>=0}?:0
             val trusted=result?.trusted?.count{it}?:0
-            AppLog.i("LyricsAlignment","ALIGNMENT_RESULT · engine=GIGAAM_QA4 · total=${lines.size} · matched=$matched · trusted=$trusted · draft=${matched-trusted} · missing=${lines.size-matched} · cer=${result?.globalCer?.takeIf{it.isFinite()}?:"unknown"}")
+            AppLog.i("LyricsAlignment","ALIGNMENT_RESULT · engine=$engine · total=${lines.size} · matched=$matched · trusted=$trusted · draft=${matched-trusted} · missing=${lines.size-matched} · cer=${result?.globalCer?.takeIf{it.isFinite()}?:"unknown"}")
             result
         }
     }

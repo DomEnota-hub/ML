@@ -2686,6 +2686,10 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.data.download.MuzmoDownloadUrlsTest#observedDsHostUsesSameRestrictedMp3Route": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.data.download.MuzmoDownloadUrlsTest#rejectUnexpectedHostsPathsAndSchemes": {
     "skipped": false,
     "failed": false
@@ -4802,11 +4806,15 @@
     "skipped": false,
     "failed": false
   },
-  "com.domenota.medialoader.data.library.AppAudioIdentityCacheTest#warmAlbumDeltaPublishesCurrentCoverAndRoundTripsNewCompleteGeneration": {
+  "com.domenota.medialoader.data.library.AppAudioIdentityCacheTest#exactGenerationAndCurrentRowAreRequiredAndStaleWritersCannotRestoreRevokedCache": {
     "skipped": false,
     "failed": false
   },
   "com.domenota.medialoader.data.library.AppAudioIdentityCacheTest#galleryAlbumReceiptRestoresOnlyExactPublicGenerationAndRebindsCover": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.library.AppAudioIdentityCacheTest#projectionDigestRemainsByteCompatibleWithLegacyCacheKeys": {
     "skipped": false,
     "failed": false
   },
@@ -4818,11 +4826,7 @@
     "skipped": false,
     "failed": false
   },
-  "com.domenota.medialoader.data.library.AppAudioIdentityCacheTest#projectionDigestRemainsByteCompatibleWithLegacyCacheKeys": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.data.library.AppAudioIdentityCacheTest#exactGenerationAndCurrentRowAreRequiredAndStaleWritersCannotRestoreRevokedCache": {
+  "com.domenota.medialoader.data.library.AppAudioIdentityCacheTest#warmAlbumDeltaPublishesCurrentCoverAndRoundTripsNewCompleteGeneration": {
     "skipped": false,
     "failed": false
   },
@@ -5330,6 +5334,26 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.data.library.GalleryStartupCatalogTest#deltaReconcilesRemovedAddedChangedRowsAndRollbackKeepsCommittedGeneration": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.library.GalleryStartupCatalogTest#exactGenerationRestoresCountsAndBoundedPagesAcrossInstances": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.library.GalleryStartupCatalogTest#headInsertionPreservesPositionsAndMetadataOfUnchangedRows": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.library.GalleryStartupCatalogTest#invalidRowsNeverReplaceTheCommittedCatalogueAndVersionsTrackContent": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.library.GalleryStartupCatalogTest#revocationClearsOnlyDerivedGalleryFilesAndInvalidatesRunningWriters": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.data.library.HistoricalSnapshotValidationTest#absentCatalogCacheNeverAcceptsLaterCorruptEmptyOrInvalidDocument": {
     "skipped": false,
     "failed": false
@@ -5634,10 +5658,6 @@
     "skipped": false,
     "failed": false
   },
-  "com.domenota.medialoader.data.library.PhoneLibraryCacheTest#streamingReaderAcceptsLegacyFieldOrderAndRejectsDuplicateOrTruncatedEntries": {
-    "skipped": false,
-    "failed": false
-  },
   "com.domenota.medialoader.data.library.PhoneLibraryCacheTest#privacyDigestIsOrderIndependentButChangesWithIdentitySet": {
     "skipped": false,
     "failed": false
@@ -5650,7 +5670,7 @@
     "skipped": false,
     "failed": false
   },
-  "com.domenota.medialoader.data.library.PhoneLibraryChronologyTest#kindReconciliationUsesGlobalAmbiguityAndOriginalRelativeOrdering": {
+  "com.domenota.medialoader.data.library.PhoneLibraryCacheTest#streamingReaderAcceptsLegacyFieldOrderAndRejectsDuplicateOrTruncatedEntries": {
     "skipped": false,
     "failed": false
   },
@@ -5659,6 +5679,10 @@
     "failed": false
   },
   "com.domenota.medialoader.data.library.PhoneLibraryChronologyTest#ambiguousPrivateHiddenOrTypeMismatchedSourcesAreNeverModified": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.library.PhoneLibraryChronologyTest#kindReconciliationUsesGlobalAmbiguityAndOriginalRelativeOrdering": {
     "skipped": false,
     "failed": false
   },
@@ -5671,6 +5695,10 @@
     "failed": false
   },
   "com.domenota.medialoader.data.library.PhoneMediaLibraryTest#cursorMapsTypedIdentityUriAlbumAndDurationWithoutImport": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.library.PhoneMediaLibraryTest#failedCollectionCannotPublishACompleteMeasuredGallery": {
     "skipped": false,
     "failed": false
   },
@@ -5699,10 +5727,6 @@
     "failed": false
   },
   "com.domenota.medialoader.data.library.PhoneMediaLibraryTest#scanQueriesOnlyGrantedCollectionAndClearsOnRevocation": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.data.library.PhoneMediaLibraryTest#failedCollectionCannotPublishACompleteMeasuredGallery": {
     "skipped": false,
     "failed": false
   },
@@ -5742,6 +5766,30 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.data.library.PhoneVisualDeltaTest#addressedChangesAndDeletionMatchFullScanWithoutFullMetadataQuery": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.library.PhoneVisualDeltaTest#changedVersionPartialAccessAndUnstampedRowsCannotEnterDelta": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.library.PhoneVisualDeltaTest#countFailureIgnoredGenerationAndLostStampUseFullReconciliation": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.library.PhoneVisualDeltaTest#fiveHundredAddressedDeletesStayBatchedAndRetainUnchangedRows": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.library.PhoneVisualDeltaTest#generationsRequireSameVolumesAndMonotonicCounters": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.library.PhoneVisualDeltaTest#missingDeletionNotificationCannotQualifyEvenWhenAnInsertionBalancesTheTotal": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.data.library.PlaylistRepositoryTest#concurrentMutationsPreserveAllMemberships": {
     "skipped": false,
     "failed": false
@@ -5774,6 +5822,14 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.data.library.UnifiedMediaLibraryTest#incrementalIndexRebuildsConnectedGroupsAndMatchesFullAcrossMutations": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.library.UnifiedMediaLibraryTest#independentKindsReuseVisualAndRejectCrossKindAliasesEvenWhenSuppressed": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.data.library.UnifiedMediaLibraryTest#missingPhoneScanDoesNotRemoveValidDownloadAndUnplayableRowsStayOut": {
     "skipped": false,
     "failed": false
@@ -5786,15 +5842,27 @@
     "skipped": false,
     "failed": false
   },
-  "com.domenota.medialoader.data.library.UnifiedMediaLibraryTest#incrementalIndexRebuildsConnectedGroupsAndMatchesFullAcrossMutations": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.data.library.UnifiedMediaLibraryTest#independentKindsReuseVisualAndRejectCrossKindAliasesEvenWhenSuppressed": {
-    "skipped": false,
-    "failed": false
-  },
   "com.domenota.medialoader.data.library.UnifiedMediaLibraryTest#samePhysicalFileKeepsDownloadMetadataAndEveryRouteAlias": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.library.UnifiedMediaLibraryTest#visualCatalogChecksRawAudioAliasesIncludingPrivateAndHiddenGroups": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.library.VisualAppLinkCatalogTest#blockedLinksAndAmbiguousSameAddressAreNeverReused": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.library.VisualAppLinkCatalogTest#interruptedReplacementRollsBackAndExplicitClearRevokesLinks": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.library.VisualAppLinkCatalogTest#persistedLinksRequireExactHistoryAndPrivacyAndRetainCandidateGeneration": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.library.VisualAppLinkCatalogTest#sqliteAndPreviousJsonAgreeForOneThousandSyntheticLinks": {
     "skipped": false,
     "failed": false
   },
@@ -5903,6 +5971,30 @@
     "failed": false
   },
   "com.domenota.medialoader.data.library.VisualDuplicateStopTest#stoppingBeforeFirstHundredPublishesFinalBatchAndResumeReusesFingerprints": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.library.VisualProviderCatalogTest#addressedDeltaRequiresExactBaselineAndRollsBackRowsCountsAndStamp": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.library.VisualProviderCatalogTest#addressedReadUsesFullLocatorAndCannotQualifyAsCompleteInventory": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.library.VisualProviderCatalogTest#exactGenerationAndAccessRoundTripWithCollidingLegacyIds": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.library.VisualProviderCatalogTest#reconciliationSeedRequiresSameVersionScopeAndMonotonicGeneration": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.library.VisualProviderCatalogTest#rejectsIncompleteStampDuplicateAddressAndPrivateRows": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.library.VisualProviderCatalogTest#rollbackOnLostAdmissionThenCommitChangeAndDeletion": {
     "skipped": false,
     "failed": false
   },
@@ -6141,6 +6233,10 @@
   "com.domenota.medialoader.data.playback.CtcLyricsAlignerTest#silenceAndUnrelatedTextDeclineInsteadOfProducingTiming": {
     "failed": false,
     "skipped": false
+  },
+  "com.domenota.medialoader.data.playback.CtcLyricsAlignerTest#stage13KeepsConditionalAnchorsAsDraftsWithoutChangingLegacyGate": {
+    "skipped": false,
+    "failed": false
   },
   "com.domenota.medialoader.data.playback.CtcLyricsAlignerTest#strictAlignmentIncludesEndAndLeavesInstrumentalGap": {
     "skipped": false,
@@ -6515,6 +6611,14 @@
     "failed": false
   },
   "com.domenota.medialoader.data.playback.LrclibLyricsProviderTest#wordBoundariesAndEmptyWordStreamsCannotCreateAgreement": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.LyricTimingTest#ambiguousDraftOverlapDoesNotHighlightEitherLine": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.LyricTimingTest#draftHighlightAndSeekRequireExplicitPreview": {
     "skipped": false,
     "failed": false
   },
@@ -6911,6 +7015,62 @@
     "failed": false
   },
   "com.domenota.medialoader.data.playback.WaveformWorkPolicyTest#librarySweepRunsWithoutDozeAndStillRequiresHealthyBattery": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.alignment.Stage13DspTest#fftPipelineHonorsCancellation": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.alignment.Stage13DspTest#fftRoundtripPreservesSamples": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.alignment.Stage13DspTest#nativeClockAndResampleKeepDurationAndChannels": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.alignment.Stage13DspTest#reflectMatchesNumpyWithoutRepeatingEdge": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.alignment.Stage13DspTest#rejectsNonfiniteNativePcm": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.alignment.Stage13DspTest#tifaMagnitudeReflectAndLogMatchNumpyGolden": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.alignment.Stage13DspTest#uvrIdentityPlanesRestoreStereoMeanWithoutChangingLength": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.alignment.Stage13LocalApTest#apPreservesWordGroupsAndRealMask": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.alignment.Stage13LocalApTest#decodeRetainsDistinctTokenSpans": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.alignment.Stage13LocalApTest#decoderHonorsCancellation": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.alignment.Stage13LocalApTest#missingAnchorUsesNeighborsButRejectsLongWindow": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.alignment.Stage13LocalApTest#rejectsNonfiniteSimilarity": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.alignment.Stage13LocalApTest#rejectsOverlappingAnchors": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.alignment.Stage13LocalApTest#windowUsesNeighborAnchorsAndOneSecondContext": {
     "skipped": false,
     "failed": false
   },
@@ -8030,11 +8190,19 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.data.tasks.DownloadTaskFeedTest#conflictingCopiesDoNotAuthorizeActions": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.data.tasks.DownloadTaskFeedTest#groupActiveCountsOnlyOneTask": {
     "skipped": false,
     "failed": false
   },
   "com.domenota.medialoader.data.tasks.DownloadTaskFeedTest#groupRetryTargetsOnlyFailedChildren": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.tasks.DownloadTaskFeedTest#repeatedRowsDoNotDuplicateChildrenOrCommands": {
     "skipped": false,
     "failed": false
   },
@@ -8059,6 +8227,10 @@
     "failed": false
   },
   "com.domenota.medialoader.data.tasks.TaskHistoryCodecTest#typedHistoryRoundTripsWithoutExecutableOrPrivateMetadata": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.tasks.TaskHistoryCodecTest#typedProviderFailureRetainsItsCause": {
     "skipped": false,
     "failed": false
   },
@@ -8422,6 +8594,18 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.ui.GalleryArchiveDisplayTest#asynchronousArchiveDisplayNeverPublishesArchivedRowsAndRevokesOnPrivacyChange": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.GalleryColdStartModelTest#fullCatalogMatchesLegacyWithTwelveThousandRowsAndOneThousandHistoryLinks": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.GalleryColdStartModelTest#incrementalAlbumsMatchFullCatalogAfterCoverDeletionMoveAndAccessEpochChange": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.ui.GalleryNavigationPlacementTest#galleryHomeUsesFloatingOverlayInsteadOfScaffoldBottomBar": {
     "skipped": false,
     "failed": false
@@ -8434,15 +8618,19 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.ui.GalleryStartupFenceTest#exactDurableGenerationFenceRejectsMetadataPrivacyAndStampChanges": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.GalleryStartupFenceTest#unknownHiddenAndArchiveScopesFallBackToCanonicalAdmission": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.ui.HomeOrganizationPolicyTest#hiddenDownloaderHomeHasNoCardSubscriptionsButGalleryAndRoutesRemainAvailable": {
     "skipped": false,
     "failed": false
   },
   "com.domenota.medialoader.ui.HomeOrganizationPolicyTest#localSwitchReenablesBothCardsWithoutChangingDataOrRoutes": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.ui.LatestProjectionCacheTest#independentKindTaskSurvivesCombinedCollectorCancellationAndRejectsSupersededKeys": {
     "skipped": false,
     "failed": false
   },
@@ -8454,11 +8642,19 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.ui.LatestProjectionCacheTest#independentKindTaskSurvivesCombinedCollectorCancellationAndRejectsSupersededKeys": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.ui.LatestProjectionCacheTest#unchangedLargeSourceReusesExactSnapshotWhileCurrentPrivacyStillFilters": {
     "skipped": false,
     "failed": false
   },
   "com.domenota.medialoader.ui.LibraryDisplayInventoryTest#derivedListsPreserveMembershipOrderAndStableIdentity": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.LibraryDisplayInventoryTest#galleryBridgeRetainsOnlyUnchangedPreviouslyAdmittedRows": {
     "skipped": false,
     "failed": false
   },
@@ -8654,6 +8850,38 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.ui.VisualCatalogQueriesTest#appVisualNeedsCompletedHistoryAndLiveGuardButNoPhoneScan": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.VisualCatalogQueriesTest#audioTagsCannotRestartVisualCollisionChecksButChangedAliasesMust": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.VisualCatalogQueriesTest#directFavoriteAssignmentsKeepHistoryPrecedenceAndRejectOtherLocators": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.VisualCatalogQueriesTest#hiddenVisualCandidatesKeepMixedPrecedenceForEveryQualification": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.VisualCatalogQueriesTest#mixedConsumerAcceptsOnlyMatchingVisualHistoryAndPermissionGeneration": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.VisualCatalogQueriesTest#previewIncompleteRevokedAndStaleGenerationsCannotAuthorizeActions": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.VisualCatalogQueriesTest#resolvesVisualAliasesWithoutMixedCatalogAndRequiresExactLocator": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.VisualProviderPreviewRowsTest#firstPageFiltersPrivateArchiveLegacyAndUnverifiedCandidates": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.ui.components.AlbumTrashMembershipTest#onlyExplicitMembersRemainEligibleAfterPartialCleanup": {
     "skipped": false,
     "failed": false
@@ -8698,15 +8926,15 @@
     "skipped": false,
     "failed": false
   },
-  "com.domenota.medialoader.ui.components.BackgroundLibraryProjectionTest#suspendingCatalogueBuildCannotPublishAfterAccessRevoked": {
-    "skipped": false,
-    "failed": false
-  },
   "com.domenota.medialoader.ui.components.BackgroundLibraryProjectionTest#sameBlockedKeysButDifferentAccessMustHideRetainedSnapshot": {
     "skipped": false,
     "failed": false
   },
   "com.domenota.medialoader.ui.components.BackgroundLibraryProjectionTest#serialAddressProjectionSeedsBeforeRefreshAndRejectsSupersededGeneration": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.components.BackgroundLibraryProjectionTest#suspendingCatalogueBuildCannotPublishAfterAccessRevoked": {
     "skipped": false,
     "failed": false
   },
@@ -9271,6 +9499,10 @@
     "failed": false
   },
   "com.domenota.medialoader.ui.components.PrivateWindowProtectionTest#registeredDialogsAreSecuredOnRevocationAndDisposal": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.components.PrivateWindowProtectionTest#unsettledForegroundNeverEnablesAndBackgroundScopeRevocationStillWins": {
     "skipped": false,
     "failed": false
   },
@@ -9878,15 +10110,11 @@
     "skipped": false,
     "failed": false
   },
-  "com.domenota.medialoader.ui.screens.GalleryBrowseInventoryTest#retainedScopesOnlyRemoveRowsAndNeverPromoteOrRevealMovedMembers": {
+  "com.domenota.medialoader.ui.screens.GalleryBrowseInventoryTest#hideFiltersOnlyAffectedRowsAndCarriesWarmGridWithMatchingCountsAndCover": {
     "skipped": false,
     "failed": false
   },
   "com.domenota.medialoader.ui.screens.GalleryBrowseInventoryTest#incrementalAlbumsMatchFreshCountsCoversMembershipAndStableOrder": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.ui.screens.GalleryBrowseInventoryTest#hideFiltersOnlyAffectedRowsAndCarriesWarmGridWithMatchingCountsAndCover": {
     "skipped": false,
     "failed": false
   },
@@ -9899,6 +10127,10 @@
     "failed": false
   },
   "com.domenota.medialoader.ui.screens.GalleryBrowseInventoryTest#removalOnlyGridDatesAndLabelsMatchFreshBuildForEverySort": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.screens.GalleryBrowseInventoryTest#retainedScopesOnlyRemoveRowsAndNeverPromoteOrRevealMovedMembers": {
     "skipped": false,
     "failed": false
   },
@@ -10110,6 +10342,10 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.ui.screens.LibraryModeScreensTest#galleryColdCatalogueShowsHeaderAndNoFalseAlbumCounts": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.ui.screens.LibraryModeScreensTest#galleryFavoritesAndSearchGiveViewerExactlyTheVisibleQueue": {
     "skipped": false,
     "failed": false
@@ -10123,10 +10359,6 @@
     "failed": false
   },
   "com.domenota.medialoader.ui.screens.LibraryModeScreensTest#musicScrollSurvivesPlayerReturnThroughColdProjectionAndExplicitTopStillWorks": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.ui.screens.LibraryModeScreensTest#galleryColdCatalogueShowsHeaderAndNoFalseAlbumCounts": {
     "skipped": false,
     "failed": false
   },
@@ -10195,6 +10427,10 @@
     "failed": false
   },
   "com.domenota.medialoader.ui.screens.MusicBrowseProjectionTest#largeBrowseKeepsWholeQueueAndPlaylistMissingPositions": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.screens.MusicBrowseProjectionTest#playlistSearchFiltersOnlyExistingMembersInTheirDisplayOrder": {
     "skipped": false,
     "failed": false
   },
@@ -10954,11 +11190,15 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.ui.screens.gallery.GalleryStage5ViewerTest#stableVideoSlotSurvivesQueueChangesButNotSourceOrEngineChanges": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.ui.screens.gallery.GalleryStage5ViewerTest#videoBottomUsesSameSmallerGlyphAndAction": {
     "skipped": false,
     "failed": false
   },
-  "com.domenota.medialoader.ui.screens.gallery.GalleryStage5ViewerTest#stableVideoSlotSurvivesQueueChangesButNotSourceOrEngineChanges": {
+  "com.domenota.medialoader.ui.screens.gallery.GalleryStartupPreviewTest#cachedCountsAndCameraAppearWhileLiveCatalogueIsPendingWithoutMediaActions": {
     "skipped": false,
     "failed": false
   },
@@ -11711,178 +11951,6 @@
     "failed": false
   },
   "com.domenota.medialoader.ui.theme.TransparentNavigationTest#threeButtonScrimIsDisabledAndIconsFollowDarkAndLightBackgrounds": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.data.library.GalleryStartupCatalogTest#deltaReconcilesRemovedAddedChangedRowsAndRollbackKeepsCommittedGeneration": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.data.library.GalleryStartupCatalogTest#exactGenerationRestoresCountsAndBoundedPagesAcrossInstances": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.data.library.GalleryStartupCatalogTest#invalidRowsNeverReplaceTheCommittedCatalogueAndVersionsTrackContent": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.data.library.GalleryStartupCatalogTest#revocationClearsOnlyDerivedGalleryFilesAndInvalidatesRunningWriters": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.ui.GalleryStartupFenceTest#exactDurableGenerationFenceRejectsMetadataPrivacyAndStampChanges": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.ui.GalleryStartupFenceTest#unknownHiddenAndArchiveScopesFallBackToCanonicalAdmission": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.ui.screens.gallery.GalleryStartupPreviewTest#cachedCountsAndCameraAppearWhileLiveCatalogueIsPendingWithoutMediaActions": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.data.library.VisualProviderCatalogTest#exactGenerationAndAccessRoundTripWithCollidingLegacyIds": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.data.library.VisualProviderCatalogTest#rollbackOnLostAdmissionThenCommitChangeAndDeletion": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.data.library.VisualProviderCatalogTest#rejectsIncompleteStampDuplicateAddressAndPrivateRows": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.ui.VisualProviderPreviewRowsTest#firstPageFiltersPrivateArchiveLegacyAndUnverifiedCandidates": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.data.library.VisualProviderCatalogTest#reconciliationSeedRequiresSameVersionScopeAndMonotonicGeneration": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.data.library.VisualProviderCatalogTest#addressedReadUsesFullLocatorAndCannotQualifyAsCompleteInventory": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.data.library.UnifiedMediaLibraryTest#visualCatalogChecksRawAudioAliasesIncludingPrivateAndHiddenGroups": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.data.library.VisualProviderCatalogTest#addressedDeltaRequiresExactBaselineAndRollsBackRowsCountsAndStamp": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.ui.VisualCatalogQueriesTest#resolvesVisualAliasesWithoutMixedCatalogAndRequiresExactLocator": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.ui.VisualCatalogQueriesTest#previewIncompleteRevokedAndStaleGenerationsCannotAuthorizeActions": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.ui.VisualCatalogQueriesTest#appVisualNeedsCompletedHistoryAndLiveGuardButNoPhoneScan": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.ui.VisualCatalogQueriesTest#directFavoriteAssignmentsKeepHistoryPrecedenceAndRejectOtherLocators": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.data.library.PhoneVisualDeltaTest#addressedChangesAndDeletionMatchFullScanWithoutFullMetadataQuery": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.data.library.PhoneVisualDeltaTest#missingDeletionNotificationCannotQualifyEvenWhenAnInsertionBalancesTheTotal": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.data.library.PhoneVisualDeltaTest#countFailureIgnoredGenerationAndLostStampUseFullReconciliation": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.data.library.PhoneVisualDeltaTest#changedVersionPartialAccessAndUnstampedRowsCannotEnterDelta": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.data.library.PhoneVisualDeltaTest#generationsRequireSameVolumesAndMonotonicCounters": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.data.library.PhoneVisualDeltaTest#fiveHundredAddressedDeletesStayBatchedAndRetainUnchangedRows": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.ui.VisualCatalogQueriesTest#hiddenVisualCandidatesKeepMixedPrecedenceForEveryQualification": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.data.library.VisualAppLinkCatalogTest#persistedLinksRequireExactHistoryAndPrivacyAndRetainCandidateGeneration": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.data.library.VisualAppLinkCatalogTest#interruptedReplacementRollsBackAndExplicitClearRevokesLinks": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.data.library.VisualAppLinkCatalogTest#blockedLinksAndAmbiguousSameAddressAreNeverReused": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.ui.VisualCatalogQueriesTest#audioTagsCannotRestartVisualCollisionChecksButChangedAliasesMust": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.ui.VisualCatalogQueriesTest#mixedConsumerAcceptsOnlyMatchingVisualHistoryAndPermissionGeneration": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.ui.GalleryColdStartModelTest#fullCatalogMatchesLegacyWithTwelveThousandRowsAndOneThousandHistoryLinks": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.data.library.VisualAppLinkCatalogTest#sqliteAndPreviousJsonAgreeForOneThousandSyntheticLinks": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.ui.GalleryArchiveDisplayTest#asynchronousArchiveDisplayNeverPublishesArchivedRowsAndRevokesOnPrivacyChange": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.ui.GalleryColdStartModelTest#incrementalAlbumsMatchFullCatalogAfterCoverDeletionMoveAndAccessEpochChange": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.data.download.MuzmoDownloadUrlsTest#observedDsHostUsesSameRestrictedMp3Route": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.data.library.GalleryStartupCatalogTest#headInsertionPreservesPositionsAndMetadataOfUnchangedRows": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.data.tasks.DownloadTaskFeedTest#repeatedRowsDoNotDuplicateChildrenOrCommands": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.data.tasks.DownloadTaskFeedTest#conflictingCopiesDoNotAuthorizeActions": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.data.tasks.TaskHistoryCodecTest#typedProviderFailureRetainsItsCause": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.ui.LibraryDisplayInventoryTest#galleryBridgeRetainsOnlyUnchangedPreviouslyAdmittedRows": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.ui.components.PrivateWindowProtectionTest#unsettledForegroundNeverEnablesAndBackgroundScopeRevocationStillWins": {
-    "skipped": false,
-    "failed": false
-  },
-  "com.domenota.medialoader.ui.screens.MusicBrowseProjectionTest#playlistSearchFiltersOnlyExistingMembersInTheirDisplayOrder": {
     "skipped": false,
     "failed": false
   }

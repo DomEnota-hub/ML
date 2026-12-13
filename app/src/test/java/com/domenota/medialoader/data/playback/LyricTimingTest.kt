@@ -43,4 +43,22 @@ class LyricTimingTest {
         val merged=LyricTiming.merge(manual,good,10000)
         assertEquals(manual.take(2),merged.take(2));assertEquals(LyricTimingStatus.DRAFT,merged[2].status)
     }
+    @Test fun draftHighlightAndSeekRequireExplicitPreview() {
+        val rows=listOf(LyricTimingRow("Первая строка",100,500,LyricTimingStatus.DRAFT),
+            LyricTimingRow("Припев"),LyricTimingRow("Припев",8000,9000,LyricTimingStatus.DRAFT))
+        val data=LyricTiming.display(base,rows)
+        assertTrue(data.timed.isEmpty())
+        assertEquals(-1,data.active(200));assertNull(data.seek(0,0,10000))
+        assertEquals(0,data.active(200,includeDrafts=true))
+        assertEquals(-1,data.active(500,includeDrafts=true))
+        assertEquals(-1,data.active(4000,includeDrafts=true))
+        assertEquals(2,data.active(8500,includeDrafts=true))
+        assertEquals(8000L,data.seek(2,0,10000,includeDrafts=true))
+        assertNull(data.seek(1,0,10000,includeDrafts=true))
+    }
+    @Test fun ambiguousDraftOverlapDoesNotHighlightEitherLine() {
+        val rows=listOf(LyricTimingRow("Первая строка",100,500,LyricTimingStatus.DRAFT),
+            LyricTimingRow("Припев",300,900,LyricTimingStatus.DRAFT))
+        assertEquals(-1,LyricTiming.active(rows,400,true))
+    }
 }

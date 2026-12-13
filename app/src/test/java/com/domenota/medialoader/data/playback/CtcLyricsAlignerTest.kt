@@ -62,4 +62,13 @@ class CtcLyricsAlignerTest {
         assertArrayEquals(longArrayOf(80,360),r.endsMs)
         assertTrue(r.trusted.all{it})
     }
+    @Test fun stage13KeepsConditionalAnchorsAsDraftsWithoutChangingLegacyGate() {
+        val p=peaks(33,1,33,2,33,3,33,4,33,5,33,0,33,11,33,7,33,8,33,9,33,10,33)
+        val lines=arrayOf("абвгд","ежзий")
+        assertNull(CtcLyricsAligner.align(p,lines){})
+        val result=requireNotNull(CtcLyricsAligner.alignResearchDraft(p,lines,{}){})
+        assertTrue(result.onsetsMs[0]>=0)
+        assertEquals(-1L,result.onsetsMs[1])
+        assertTrue(result.trusted.none{it})
+    }
 }

@@ -35,10 +35,10 @@ public final class Stage13Dsp {
     }
     /** Deterministic band-limited sample conversion. Not FFmpeg bitwise parity. */
     public static final class Resample {
-        private final Pcm source;private final int outputRate;
+        private final Pcm source;private final int outputRate, outputSize;
         private final float[][] kernels=new float[1024][32];
         public Resample(Pcm source,int rate){
-            this.source=source;outputRate=rate;
+            this.source=source;outputRate=rate;outputSize=(int)Math.round(source.size()*(double)rate/source.rate);
             if(rate!=44100&&rate!=48000)throw new IllegalArgumentException("Output rate");
             double cutoff=Math.min(1.0,(double)rate/source.rate)*.94;
             for(int p=0;p<1024;p++){
@@ -51,7 +51,7 @@ public final class Stage13Dsp {
                 for(int k=0;k<32;k++)kernels[p][k]/=(float)sum;
             }
         }
-        public int size(){return (int)Math.round(source.size()*(double)outputRate/source.rate);}
+        public int size(){return outputSize;}
         public float at(int index,int channel){
             if(index<0||index>=size())return 0;
             if(outputRate==source.rate)return source.get(index,channel);
@@ -94,11 +94,16 @@ public final class Stage13Dsp {
     /** UVR layout [1,4,2048,256], channel-real/imag, zero-padded outer core. */
     public static float[] uvrInput(Resample source,int coreStart,Runnable check){
         float[] out=new float[4*FREQ_UVR*FRAMES_UVR];double[] re=new double[FFT_UVR],im=new double[FFT_UVR];
-        for(int c=0;c<2;c++)for(int t=0;t<FRAMES_UVR;t++){
+        double[] window=new double[FFT_UVR];for(int j=0;j<window.length;j++)window[j]=hann(j,FFT_UVR);
+        float[] raw=new float[CHUNK];
+        for(int c=0;c<2;c++){
+          for(int i=0;i<raw.length;i++){if((i&4095)==0)check.run();raw[i]=source.at(coreStart-TRIM+i,c);}
+          for(int t=0;t<FRAMES_UVR;t++){
             check.run();
-            for(int j=0;j<FFT_UVR;j++){re[j]=source.at(coreStart-TRIM+reflect(t*HOP_UVR+j-TRIM,CHUNK),c)*hann(j,FFT_UVR);im[j]=0;}
+            for(int j=0;j<FFT_UVR;j++){re[j]=raw[reflect(t*HOP_UVR+j-TRIM,CHUNK)]*window[j];im[j]=0;}
             fft(re,im,false);
             for(int f=0;f<FREQ_UVR;f++){out[((c*2)*FREQ_UVR+f)*FRAMES_UVR+t]=(float)re[f];out[((c*2+1)*FREQ_UVR+f)*FRAMES_UVR+t]=(float)im[f];}
+          }
         }
         return out;
     }
@@ -107,6 +112,7 @@ public final class Stage13Dsp {
         if(planes.length!=4*FREQ_UVR*FRAMES_UVR||count<0||count>CORE)throw new IllegalArgumentException("UVR shape");
         float[] mono=new float[CHUNK+FFT_UVR],norm=new float[mono.length];
         double[] re=new double[FFT_UVR],im=new double[FFT_UVR];
+        double[] window=new double[FFT_UVR];for(int j=0;j<window.length;j++)window[j]=hann(j,FFT_UVR);
         for(int c=0;c<2;c++)for(int t=0;t<FRAMES_UVR;t++){
             check.run();
             for(int f=0;f<FREQ_UVR;f++){
@@ -115,7 +121,7 @@ public final class Stage13Dsp {
                 re[f]=r;im[f]=m;if(f>0){re[FFT_UVR-f]=r;im[FFT_UVR-f]=-m;}
             }
             re[FREQ_UVR]=0;im[FREQ_UVR]=0;fft(re,im,true);
-            for(int j=0;j<FFT_UVR;j++){int i=t*HOP_UVR+j;double w=hann(j,FFT_UVR);mono[i]+=(float)(re[j]*w*.5);if(c==0)norm[i]+=(float)(w*w);}
+            for(int j=0;j<FFT_UVR;j++){int i=t*HOP_UVR+j;double w=window[j];mono[i]+=(float)(re[j]*w*.5);if(c==0)norm[i]+=(float)(w*w);}
         }
         for(int j=0;j<count;j++){if((j&4095)==0)check.run();int i=j+2*TRIM;float x=mono[i]/Math.max(norm[i],1e-10f);out.add(x,x);}
     }
@@ -124,9 +130,10 @@ public final class Stage13Dsp {
         if(pcm.length<=1000||pcm.length>1200000||mel.length!=80*1025)throw new IllegalArgumentException("TIFA feature shape");
         int frames=pcm.length/480;float[][] out=new float[frames][80];
         double[] re=new double[2048],im=new double[2048],mag=new double[1025];
+        double[] window=new double[2048];for(int i=0;i<window.length;i++)window[i]=hann(i,2048);
         for(int t=0;t<frames;t++){
             check.run();
-            for(int i=0;i<2048;i++){re[i]=pcm[reflect(t*480+i-784,pcm.length)]*hann(i,2048);im[i]=0;}
+            for(int i=0;i<2048;i++){re[i]=pcm[reflect(t*480+i-784,pcm.length)]*window[i];im[i]=0;}
             fft(re,im,false);for(int f=0;f<1025;f++)mag[f]=Math.hypot(re[f],im[f]);
             for(int m=0;m<80;m++){double sum=0;for(int f=0;f<1025;f++)sum+=mel[m*1025+f]*mag[f];out[t][m]=(float)Math.log(Math.max(1e-5,sum));}
         }
