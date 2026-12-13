@@ -39,6 +39,8 @@ internal class PrivateWindowProtection(private val activity:Activity,
     private var lastDecision:String?=null
     private var closed=false
     private var publicRecentsCandidate=false
+    private var publicRecentsSettled=false
+    private var lastRecentsDecision:String?=null
     private val protectedSurfaces=mutableSetOf<Any>()
     private val recents=RecentsSnapshotGate(::recentsSafe,{resumed&&focused},::afterRenderedFrame) { enabled ->
         if(Build.VERSION.SDK_INT>=33)activity.setRecentsScreenshotEnabled(enabled)
@@ -50,13 +52,34 @@ internal class PrivateWindowProtection(private val activity:Activity,
     }
     // Route changes revoke synchronously. A later safe composition may enable
     // only after a public frame has actually been submitted to the renderer.
-    fun invalidateRecents(){publicRecentsCandidate=false;recents.refresh(false)}
-    fun setPublicRecentsCandidate(value:Boolean,settled:Boolean=value){publicRecentsCandidate=value;recents.refresh(settled)}
-    fun protectRecents(token:Any){protectedSurfaces.add(token);recents.refresh()}
-    fun releaseRecents(token:Any){protectedSurfaces.remove(token);recents.refresh()}
-    private fun recentsSafe():Boolean = Build.VERSION.SDK_INT>=33&&publicRecentsCandidate&&!privateScope&&dialogs.isEmpty()&&
-        protectedSurfaces.isEmpty()&&!inheritedSecure&&!activity.window.isSecure()&&
-        !(liveAuthorized?.invoke()?:unlocked)&&!closed
+    fun invalidateRecents(){publicRecentsCandidate=false;publicRecentsSettled=false;refreshRecents(false)}
+    fun setPublicRecentsCandidate(value:Boolean,settled:Boolean=value){publicRecentsCandidate=value;publicRecentsSettled=settled;refreshRecents(settled)}
+    fun protectRecents(token:Any){protectedSurfaces.add(token);refreshRecents()}
+    fun releaseRecents(token:Any){protectedSurfaces.remove(token);refreshRecents()}
+    private fun recentsBlockReason():String?=when{
+        Build.VERSION.SDK_INT<33->"SDK"
+        closed->"CLOSED"
+        privateScope->"PRIVATE_SCOPE"
+        (liveAuthorized?.invoke()?:unlocked)->"PRIVATE_AUTHORIZED"
+        dialogs.isNotEmpty()->"PRIVATE_DIALOG"
+        protectedSurfaces.isNotEmpty()->"PROTECTED_SURFACE"
+        inheritedSecure||activity.window.isSecure()->"SECURE_WINDOW"
+        !publicRecentsCandidate->"ROUTE_NOT_ADMITTED"
+        else->null
+    }
+    private fun recentsSafe():Boolean=recentsBlockReason()==null
+    private fun refreshRecents(settled:Boolean=publicRecentsSettled){
+        val reason=recentsBlockReason()?:when{
+            !resumed||!focused->"BACKGROUND_OR_FOCUS"
+            !settled->"TRANSITION"
+            else->"PUBLIC_FRAME"
+        }
+        if(reason!=lastRecentsDecision){
+            AppLog.d("Privacy","RECENTS_POLICY reason=$reason resumed=$resumed focused=$focused settled=$settled")
+            lastRecentsDecision=reason
+        }
+        recents.refresh(settled)
+    }
     private fun afterRenderedFrame(callback:()->Unit):Boolean {
         if(Build.VERSION.SDK_INT<33)return false
         val decor=activity.window.decorView
@@ -94,7 +117,7 @@ internal class PrivateWindowProtection(private val activity:Activity,
             focused,focusedDialogs.isNotEmpty(),locked,inheritedSecure,state)
         activity.window.setSecure(inheritedSecure||((privateScope||dialogs.isNotEmpty())&&!capture))
         dialogs.forEach { it.setSecure(!capture||it !in focusedDialogs) }
-        recents.refresh()
+        refreshRecents()
         // Diagnostic evidence contains policy booleans only, never names, paths, or private IDs.
         if((privateScope||dialogs.isNotEmpty())&&(state.active||lastDecision!=null)){
             val decision="scope=$privateScope unlocked=$authorized resumed=$resumed activityFocus=$focused dialogFocus=${focusedDialogs.isNotEmpty()} locked=$locked inherited=$inheritedSecure active=${state.active} screenshots=${state.screenshots} foreground=${state.foreground} sdk=${Build.VERSION.SDK_INT} allowed=$capture secure=${activity.window.isSecure()} dialogSecure=${focusedDialogs.all { it.isSecure() }}"
@@ -104,7 +127,7 @@ internal class PrivateWindowProtection(private val activity:Activity,
     }
     fun close(){
         closed=true
-        recents.refresh()
+        refreshRecents()
         if(owners[activity]===this)owners.remove(activity)
         // Disposal may happen while private content is still the last rendered frame.
         if(privateScope||inheritedSecure||dialogs.isNotEmpty())activity.window.setSecure(true)
