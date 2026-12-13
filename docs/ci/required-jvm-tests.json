@@ -11853,5 +11853,37 @@
   "com.domenota.medialoader.ui.GalleryColdStartModelTest#incrementalAlbumsMatchFullCatalogAfterCoverDeletionMoveAndAccessEpochChange": {
     "skipped": false,
     "failed": false
+  },
+  "com.domenota.medialoader.data.download.MuzmoDownloadUrlsTest#observedDsHostUsesSameRestrictedMp3Route": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.library.GalleryStartupCatalogTest#headInsertionPreservesPositionsAndMetadataOfUnchangedRows": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.tasks.DownloadTaskFeedTest#repeatedRowsDoNotDuplicateChildrenOrCommands": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.tasks.DownloadTaskFeedTest#conflictingCopiesDoNotAuthorizeActions": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.tasks.TaskHistoryCodecTest#typedProviderFailureRetainsItsCause": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.LibraryDisplayInventoryTest#galleryBridgeRetainsOnlyUnchangedPreviouslyAdmittedRows": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.components.PrivateWindowProtectionTest#unsettledForegroundNeverEnablesAndBackgroundScopeRevocationStillWins": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.screens.MusicBrowseProjectionTest#playlistSearchFiltersOnlyExistingMembersInTheirDisplayOrder": {
+    "skipped": false,
+    "failed": false
   }
 }
