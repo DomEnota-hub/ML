@@ -1,7 +1,7 @@
 name: MediaLoader independent checks
 on:
   push:
-    branches: ['research/ml-ci-optimization-20261126', 'research/ml-ci-independent-v3']
+    branches: ['research/ml-ci-optimization-20261126', 'research/ml-ci-independent-v3', 'research/lyrics-stage13-android-pilot']
   workflow_dispatch:
     inputs:
       stages:
