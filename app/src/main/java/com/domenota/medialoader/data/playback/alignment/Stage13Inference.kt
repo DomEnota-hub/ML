@@ -205,18 +205,26 @@ internal object Stage13Inference {
             variants.mapNotNull(::encodeLine).also{if(it.isEmpty())AppLog.i("LyricsAlignment","STAGE13_UNSUPPORTED : index=$i : reason="+(if(variants.isEmpty())LyricsPhoneticText.rejection(lines[i]) else "PHONEME_MAPPING"))}
         }
     }
-    private fun refine(context:Context,root:File,audio:Stage13Dsp.Pcm,encoded:List<Encoded?>,anchors:CtcLyricsAligner.Result,
-        duration:Long,mode:String,windows:Array<Stage13LocalAp.Window?>,wanted:BooleanArray,
-        check:()->Unit,progress:(Int)->Unit):Array<Stage13Fusion.Candidate?> {
-        val rows=arrayOfNulls<Stage13Fusion.Candidate>(encoded.size)
-        val resample=Stage13Dsp.Resample(audio,48000)
+    /** One session for all MIX refinements. Close it before UVR to keep native memory bounded. */
+    private class TifaPass(val model:OrtSession,val mel:FloatArray)
+    private fun <T> withTifa(context:Context,root:File,mode:String,block:(TifaPass)->T):T{
         val mel=FloatArray(80*1025)
         ByteBuffer.wrap(File(root,"tifa_mel.f32").readBytes()).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().get(mel)
         memory(context)
         AppLog.i("LyricsAlignment","STAGE13_MODEL · model=TIFA · mode=$mode · stage=SESSION_OPEN")
-        session(File(root,"tifa.onnx")).use{model->
+        return session(File(root,"tifa.onnx")).use{model->
             AppLog.i("LyricsAlignment","STAGE13_MODEL · model=TIFA · mode=$mode · stage=SESSION_READY")
-            var firstRun=true
+            block(TifaPass(model,mel))
+        }
+    }
+    private fun refine(context:Context,pass:TifaPass,audio:Stage13Dsp.Pcm,encoded:List<Encoded?>,anchors:CtcLyricsAligner.Result,
+        duration:Long,mode:String,windows:Array<Stage13LocalAp.Window?>,wanted:BooleanArray,
+        check:()->Unit,progress:(Int)->Unit):Array<Stage13Fusion.Candidate?> {
+        val rows=arrayOfNulls<Stage13Fusion.Candidate>(encoded.size)
+        val resample=Stage13Dsp.Resample(audio,48000)
+        val model=pass.model
+        val mel=pass.mel
+        var firstRun=true
             for(i in encoded.indices){
                 check()
                 try{
@@ -262,7 +270,6 @@ internal object Stage13Inference {
                     check();AppLog.w("LyricsAlignment","STAGE13_LINE_ERROR · mode=$mode · index=$i · type=${error.javaClass.simpleName}")
                 }finally{progress(i+1)}
             }
-        }
         return rows
     }
     private fun separate(context:Context,root:File,mix:Stage13Dsp.Pcm,cores:BooleanArray,check:()->Unit,progress:(Int)->Unit):Stage13Dsp.Pcm{
@@ -367,18 +374,20 @@ internal object Stage13Inference {
             var vocals:Stage13Dsp.Pcm?=null
             try {
                 progress("TIFA · исходное аудио",27)
-                val a=filterSearch(refine(context,root,mix,encoded,anchors,duration,"MIX",windows,eligible,::check){n->
-                    progress("TIFA · исходное аудио",27+n*23/lines.size)
-                })
                 val empty=arrayOfNulls<Stage13Fusion.Candidate>(lines.size)
+                val (a,first)=withTifa(context,root,"MIX"){pass->
+                val a=filterSearch(refine(context,pass,mix,encoded,anchors,duration,"MIX",windows,eligible,::check){n->
+                    progress("TIFA · исходное аудио",27+n*20/lines.size)
+                })
                 var first=Stage13Fusion.fuse(base,a,empty,duration,::check)
-                // Only retry alternate pronunciation on rows without strong selected acoustic evidence.
+                // Strong original phonetic evidence is not a pronunciation problem, even when
+                // the ordered fusion selected its GigaAM anchor. Retry conflicts separately.
                 for(variant in 1..2){
                     val wantedAlt=BooleanArray(lines.size){i->eligible[i]&&pronunciations[i].size>variant&&
-                        (first.sources[i]!=Stage13Fusion.MIX||a[i]?.strong()!=true)}
+                        a[i]?.strong()!=true}
                     if(!wantedAlt.any{it})continue
                     val alt=pronunciations.map{it.getOrNull(variant)}
-                    val candidates=refine(context,root,mix,alt,anchors,duration,"MIX",windows,wantedAlt,::check){}
+                    val candidates=refine(context,pass,mix,alt,anchors,duration,"MIX",windows,wantedAlt,::check){}
                     var accepted=0
                     for(i in candidates.indices){
                         val c=candidates[i]?:continue
@@ -388,17 +397,49 @@ internal object Stage13Inference {
                         if(prior!=null&&c.score(base[i])<=prior.score(base[i]))continue
                         a[i]=c
                         val trial=Stage13Fusion.fuse(base,a,empty,duration,::check)
-                        if(trial.matched()>=first.matched()&&trial.sources[i]==Stage13Fusion.MIX){first=trial;accepted++}
+                        if(trial.matched()>=first.matched()&&trial.sources[i]==Stage13Fusion.MIX&&
+                            first.sources.indices.all{first.sources[it]==Stage13Fusion.NONE||trial.sources[it]!=Stage13Fusion.NONE}){first=trial;accepted++}
                         else a[i]=prior
                     }
                     AppLog.i("LyricsAlignment","STAGE13_ALTERNATIVE : pass=$variant : accepted=$accepted")
                 }
+                // Repair genuine conflicts by acoustic re-inference of the pair on narrower
+                // search proposals. Never save a proposed boundary or sacrifice a covered row.
+                var attempts=0
+                var recovered=0
+                if(!independent)for(i in a.indices){
+                    if(attempts>=4)break
+                    if(first.sources[i]!=Stage13Fusion.NONE||a[i]?.strong()!=true)continue
+                    for(j in intArrayOf(i-1,i+1)){
+                        if(attempts>=4||first.sources[i]!=Stage13Fusion.NONE)break
+                        val proposed=Stage13Fusion.conflictWindows(i,j,a,first,windows)?:continue
+                        attempts++
+                        val wantedPair=BooleanArray(lines.size){proposed[it]!=null}
+                        val retryRows=refine(context,pass,mix,encoded,anchors,duration,"MIX",proposed,wantedPair,::check){}
+                        val x=retryRows[i];val y=retryRows[j]
+                        if(x==null||y==null||!Stage13GapSearch.admissible(x,phoneCounts[i])||
+                            !Stage13GapSearch.admissible(y,phoneCounts[j]))continue
+                        val oldX=a[i];val oldY=a[j]
+                        a[i]=x;a[j]=y
+                        val trial=Stage13Fusion.fuse(base,a,empty,duration,::check)
+                        if(trial.matched()>first.matched()&&trial.sources[i]==Stage13Fusion.MIX&&
+                            trial.sources[j]==Stage13Fusion.MIX&&first.sources.indices.all{
+                                first.sources[it]==Stage13Fusion.NONE||trial.sources[it]!=Stage13Fusion.NONE
+                            }){first=trial;recovered++}
+                        else{a[i]=oldX;a[j]=oldY}
+                    }
+                }
+                AppLog.i("LyricsAlignment","STAGE13_CONFLICT : attempts=$attempts : recovered=$recovered")
+                a to first
+                }
                 trace.phase("MIX_DONE"," · candidates=${a.count{it!=null}} · matched=${first.matched()} · mix=${first.count(Stage13Fusion.MIX)} · giga=${first.count(Stage13Fusion.GIGA)} · adjusted=${first.adjusted}")
-                val wanted=if(independent)BooleanArray(lines.size) else Stage13Fusion.prioritizeVocal(base,a,first,eligible)
+                val requested=if(independent)BooleanArray(lines.size) else Stage13Fusion.prioritizeVocal(base,a,first,eligible)
                 val samples=Stage13Dsp.Resample(mix,44100).size()
-                val vocalWindows=Stage13Fusion.vocalWindows(windows,wanted,base,a,first)
+                val vocalWindows=Stage13Fusion.vocalWindows(windows,requested,base,a,first)
+                val originalCores=Stage13Fusion.vocalCores(vocalWindows,requested,samples)
+                val wanted=Stage13Fusion.budgetVocal(vocalWindows,requested,a,first,samples)
                 val cores=Stage13Fusion.vocalCores(vocalWindows,wanted,samples)
-                AppLog.i("LyricsAlignment","STAGE13_UVR_PLAN · rows=${wanted.count{it}} · cores=${cores.count{it}} · totalCores=${cores.size} · narrowed=${windows.indices.count{windows[it]!==vocalWindows[it]}}")
+                AppLog.i("LyricsAlignment","STAGE13_UVR_PLAN · rows=${wanted.count{it}} · requestedRows=${requested.count{it}} · cores=${cores.count{it}} · requestedCores=${originalCores.count{it}} · totalCores=${cores.size} · narrowed=${windows.indices.count{windows[it]!==vocalWindows[it]}}")
                 var b=empty
                 if(cores.any{it}){
                     try{
@@ -407,9 +448,11 @@ internal object Stage13Inference {
                         vocals=v
                         mix.clear();trace.phase("UVR_DONE"," · samples=${v.size()} · cores=${cores.count{it}}")
                         progress("TIFA · вокал",75)
-                        b=filterSearch(refine(context,root,v,encoded,anchors,duration,"VOCAL",vocalWindows,wanted,::check){n->
-                            progress("TIFA · вокал",75+n*23/lines.size)
-                        })
+                        b=withTifa(context,root,"VOCAL"){pass->
+                            filterSearch(refine(context,pass,v,encoded,anchors,duration,"VOCAL",vocalWindows,wanted,::check){n->
+                                progress("TIFA · вокал",75+n*23/lines.size)
+                            })
+                        }
                     }catch(error:OrtException){
                         check();AppLog.w("LyricsAlignment","STAGE13_OPTIONAL_VOCAL_FAILED · type=${error.javaClass.simpleName}")
                     }catch(error:AlignmentMemoryUnavailable){
