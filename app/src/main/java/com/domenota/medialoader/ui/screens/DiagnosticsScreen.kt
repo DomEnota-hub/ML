@@ -301,7 +301,7 @@ fun DiagnosticsScreen(
                                     else (if (running) "Предыдущая: " else "Последняя: ") +
                                         "${formatDiagnosticDate(lastCheckedAt!!)} : " +
                                         (when (lastMode) {
-                                            DiagnosticMode.LOCAL -> "локальная"
+                                            DiagnosticMode.LOCAL -> if(lastCompletedRun?.findings?.size==DiagnosticModeChecks.visible(specs,DiagnosticMode.LOCAL).size)"локальная" else "выборочная локальная"
                                             DiagnosticMode.FULL -> "полная"
                                             else -> "с сетью"
                                         }),
