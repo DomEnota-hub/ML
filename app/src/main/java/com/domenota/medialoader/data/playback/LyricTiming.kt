@@ -131,6 +131,39 @@ internal object LyricTiming {
         return result.takeIf{valid(it,duration)}?:manual
     }
 
+    /** Rerunning inference must not reduce saved coverage or erase confirmed AI intervals.
+     * Coverage alone cannot establish acoustic accuracy. The manual record is separate. */
+    fun preserveAiCoverage(previous:List<LyricTimingRow>?,fresh:List<LyricTimingRow>,duration:Long):List<LyricTimingRow> {
+        fun complete(r:LyricTimingRow)=r.startMs!=null&&r.endMs!=null&&r.endMs>r.startMs
+        fun ordered(rows:List<LyricTimingRow>):Boolean {
+            if(!valid(rows,duration))return false
+            var end=0L
+            for(r in rows)if(complete(r)){
+                if(requireNotNull(r.startMs)<end)return false
+                end=requireNotNull(r.endMs)
+            }
+            return true
+        }
+        if(previous==null||previous.map{it.text}!=fresh.map{it.text}||!ordered(previous)||
+            previous.any{it.status !in setOf(LyricTimingStatus.UNSET,LyricTimingStatus.AI,LyricTimingStatus.DRAFT)})return fresh
+        if(!ordered(fresh))return previous
+        val oldCount=previous.count(::complete)
+        val newCount=fresh.count(::complete)
+        val preferOld=newCount<oldCount||previous.any{it.confirmed}
+        val result=(if(preferOld)previous else fresh).toMutableList()
+        val alternate=if(preferOld)fresh else previous
+        for(i in result.indices){
+            if(complete(result[i]))continue
+            val row=alternate[i]
+            if(!complete(row))continue
+            val start=requireNotNull(row.startMs);val end=requireNotNull(row.endMs)
+            if(result.take(i).any{complete(it)&&requireNotNull(it.endMs)>start}||
+                result.drop(i+1).any{complete(it)&&requireNotNull(it.startMs)<end})continue
+            result[i]=row
+        }
+        return result.takeIf{ordered(it)&&it.count(::complete)>=oldCount}?:previous
+    }
+
     /** Keep every user-edited/cleared row. Only fill untouched source/unset rows with exact occurrence matches. */
     fun merge(manual:List<LyricTimingRow>,ai:List<LyricTimingRow>,duration:Long):List<LyricTimingRow> {
         if(manual.map{it.text}!=ai.map{it.text})return manual
