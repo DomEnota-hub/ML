@@ -84,7 +84,15 @@ internal fun LyricsTimingEditor(player:Player,positionMs:Long,durationMs:Long,in
     val missing=remember(rows){LyricTiming.missingIndices(rows)}
     val visible=remember(rows,missingOnly,missing){if(missingOnly)missing else rows.indices.toList()}
     val row=rows.getOrNull(selected)
-    val valid=LyricTiming.valid(rows,durationMs)
+    // Only explicit edits become manual. Unchanged AI drafts retain provenance.
+    val saveRows=remember(rows,initial){
+        rows.mapIndexed{i,r->
+            val old=initial.getOrNull(i)
+            if(r.status==LyricTimingStatus.DRAFT&&LyricTiming.hasInterval(r)&&r!=old)
+                r.copy(status=LyricTimingStatus.MANUAL) else r
+        }
+    }
+    val valid=LyricTiming.valid(saveRows,durationMs)
     fun usable()=!currentBusy&&currentAllowed()
     fun seek(value:Long){if(usable()&&player.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM))
         player.seekTo(value.coerceIn(0,(durationMs-1).coerceAtLeast(0)))}
@@ -354,7 +362,7 @@ internal fun LyricsTimingEditor(player:Player,positionMs:Long,durationMs:Long,in
                 if(!realtime)TextButton(onClick={if(confirm())nextLine()},enabled=!busy&&row?.startMs!=null&&row.endMs!=null){Text("Подтвердить")}
             }
             (notice?:message)?.let{Text(it,color=colors.error,style=MaterialTheme.typography.bodySmall)}
-            Button(onClick={if(usable())onSave(rows)},enabled=!busy&&valid,modifier=Modifier.fillMaxWidth().padding(bottom=4.dp).testTag("timing-save"),
+            Button(onClick={if(usable())onSave(saveRows)},enabled=!busy&&valid,modifier=Modifier.fillMaxWidth().padding(bottom=4.dp).testTag("timing-save"),
                 colors=ButtonDefaults.buttonColors(containerColor=accent,contentColor=colors.onPrimary)){
                 Text(if(busy)"Сохранение…" else "Сохранить синхронизацию")
             }
