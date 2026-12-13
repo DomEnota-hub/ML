@@ -174,4 +174,21 @@ class DiagnosticCoordinatorTest {
                 probe("source.same") { success() }))
         }.isFailure)
     }
+
+    @Test fun selectedComponentRunsOnlyItsLocalProbesWithoutNetworkConsent() = runBlocking {
+        var local=0;var other=0;var network=0
+        fun p(code:String,component:DiagnosticComponent,scope:DiagnosticScope,body:()->Unit)=object:DiagnosticProbe {
+            override val spec=DiagnosticCheckSpec(code,component,DiagnosticImpact.OPTIONAL,scope)
+            override suspend fun check():DiagnosticOutcome {body();return success()}
+        }
+        val coordinator=DiagnosticCoordinator(listOf(
+            p("gallery.synthetic",DiagnosticComponent.GALLERY,DiagnosticScope.LOCAL){local++},
+            p("gallery.network",DiagnosticComponent.GALLERY,DiagnosticScope.NETWORK){network++},
+            p("music.synthetic",DiagnosticComponent.MUSIC,DiagnosticScope.LOCAL){other++}
+        ))
+        val result=coordinator.run(components=setOf(DiagnosticComponent.GALLERY))
+        assertEquals(1,local);assertEquals(0,other);assertEquals(0,network)
+        assertEquals(2,result.findings.size)
+        assertEquals(DiagnosticState.UNCHECKED,result.findings.last().state)
+    }
 }
