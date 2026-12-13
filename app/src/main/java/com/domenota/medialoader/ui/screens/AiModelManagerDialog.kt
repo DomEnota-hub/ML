@@ -335,7 +335,7 @@ internal fun AiModelManagerDialog(onDismiss: () -> Unit) {
                         verticalAlignment = Alignment.CenterVertically) {
                         Text("Обработка на устройстве", style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                        Text(if (checking) "…" else "${ready.values.count { it }}/${AiModelCatalog.visibleEntries(experimental).size}",
+                        Text(if (checking) "…" else "${ready.values.count { it }+(if(stage13Ready)1 else 0)}/${AiModelCatalog.visibleEntries(experimental).size+1}",
                             fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
                     }
                     val enabled = !checking && active == null
@@ -361,8 +361,9 @@ internal fun AiModelManagerDialog(onDismiss: () -> Unit) {
                             Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
                                 Icon(Icons.Rounded.AutoFixHigh,null,tint=MaterialTheme.colorScheme.primary,modifier=Modifier.size(32.dp))
                                 Column(Modifier.weight(1f)){
-                                    Text("UVR + TIFA · Stage 13",fontWeight=FontWeight.SemiBold)
-                                    Text(if(stage13Ready)"Проверенный локальный пакет" else "Импорт ZIP · экспериментальная синхронизация",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("UVR + TIFA",fontWeight=FontWeight.SemiBold)
+                                    Text("Синхронизация текста песни: 186 МБ",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(if(stage13Ready)"Установлен: доступен офлайн" else "Не установлен: установка из файла",style=MaterialTheme.typography.bodySmall,color=if(stage13Ready)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 if(stage13Ready)IconButton(enabled=enabled,onClick={
                                     active="stage13";removing=true;error=null
@@ -374,7 +375,7 @@ internal fun AiModelManagerDialog(onDismiss: () -> Unit) {
                                     }
                                 }){Icon(Icons.Rounded.DeleteOutline,"Удалить пакет UVR + TIFA",tint=MaterialTheme.colorScheme.error)}
                                 else IconButton(enabled=enabled,onClick={stage13Picker.launch(arrayOf("application/zip","application/octet-stream","*/*"))}){
-                                    Icon(Icons.Rounded.FolderOpen,"Импортировать пакет UVR + TIFA")
+                                    Icon(Icons.Rounded.FolderOpen,"Установить пакет UVR + TIFA из файла")
                                 }
                             }
                         }
@@ -388,7 +389,7 @@ internal fun AiModelManagerDialog(onDismiss: () -> Unit) {
                         "lama" -> "LaMa"; "mobile" -> "MobileSAM"; "people" -> "EfficientDet";
                         "glare" -> "SRNet"; "reflection" -> "DExNet"; "gigaam" -> "GigaAM"; "stage13" -> "UVR + TIFA"; else -> "AI-модель"
                     }
-                    Text(if (removing) "Удаление · $label" else "$label · $progress%",
+                    Text(if (removing) "Удаление: $label" else "$label: $progress%",
                         style = MaterialTheme.typography.bodySmall)
                     if (removing) LinearProgressIndicator(Modifier.fillMaxWidth())
                     else {
@@ -425,7 +426,7 @@ private fun ModelRow(
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(entry.title, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
-                Text(listOfNotNull(entry.purpose, entry.sizeLabel).joinToString(" · "),
+                Text(listOfNotNull(entry.purpose, entry.sizeLabel).joinToString(": "),
                     color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                 Text(AiModelCatalog.status(entry, ready, checking, result, reflectionBundled),
                     color = when {
