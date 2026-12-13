@@ -163,11 +163,11 @@ internal object Stage13Inference {
         AppLog.i("LyricsAlignment","STAGE13_G2P · stage=COMPLETE · generated=$generated · unresolved=$unresolved · runtimePending=${pending.size}")
         if(unresolved>0)AppLog.w("LyricsAlignment","STAGE13_G2P · stage=PARTIAL · unresolved=$unresolved · affectedLinesRemainUnset=true")
     }
-    private fun encode(root:File,lines:List<String>,check:()->Unit):List<Encoded?> {
-        val normalized=lines.map{LyricsPhoneticText.normalize(it)}
+    private fun encode(root:File,lines:List<String>,check:()->Unit):List<List<Encoded>> {
+        val normalized=lines.map{LyricsPhoneticText.alternatives(it)}
         val wordPattern=Regex("[а-яё]+")
         val alphabet="абвгдеёжзийклмнопрстуфхцчшщъыьэюя"
-        val words=normalized.filterNotNull().flatMap{wordPattern.findAll(it).map{m->m.value}.toList()}.toSet()
+        val words=normalized.flatten().flatMap{wordPattern.findAll(it).map{m->m.value}.toList()}.toSet()
         require(words.size<=8000){"Слишком большой словарь текста"}
         val wanted=words+words.map{it.replace('ё','е')}
         val known=HashMap<String,List<String>>()
@@ -183,9 +183,9 @@ internal object Stage13Inference {
         }
         g2p(root,words,known,check)
         val vocab=JSONObject(File(root,"vocabulary.json").readText()).getJSONObject("symbols")
-        return normalized.map{line->
+        fun encodeLine(line:String):Encoded? {
             check()
-            if(line==null||line.any{it.isLetterOrDigit()&&it !in alphabet})null
+            return if(line.any{it.isLetterOrDigit()&&it !in alphabet})null
             else{
                 val ids=ArrayList<Int>();val groups=ArrayList<Int>();var supported=true
                 for((index,match) in wordPattern.findAll(line).withIndex()){
@@ -200,6 +200,9 @@ internal object Stage13Inference {
                 }
                 if(supported&&ids.isNotEmpty()&&ids.size<=800)Encoded(ids.toIntArray(),groups.toIntArray())else null
             }
+        }
+        return normalized.mapIndexed{i,variants->
+            variants.mapNotNull(::encodeLine).also{if(it.isEmpty())AppLog.i("LyricsAlignment","STAGE13_UNSUPPORTED : index=$i : reason="+(if(variants.isEmpty())LyricsPhoneticText.rejection(lines[i]) else "PHONEME_MAPPING"))}
         }
     }
     private fun refine(context:Context,root:File,audio:Stage13Dsp.Pcm,encoded:List<Encoded?>,anchors:CtcLyricsAligner.Result,
@@ -305,7 +308,8 @@ internal object Stage13Inference {
         return Stage13Models(context).withVerified{root->
             check();trace.phase("MODELS_VERIFIED")
             progress("Подготовка фонем",1)
-            val encoded=encode(root,lines,::check)
+            val pronunciations=encode(root,lines,::check)
+            val encoded=pronunciations.map{it.firstOrNull()}
             trace.phase("G2P_DONE"," · supported=${encoded.count{it!=null}} · total=${lines.size}")
             if(encoded.none{it!=null}){
                 AppLog.w("LyricsAlignment","STAGE13_REJECT · reason=NO_SUPPORTED_PHONEMES")
@@ -314,7 +318,7 @@ internal object Stage13Inference {
             check()
             var decoded:Stage13Dsp.Pcm?=null
             val retry=cachedAnchors()
-            val anchors=if(retry!=null && GigaAmModelStore(context).verifyInstalled()){
+            val inferred=if(retry!=null && GigaAmModelStore(context).verifyInstalled()){
                 check();progress("Повторное использование анализа",25)
                 trace.phase("GIGAAM_REUSED"," · anchors=${retry.onsetsMs.count{it>=0}}")
                 retry
@@ -325,12 +329,8 @@ internal object Stage13Inference {
                 decoded=both.native
                 both.mono
             })
-            if(anchors==null||anchors.onsetsMs.none{it>=0}){
-                decoded?.clear()
-                AppLog.i("LyricsAlignment","STAGE13_REJECT · reason=NO_ACOUSTIC_ANCHOR")
-                return@withVerified null
-            }
-            check();rememberAnchors(anchors)
+            val anchors=inferred?:CtcLyricsAligner.Result(LongArray(lines.size){-1},LongArray(lines.size){-1},Double.NaN,BooleanArray(lines.size))
+            check();if(anchors.onsetsMs.any{it>=0})rememberAnchors(anchors)
             trace.phase("GIGAAM_DONE"," · anchors=${anchors.onsetsMs.count{it>=0}} · lines=${lines.size}")
             progress("Декодирование стерео",26)
             val reusedPcm=decoded!=null
@@ -341,7 +341,7 @@ internal object Stage13Inference {
             for(i in anchors.onsetsMs.indices)if(anchors.onsetsMs[i]>=duration||anchors.endsMs[i]>duration){
                 anchors.onsetsMs[i]=-1;anchors.endsMs[i]=-1
             }
-            if(anchors.onsetsMs.none{it>=0}){mix.clear();return@withVerified null}
+            val independent=anchors.onsetsMs.none{it>=0}
             trace.phase("STEREO_READY"," · durationMs=$duration · rate=${mix.rate} · sharedDecode=$reusedPcm")
             val base=Array<Stage13Fusion.Candidate?>(lines.size){i->
                 if(anchors.onsetsMs[i]>=0&&anchors.endsMs[i]>anchors.onsetsMs[i])
@@ -349,9 +349,11 @@ internal object Stage13Inference {
                 else null
             }
             val phoneCounts=IntArray(lines.size){encoded[it]?.ids?.size?:0}
-            val search=Stage13GapSearch.plan(anchors.onsetsMs,anchors.endsMs,phoneCounts,duration)
+            val search=if(independent)Stage13GapSearch.independent(phoneCounts,duration) else Stage13GapSearch.plan(anchors.onsetsMs,anchors.endsMs,phoneCounts,duration)
             val windows=search.windows
             val eligible=BooleanArray(lines.size){windows[it]!=null}
+            if(!eligible.any{it}&&independent){mix.clear();return@withVerified null}
+            AppLog.i("LyricsAlignment","STAGE13_SEARCH : independent=$independent : alternatives=${pronunciations.count{it.size>1}}")
             AppLog.i("LyricsAlignment","STAGE13_WINDOW_PLAN · eligible=${eligible.count{it}} · gapSearch=${search.estimated.count{it}} · total=${lines.size} · windowMs=${windows.filterNotNull().sumOf{it.endMs-it.startMs}}")
             fun filterSearch(rows:Array<Stage13Fusion.Candidate?>):Array<Stage13Fusion.Candidate?>{
                 var rejected=0
@@ -368,9 +370,29 @@ internal object Stage13Inference {
                     progress("TIFA · исходное аудио",27+n*23/lines.size)
                 })
                 val empty=arrayOfNulls<Stage13Fusion.Candidate>(lines.size)
-                val first=Stage13Fusion.fuse(base,a,empty,duration,::check)
+                var first=Stage13Fusion.fuse(base,a,empty,duration,::check)
+                // Only retry alternate pronunciation on rows without strong selected acoustic evidence.
+                for(variant in 1..2){
+                    val wantedAlt=BooleanArray(lines.size){i->eligible[i]&&pronunciations[i].size>variant&&
+                        (first.sources[i]!=Stage13Fusion.MIX||a[i]?.strong()!=true)}
+                    if(!wantedAlt.any{it})continue
+                    val alt=pronunciations.map{it.getOrNull(variant)}
+                    val candidates=refine(context,root,mix,alt,anchors,duration,"MIX",windows,wantedAlt,::check){}
+                    var accepted=0
+                    for(i in candidates.indices){
+                        val c=candidates[i]?:continue
+                        if(!c.strong()||!c.valid(duration)||search.estimated[i]&&!Stage13GapSearch.admissible(c,alt[i]?.ids?.size?:0))continue
+                        val prior=a[i]
+                        if(prior!=null&&c.score(base[i])<=prior.score(base[i]))continue
+                        a[i]=c
+                        val trial=Stage13Fusion.fuse(base,a,empty,duration,::check)
+                        if(trial.matched()>=first.matched()&&trial.sources[i]==Stage13Fusion.MIX){first=trial;accepted++}
+                        else a[i]=prior
+                    }
+                    AppLog.i("LyricsAlignment","STAGE13_ALTERNATIVE : pass=$variant : accepted=$accepted")
+                }
                 trace.phase("MIX_DONE"," · candidates=${a.count{it!=null}} · matched=${first.matched()} · mix=${first.count(Stage13Fusion.MIX)} · giga=${first.count(Stage13Fusion.GIGA)} · adjusted=${first.adjusted}")
-                val wanted=Stage13Fusion.needsVocal(base,a,first,eligible)
+                val wanted=if(independent)BooleanArray(lines.size) else Stage13Fusion.prioritizeVocal(base,a,first,eligible)
                 val samples=Stage13Dsp.Resample(mix,44100).size()
                 val cores=Stage13Fusion.vocalCores(windows,wanted,samples)
                 AppLog.i("LyricsAlignment","STAGE13_UVR_PLAN · rows=${wanted.count{it}} · cores=${cores.count{it}} · totalCores=${cores.size}")
@@ -393,6 +415,11 @@ internal object Stage13Inference {
                 }else trace.phase("UVR_SKIPPED"," · reason=MIX_SUFFICIENT")
                 check()
                 val merged=Stage13Fusion.fuse(base,a,b,duration,::check)
+                if(independent&&merged.matched()*100L<lines.size*70L){
+                    AppLog.i("LyricsAlignment","STAGE13_REJECT : reason=INDEPENDENT_COVERAGE : matched=${merged.matched()}")
+                    return@withVerified null
+                }
+                for(i in merged.sources.indices)if(merged.sources[i]==Stage13Fusion.NONE)AppLog.i("LyricsAlignment","STAGE13_MISSING : index=$i : reason="+when{encoded[i]==null->"NO_PHONEMES";!eligible[i]->"NO_SEARCH_WINDOW";a[i]==null&&b[i]==null->"NO_ACOUSTIC_CANDIDATE";else->"ORDER_OR_EVIDENCE"})
                 trace.phase("DONE"," · mix=${merged.count(Stage13Fusion.MIX)} · vocal=${merged.count(Stage13Fusion.VOCAL)} · giga=${merged.count(Stage13Fusion.GIGA)} · adjusted=${merged.adjusted} · total=${lines.size} · matched=${merged.matched()} · confirmed=0")
                 progress("Проверка синхронизации",99)
                 // Never promote acoustic heuristics to confirmed timestamps.
