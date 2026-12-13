@@ -72,6 +72,8 @@ internal fun AiModelManagerDialog(onDismiss: () -> Unit) {
     val experimental=com.domenota.medialoader.ui.navigation.rememberExperimentalLyrics(context)
     val gigaam=remember(context){com.domenota.medialoader.data.editor.GigaAmModelStore(context)}
     var gigaamReady by remember{mutableStateOf(false)}
+    val stage13=remember(context){com.domenota.medialoader.data.playback.alignment.Stage13Models(context)}
+    var stage13Ready by remember{mutableStateOf(false)}
     val lama = remember(context) { LaMaModelStore(context.applicationContext) }
     val mobile = remember(context) { MobileSamModelStore(context.applicationContext) }
     val people = remember(context) { PersonDetectorModelStore(context.applicationContext) }
@@ -100,6 +102,22 @@ internal fun AiModelManagerDialog(onDismiss: () -> Unit) {
         updateJob?.cancel()
         updateJob = null
         updateChecking = false
+    }
+
+    val stage13Picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
+        if(uri!=null&&active==null&&!checking&&com.domenota.medialoader.data.playback.alignment.ExperimentalLyricsAccess.allowed(context)){
+            cancelUpdateCheck();error=null;active="stage13";progress=0
+            job=scope.launch{
+                val report=TaskReporter.create(TaskOwner.MODEL,TaskKind.MODEL);report.report()
+                try{
+                    stage13.install(uri){progress=it;report.report(percent=it)}
+                    stage13Ready=stage13.verifyInstalled()
+                    report.report(if(stage13Ready)TaskStatus.COMPLETE else TaskStatus.FAILED)
+                }catch(cancel:CancellationException){report.report(TaskStatus.CANCELLED);throw cancel}
+                catch(_:Exception){report.report(TaskStatus.FAILED,errors=1);error="Не удалось проверить пакет UVR + TIFA"}
+                finally{active=null;job=null}
+            }
+        }
     }
 
     val reflectionFilePicker = rememberLauncherForActivityResult(
@@ -248,9 +266,11 @@ internal fun AiModelManagerDialog(onDismiss: () -> Unit) {
     LaunchedEffect(experimental) {
         if(experimental){
             gigaamReady=try{gigaam.verifyInstalled()}catch(cancel:CancellationException){throw cancel}catch(_:Exception){false}
+            stage13Ready=try{stage13.verifyInstalled()}catch(cancel:CancellationException){throw cancel}catch(_:Exception){false}
         }else{
             gigaamReady=false
-            if(active=="gigaam")job?.cancel()
+            stage13Ready=false
+            if(active=="gigaam"||active=="stage13")job?.cancel()
             if(pendingDelete=="gigaam")pendingDelete=null
             cancelUpdateCheck();updateResults=updateResults-"gigaam"
         }
@@ -336,6 +356,29 @@ internal fun AiModelManagerDialog(onDismiss: () -> Unit) {
                                 reflectionFilePicker.launch(arrayOf("*/*"))
                             }) else null)
                     }
+                    if(experimental){
+                        Surface(shape=RoundedCornerShape(18.dp),color=MaterialTheme.colorScheme.surface){
+                            Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                                Icon(Icons.Rounded.AutoFixHigh,null,tint=MaterialTheme.colorScheme.primary,modifier=Modifier.size(32.dp))
+                                Column(Modifier.weight(1f)){
+                                    Text("UVR + TIFA · Stage 13",fontWeight=FontWeight.SemiBold)
+                                    Text(if(stage13Ready)"Проверенный локальный пакет" else "Импорт ZIP · экспериментальная синхронизация",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                if(stage13Ready)IconButton(enabled=enabled,onClick={
+                                    active="stage13";removing=true;error=null
+                                    job=scope.launch{
+                                        try{stage13.uninstall();stage13Ready=false}
+                                        catch(cancel:CancellationException){throw cancel}
+                                        catch(_:Exception){error="Не удалось удалить пакет"}
+                                        finally{active=null;removing=false;job=null}
+                                    }
+                                }){Icon(Icons.Rounded.DeleteOutline,"Удалить пакет UVR + TIFA",tint=MaterialTheme.colorScheme.error)}
+                                else IconButton(enabled=enabled,onClick={stage13Picker.launch(arrayOf("application/zip","application/octet-stream","*/*"))}){
+                                    Icon(Icons.Rounded.FolderOpen,"Импортировать пакет UVR + TIFA")
+                                }
+                            }
+                        }
+                    }
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     Spacer(Modifier.height(4.dp))
                 }
@@ -343,7 +386,7 @@ internal fun AiModelManagerDialog(onDismiss: () -> Unit) {
                 if (active != null) {
                     val label = when (active) {
                         "lama" -> "LaMa"; "mobile" -> "MobileSAM"; "people" -> "EfficientDet";
-                        "glare" -> "SRNet"; "reflection" -> "DExNet"; "gigaam" -> "GigaAM"; else -> "AI-модель"
+                        "glare" -> "SRNet"; "reflection" -> "DExNet"; "gigaam" -> "GigaAM"; "stage13" -> "UVR + TIFA"; else -> "AI-модель"
                     }
                     Text(if (removing) "Удаление · $label" else "$label · $progress%",
                         style = MaterialTheme.typography.bodySmall)

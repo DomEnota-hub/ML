@@ -240,7 +240,7 @@ internal class LocalTrackLyrics(private val context:Context) {
         require(o.getInt("schema")==2&&o.getString("key")==version&&recordAliases(o).any(aliases(access)::contains))
         val patch=o.getJSONObject("aiIntervals")
         require(patch.getString("base")==fingerprint(base)&&patch.getString("model")==com.domenota.medialoader.data.editor.GigaAmModelStore.SHA256)
-        require(patch.getString("revision")=="gigaam-intervals-v1")
+        require(patch.getString("revision")==com.domenota.medialoader.data.playback.alignment.Stage13Models.REVISION)
         val data=patch.getJSONArray("rows");require(data.length() in 1..500)
         val rows=(0 until data.length()).map{i->data.getJSONArray(i).let{r->
             LyricTimingRow(r.getString(0),if(r.isNull(1))null else r.getLong(1),if(r.isNull(2))null else r.getLong(2),
@@ -263,7 +263,7 @@ internal class LocalTrackLyrics(private val context:Context) {
                 .put("plain","").put("timed",JSONArray()).put("alignmentOnly",true)
             val keys=aliases(access);if(keys.size !in 1..256)return@synchronized false
             o.put("aliases",JSONArray(keys.sorted())).put("aiIntervals",JSONObject().put("base",fingerprint(base))
-                .put("model",com.domenota.medialoader.data.editor.GigaAmModelStore.SHA256).put("revision","gigaam-intervals-v1")
+                .put("model",com.domenota.medialoader.data.editor.GigaAmModelStore.SHA256).put("revision",com.domenota.medialoader.data.playback.alignment.Stage13Models.REVISION)
                 .put("rows",JSONArray().apply{rows.forEach{r->put(JSONArray().put(r.text).put(r.startMs?:JSONObject.NULL)
                     .put(r.endMs?:JSONObject.NULL).put(r.status.name))}}))
             val bytes=o.toString().toByteArray(Charsets.UTF_8);if(bytes.size>2*LyricsParser.MAX_BYTES)return@synchronized false

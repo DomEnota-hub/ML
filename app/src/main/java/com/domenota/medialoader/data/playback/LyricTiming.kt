@@ -32,9 +32,13 @@ internal object LyricTiming {
         }
         return true
     }
-    fun active(rows:List<LyricTimingRow>,position:Long):Int {
+    fun active(rows:List<LyricTimingRow>,position:Long,includeDrafts:Boolean=false):Int {
         val explicit=rows.indexOfFirst{it.confirmed && position>=requireNotNull(it.startMs) && position<requireNotNull(it.endMs)}
         if(explicit>=0)return explicit
+        if(includeDrafts){
+            val candidates=rows.indices.filter{i->rows[i].let{it.status==LyricTimingStatus.DRAFT&&it.startMs!=null&&it.endMs!=null&&position>=it.startMs&&position<it.endMs}}
+            if(candidates.size==1)return candidates.single()
+        }
         // Untouched imported onset-only LRC retains its old behavior. An explicit
         // interval ending before the playhead never gets extended across a gap.
         val latest=rows.indices.filter{rows[it].startMs?.let{s->s<=position}==true}

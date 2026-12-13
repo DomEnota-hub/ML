@@ -12,9 +12,9 @@ internal data class TrackLyrics(val plain: String, val timed: List<LyricLine>, v
         require(timed.all { it.atMs >= 0 && (it.endMs==null || it.endMs>it.atMs) && it.text.length <= LyricsParser.MAX_TEXT })
         require(timed.zipWithNext().all { (a,b) -> a.atMs <= b.atMs })
     }
-    fun active(positionMs: Long, correctionMs: Long = 0): Int {
+    fun active(positionMs: Long, correctionMs: Long = 0, includeDrafts:Boolean=false): Int {
         val position = positionMs.coerceAtLeast(0) + correctionMs.coerceIn(-60000,60000)
-        timingRows?.let{return LyricTiming.active(it,position)}
+        timingRows?.let{return LyricTiming.active(it,position,includeDrafts)}
         var left = 0
         var right = timed.size
         while (left < right) {
@@ -24,8 +24,8 @@ internal data class TrackLyrics(val plain: String, val timed: List<LyricLine>, v
         val index=left-1
         return if(index>=0 && timed[index].endMs?.let{position>=it}==true)-1 else index
     }
-    fun seek(index: Int, correctionMs: Long, durationMs: Long): Long? =
-        (if(timingRows!=null)timingRows.getOrNull(index)?.takeIf{it.confirmed||it.status==LyricTimingStatus.SOURCE}?.startMs else timed.getOrNull(index)?.atMs)
+    fun seek(index: Int, correctionMs: Long, durationMs: Long, includeDrafts:Boolean=false): Long? =
+        (if(timingRows!=null)timingRows.getOrNull(index)?.takeIf{it.confirmed||it.status==LyricTimingStatus.SOURCE||(includeDrafts&&it.status==LyricTimingStatus.DRAFT&&it.startMs!=null&&it.endMs!=null)}?.startMs else timed.getOrNull(index)?.atMs)
             ?.let { (it - correctionMs.coerceIn(-60000,60000)).coerceAtLeast(0) }
             ?.takeIf { durationMs > 0 && it <= durationMs }
 }

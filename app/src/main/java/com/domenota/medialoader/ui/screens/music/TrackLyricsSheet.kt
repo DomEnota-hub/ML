@@ -190,6 +190,7 @@ internal fun TrackLyricsSheet(
     val experimental=com.domenota.medialoader.ui.navigation.rememberExperimentalLyrics(context)
     val alignmentState by com.domenota.medialoader.data.playback.alignment.LyricsAlignmentCoordinator.state.collectAsState()
     val model=remember(context){com.domenota.medialoader.data.editor.GigaAmModelStore(context)}
+    val stage13Models=remember(context){com.domenota.medialoader.data.playback.alignment.Stage13Models(context)}
     val correctionPreferences=remember(context){LyricsCorrectionPreferences(context)}
     var correctionStep by remember(correctionPreferences){mutableLongStateOf(correctionPreferences.read())}
     val scope=rememberCoroutineScope()
@@ -439,6 +440,7 @@ internal fun TrackLyricsSheet(
                     return@launch
                 }
                 if(!model.installed()){alignmentNotice="GigaAM не установлена. Откройте раздел AI-моделей.";return@launch}
+                if(!stage13Models.installed()){alignmentNotice="Импортируйте пакет UVR + TIFA в AI-моделях.";return@launch}
                 com.domenota.medialoader.data.playback.alignment.LyricsAlignmentCoordinator.start(context,verified,version,expected)
             }catch(cancelled:CancellationException){throw cancelled}
             catch(error:Exception){if(key===latestKey && com.domenota.medialoader.data.playback.alignment.ExperimentalLyricsAccess.allowed(context))
@@ -452,12 +454,13 @@ internal fun TrackLyricsSheet(
     val plainListState=rememberLazyListState()
     val settingsListState=rememberLazyListState()
     LaunchedEffect(settingsOpen,manualOpen){if(settingsOpen && manualOpen)settingsListState.scrollToItem(0)}
-    val active=data?.active(positionMs,correction) ?: -1
+    val previewDrafts=experimental&&manualTiming==null&&lyrics?.timed?.isEmpty()==true&&data?.timingRows?.any{it.status==com.domenota.medialoader.data.playback.LyricTimingStatus.DRAFT}==true
+    val active=data?.active(positionMs,correction,includeDrafts=previewDrafts) ?: -1
     LaunchedEffect(data,active,follow,settingsOpen) {
         if(follow && active>=0 && !settingsOpen)listState.animateScrollToItem(active)
     }
     fun seek(index:Int) {
-        val target=data?.seek(index,correction,durationMs) ?: return
+        val target=data?.seek(index,correction,durationMs,includeDrafts=previewDrafts) ?: return
         if(!ready || busy || !seekAvailable) return
         scope.launch {
             try {
@@ -698,12 +701,13 @@ internal fun TrackLyricsSheet(
                 }
             } else {
                 if(data!=null) {
+                    if(previewDrafts)Text("Экспериментальная синхронизация · черновик",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                     if(data.timed.isNotEmpty() || data.timingRows!=null) {
                         LazyColumn(state=listState,modifier=Modifier.fillMaxWidth().weight(1f).clipToBounds().testTag("lyrics-timed-list"),
                             contentPadding=PaddingValues(top=4.dp,bottom=24.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
                             itemsIndexed(data.timingRows?.map{it.text}?:data.timed.map{it.text}){index,line->
                                 Text(line,
-                                    modifier=Modifier.fillMaxWidth().clickable(enabled=seekAvailable && data.seek(index,correction,durationMs)!=null){seek(index)}.padding(vertical=9.dp),
+                                    modifier=Modifier.fillMaxWidth().clickable(enabled=seekAvailable && data.seek(index,correction,durationMs,includeDrafts=previewDrafts)!=null){seek(index)}.padding(vertical=9.dp),
                                     style=MaterialTheme.typography.titleMedium,
                                     color=if(index==active)musicPlaybackAccent else MaterialTheme.colorScheme.onSurfaceVariant,
                                     fontWeight=if(index==active)FontWeight.SemiBold else FontWeight.Normal)
