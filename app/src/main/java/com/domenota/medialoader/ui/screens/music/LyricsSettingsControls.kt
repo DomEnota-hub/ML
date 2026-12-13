@@ -57,8 +57,8 @@ internal fun LyricsSourceSummary(data:TrackLyrics,experimentalAlignment:Boolean)
             horizontalArrangement=Arrangement.spacedBy(12.dp)) {
             Icon(Icons.Rounded.Lyrics,null,tint=musicPlaybackAccent,modifier=Modifier.size(28.dp))
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
-                Text(if(data.timingRows!=null)"Настроенные интервалы" else if(data.timed.isEmpty())"Обычный текст" else "Синхронизированный текст",style=MaterialTheme.typography.titleMedium)
-                Text(if(experimentalAlignment)"AI-синхронизация · $source" else source,
+                Text(if(data.timed.isNotEmpty()||data.timingRows?.any{com.domenota.medialoader.data.playback.LyricTiming.hasInterval(it)}==true)"Синхронизированный текст" else "Обычный текст",style=MaterialTheme.typography.titleMedium)
+                Text(if(experimentalAlignment)"AI-синхронизация: $source" else source,
                     style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
@@ -67,7 +67,7 @@ internal fun LyricsSourceSummary(data:TrackLyrics,experimentalAlignment:Boolean)
 
 @Composable
 internal fun LyricsAlignmentCard(state:LyricsAlignmentCoordinator.State,forTrack:Boolean,notice:String?,message:String?,enabled:Boolean,
-    onStart:()->Unit,onCancel:()->Unit,onPreview:(()->Unit)?=null,prepared:String?=null) {
+    onStart:()->Unit,onCancel:()->Unit,onPreview:(()->Unit)?=null,prepared:String?=null,onRepair:(()->Unit)?=null) {
     val colors=MaterialTheme.colorScheme
     val active=forTrack && state.running
     val failed=!active && (notice!=null || forTrack && state.terminalStatus==TaskStatus.FAILED)
@@ -77,12 +77,12 @@ internal fun LyricsAlignmentCard(state:LyricsAlignmentCoordinator.State,forTrack
                 Icon(Icons.Rounded.GraphicEq,null,tint=musicPlaybackAccent,modifier=Modifier.size(28.dp))
                 Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
                     Text("AI-синхронизация",style=MaterialTheme.typography.titleMedium)
-                    Text("Экспериментальная функция",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+
                 }
             }
             if(active) {
                 val percent=state.percent?.coerceIn(0,100)
-                Text(listOfNotNull(state.message,percent?.let{"$it%"}).joinToString(" · "),
+                Text(listOfNotNull(state.message,percent?.let{"$it%"}).joinToString(": "),
                     style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
                 if(percent==null)LyricsLookupProgress()
                 else LinearProgressIndicator(progress={percent/100f},modifier=Modifier.fillMaxWidth().height(5.dp).testTag("lyrics-alignment-progress"),
@@ -103,6 +103,7 @@ internal fun LyricsAlignmentCard(state:LyricsAlignmentCoordinator.State,forTrack
                 }else if(prepared!=null || forTrack && message!=null) {
                     Text(prepared?:message.orEmpty(),style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
                 }
+                if(onRepair!=null)TextButton(onClick=onRepair,enabled=!state.running,modifier=Modifier.fillMaxWidth()) { Text("К строкам без интервала") }
                 if(onPreview!=null){
                     Button(onClick=onPreview,enabled=!state.running,modifier=Modifier.fillMaxWidth().testTag("lyrics-open-preview"),
                         colors=ButtonDefaults.buttonColors(containerColor=musicPlaybackAccent,contentColor=colors.onPrimary)) {
@@ -115,7 +116,7 @@ internal fun LyricsAlignmentCard(state:LyricsAlignmentCoordinator.State,forTrack
                 }else Button(onClick=onStart,enabled=enabled&&!state.running,modifier=Modifier.fillMaxWidth(),
                     colors=ButtonDefaults.buttonColors(containerColor=musicPlaybackAccent,contentColor=colors.onPrimary)) {
                     Icon(Icons.Rounded.GraphicEq,null,modifier=Modifier.size(18.dp));Spacer(Modifier.width(8.dp))
-                    Text(if(failed)"Повторить" else "Синхронизировать")
+                    Text(if(failed)"Повторить" else if(prepared!=null)"Синхронизировать заново" else "Синхронизировать")
                 }
             }
         }
