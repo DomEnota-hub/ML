@@ -7018,6 +7018,22 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.data.playback.alignment.Stage13AnchorRetryCacheTest#clearAndClockRollbackInvalidate": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.alignment.Stage13AnchorRetryCacheTest#retryExpiresWithoutRenewal": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.alignment.Stage13AnchorRetryCacheTest#retryNeverSharesMutableArrays": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.alignment.Stage13AnchorRetryCacheTest#retryRequiresExactTrackAndText": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.data.playback.alignment.Stage13DspTest#fftPipelineHonorsCancellation": {
     "skipped": false,
     "failed": false
