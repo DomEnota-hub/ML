@@ -66,7 +66,7 @@ internal class LocalTrackLyrics(private val context:Context) {
         else sibling.inputStream().use(LyricsParser::read)?.let{LyricsParser.parse(it,LyricsOrigin.SIDECAR)}
     }.getOrNull()
     fun read(access:AudioBookmarkAdmission,allowed:()->Boolean):TrackLyrics? = readInternal(access,false,allowed)
-    /** Visible rows only: no network or experimental alignment; bounded IO and version-bound result. */
+    /** Visible rows only: no network or inference; bounded IO and version-bound playback status. */
     suspend fun presence(access:AudioBookmarkAdmission,accessEpoch:Long,scanEpoch:Int,allowed:()->Boolean):LyricsPresence? =
         withContext(Dispatchers.IO) {
             presenceSlots.withPermit {
@@ -83,7 +83,9 @@ internal class LocalTrackLyrics(private val context:Context) {
                 if(!admitted(access,allowed)||key(uri)!=version||!readable(uri))return@withPermit null
                 val value=if(lyrics==null)LyricsPresence.NONE else {
                     val manual=readManualTiming(access,lyrics,allowed)
-                    val aligned=if(lyrics.timed.isEmpty())readWithExperimentalAlignment(access,allowed) else null
+                    val aligned=if(lyrics.timed.isEmpty())synchronized(DuplicatePrivacyGuard.lock){
+                        if(admitted(access,allowed))readAlignment(version,access,lyrics) else null
+                    } else null
                     val effective=LyricTiming.playback(lyrics,manual,aligned,86400000,true)
                     if(effective.hasTiming)LyricsPresence.TIMED else LyricsPresence.PLAIN
                 }
@@ -93,7 +95,7 @@ internal class LocalTrackLyrics(private val context:Context) {
                 value.takeIf{revision==presenceRevision.value&&admitted(access,allowed)}
             }
         }
-    /** Research-only overlay access; normal playback never applies experimental timing. */
+    /** Read saved AI overlay independently from the original text. */
     internal fun readWithExperimentalAlignment(access:AudioBookmarkAdmission,allowed:()->Boolean):TrackLyrics? =
         readInternal(access,true,allowed)
     private fun readInternal(access:AudioBookmarkAdmission,experimental:Boolean,allowed:()->Boolean, corrections:Boolean=true):TrackLyrics? {
