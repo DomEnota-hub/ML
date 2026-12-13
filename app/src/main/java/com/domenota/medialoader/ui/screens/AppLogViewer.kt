@@ -34,11 +34,11 @@ import kotlinx.coroutines.withContext
 internal class JournalViewerState {
     var tone by mutableStateOf<String?>(null)
     var query by mutableStateOf("")
-    var newest by mutableStateOf(false)
+    var newest by mutableStateOf(true)
     var scopeName by mutableStateOf(JournalTimeline.Scope.ALL.name)
     val listState=androidx.compose.foundation.lazy.LazyListState()
     val expanded=mutableStateMapOf<Int,Boolean>()
-    fun clear(){tone=null;query="";newest=false;scopeName=JournalTimeline.Scope.ALL.name;expanded.clear()}
+    fun clear(){tone=null;query="";newest=true;scopeName=JournalTimeline.Scope.ALL.name;expanded.clear()}
 }
 internal class TaskJournalSession {
     var lastNotificationSequence by mutableLongStateOf(0L)
