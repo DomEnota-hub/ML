@@ -16,8 +16,6 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.nio.LongBuffer
-import java.text.Normalizer
-import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -166,10 +164,10 @@ internal object Stage13Inference {
         if(unresolved>0)AppLog.w("LyricsAlignment","STAGE13_G2P · stage=PARTIAL · unresolved=$unresolved · affectedLinesRemainUnset=true")
     }
     private fun encode(root:File,lines:List<String>,check:()->Unit):List<Encoded?> {
-        val normalized=lines.map{Normalizer.normalize(it,Normalizer.Form.NFC).lowercase(Locale.ROOT)}
+        val normalized=lines.map{LyricsPhoneticText.normalize(it)}
         val wordPattern=Regex("[а-яё]+")
         val alphabet="абвгдеёжзийклмнопрстуфхцчшщъыьэюя"
-        val words=normalized.flatMap{wordPattern.findAll(it).map{m->m.value}.toList()}.toSet()
+        val words=normalized.filterNotNull().flatMap{wordPattern.findAll(it).map{m->m.value}.toList()}.toSet()
         require(words.size<=8000){"Слишком большой словарь текста"}
         val wanted=words+words.map{it.replace('ё','е')}
         val known=HashMap<String,List<String>>()
@@ -187,7 +185,7 @@ internal object Stage13Inference {
         val vocab=JSONObject(File(root,"vocabulary.json").readText()).getJSONObject("symbols")
         return normalized.map{line->
             check()
-            if(line.any{it.isLetterOrDigit()&&it !in alphabet})null
+            if(line==null||line.any{it.isLetterOrDigit()&&it !in alphabet})null
             else{
                 val ids=ArrayList<Int>();val groups=ArrayList<Int>();var supported=true
                 for((index,match) in wordPattern.findAll(line).withIndex()){
