@@ -39,7 +39,7 @@ internal object GigaAmInference {
         }
     }
     suspend fun align(context:Context,uri:Uri,lines:List<String>,allowed:()->Boolean,
-        progress:(String,Int?)->Unit):CtcLyricsAligner.Result? {
+        progress:(String,Int?)->Unit,research:Boolean=false):CtcLyricsAligner.Result? {
         val coroutine=currentCoroutineContext()
         fun check(){coroutine.ensureActive();check(allowed()){ "Трек изменился или доступ отозван" }}
         check()
@@ -93,9 +93,9 @@ internal object GigaAmInference {
                 }
             }
             check();probe.mark("EMISSIONS_READY",frames=emissions.size);progress("Проверка синхронизации",null)
-            val result=CtcLyricsAligner.alignPartial(emissions.toTypedArray(),lines.toTypedArray(),::check){detail->
-                AppLog.i("LyricsAlignment","ALIGNMENT_QUALITY · $detail")
-            }
+            val report:(String)->Unit={detail->AppLog.i("LyricsAlignment","ALIGNMENT_QUALITY · $detail")}
+            val result=if(research)CtcLyricsAligner.alignResearchDraft(emissions.toTypedArray(),lines.toTypedArray(),::check,report)
+                else CtcLyricsAligner.alignPartial(emissions.toTypedArray(),lines.toTypedArray(),::check,report)
             check()
             probe.mark("ALIGNMENT_DONE",frames=emissions.size,lines=lines.size)
             val matched=result?.onsetsMs?.count{it>=0}?:0

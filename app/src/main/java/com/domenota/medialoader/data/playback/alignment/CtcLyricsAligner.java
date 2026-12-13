@@ -62,6 +62,9 @@ public final class CtcLyricsAligner {
   }
   private static Result reject(Consumer<String> report,String reason){report.accept(reason);return null;}
   private static Result strict(float[][] p,String[] lines,Runnable check,Consumer<String> report) {
+    return strict(p,lines,check,report,false);
+  }
+  private static Result strict(float[][] p,String[] lines,Runnable check,Consumer<String> report,boolean research) {
     check.run();
     if(p.length==0 || p.length>15000 || lines.length==0 || lines.length>500)return reject(report,"BOUNDS");
     ArrayList<Integer> seq=new ArrayList<>();int[] first=new int[lines.length],end=new int[lines.length];
@@ -130,10 +133,14 @@ public final class CtcLyricsAligner {
         }}
       if(i>0)state-=back[i*states+state];
     }
+    boolean[] eligible=new boolean[lines.length];Arrays.fill(eligible,true);
     for(int k=0;k<lines.length;k++) {
       double sum=0;int count=0;
       for(int j=first[k];j<end[k];j++)if(tokens[j]!=0){sum+=peak[j];count++;}
-      if(count==0||sum/count< -5 || starts[first[k]]<0 || !anchored[first[k]])return reject(report,"ACOUSTIC_LINE index="+k);
+      if(count==0||sum/count< -5 || starts[first[k]]<0 || !anchored[first[k]]) {
+        if(!research)return reject(report,"ACOUSTIC_LINE index="+k);
+        eligible[k]=false;report.accept("ACOUSTIC_LINE index="+k);
+      }
     }
     // Conditional entry posterior: acoustic agreement was checked separately above.
     double z=add(alpha[(t-1)*states+states-1],alpha[(t-1)*states+states-2]);
@@ -161,17 +168,23 @@ public final class CtcLyricsAligner {
       }
     }
     long[] times=new long[lines.length],endsMs=new long[lines.length];boolean[] trusted=new boolean[lines.length];
+    if(research){Arrays.fill(times,-1);Arrays.fill(endsMs,-1);}
+    int found=0;
     for(int k=0;k<lines.length;k++) {
+      if(!eligible[k])continue;
       check.run();double max=NEG;for(double x:mass[k])max=Math.max(max,x);
       double sum=0;for(int i=0;i<t;i++){mass[k][i]=Math.exp(mass[k][i]-max);sum+=mass[k][i];}
       if(!Double.isFinite(sum)||sum<=0)return reject(report,"POSTERIOR_INVALID index="+k);
       double cumulative=0;int lo=-1,hi=-1;
       for(int i=0;i<t;i++){cumulative+=mass[k][i]/sum;if(lo<0&&cumulative>=.025)lo=i;if(hi<0&&cumulative>=.975)hi=i;}
-      if(lo<0||hi<0||(hi-lo)*40>500 || starts[first[k]]<lo || starts[first[k]]>hi)return reject(report,"ONSET_UNCERTAIN index="+k+" widthMs="+((hi-lo)*40));
-      times[k]=starts[first[k]]*40L;endsMs[k]=ends[end[k]-1]*40L;trusted[k]=true;
+      if(lo<0||hi<0||(hi-lo)*40>500 || starts[first[k]]<lo || starts[first[k]]>hi){
+        if(!research)return reject(report,"ONSET_UNCERTAIN index="+k+" widthMs="+((hi-lo)*40));
+        report.accept("ONSET_UNCERTAIN index="+k+" widthMs="+((hi-lo)*40));continue;
+      }
+      times[k]=starts[first[k]]*40L;endsMs[k]=ends[end[k]-1]*40L;trusted[k]=!research;found++;
       if(endsMs[k]<=times[k] || (k>0&&times[k]<endsMs[k-1]))return reject(report,"INVALID_INTERVAL index="+k);
     }
-    report.accept("STRICT_PASS lines="+lines.length);
+    report.accept(research?"RESEARCH_CONDITIONAL_DRAFT matched="+found+" total="+lines.length:"STRICT_PASS lines="+lines.length);
     return new Result(times,endsMs,cer,trusted);
   }
 
@@ -181,7 +194,13 @@ public final class CtcLyricsAligner {
    * Repeated or out-of-order phrases remain unset; no time interpolation.
    */
   public static Result alignPartial(float[][] p,String[] lines,Runnable check,Consumer<String> report) {
-    Result full=strict(p,lines,check,report);
+    return partial(p,lines,check,report,false);
+  }
+  public static Result alignResearchDraft(float[][] p,String[] lines,Runnable check,Consumer<String> report) {
+    return partial(p,lines,check,report,true);
+  }
+  private static Result partial(float[][] p,String[] lines,Runnable check,Consumer<String> report,boolean research) {
+    Result full=strict(p,lines,check,report,research);
     if(full!=null)return full;
     if(p.length==0||p.length>15000||lines.length==0||lines.length>500)return null;
     StringBuilder decoded=new StringBuilder();ArrayList<Integer> starts=new ArrayList<>(),ends=new ArrayList<>();
