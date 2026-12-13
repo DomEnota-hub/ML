@@ -67,6 +67,7 @@ internal object TaskCenterPresentation {
         TaskFailure.DECODE->"Проверить доступность и формат файла"
         TaskFailure.CACHE_WRITE,TaskFailure.IO->"Проверить доступ к файлу и свободное место"
         TaskFailure.INTERRUPTED->"Повторить операцию"
+        TaskFailure.SOURCE_REJECTED->"Проверить ссылку или выбрать другой источник"
         TaskFailure.UNKNOWN->null
     }
     fun bytes(value:Long):String {
