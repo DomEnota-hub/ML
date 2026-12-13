@@ -6614,6 +6614,10 @@
     "skipped": false,
     "failed": false
   },
+  "com.domenota.medialoader.data.playback.LyricTimingTest#missingIntervalNavigationKeepsOriginalOccurrencesAndPreviousEnd": {
+    "skipped": false,
+    "failed": false
+  },
   "com.domenota.medialoader.data.playback.LyricTimingTest#originalSyncedLyricsRemainAuthoritative": {
     "skipped": false,
     "failed": false
