@@ -24,13 +24,7 @@ object SafeDiagnosticReport {
         val faultJournalReadable: Boolean = true,
     )
 
-    private val components = listOf(
-        DiagnosticComponent.SOURCES,
-        DiagnosticComponent.MEDIA_RUNTIME,
-        DiagnosticComponent.DOWNLOAD_QUEUE,
-        DiagnosticComponent.STORAGE,
-        DiagnosticComponent.PHOTO_EDITOR,
-    )
+    private val components = DiagnosticComponent.entries
 
     fun render(input: Input): String {
         require(input.generatedAtMillis >= 0)
@@ -168,6 +162,11 @@ object SafeDiagnosticReport {
 
     /** A fixed statement is chosen only from a stable validated diagnostic reason. */
     private fun safeNote(finding: DiagnosticFinding): String = when (finding.reasonCode) {
+        "SYNTHETIC_PROBE_OK" -> "Контрольная проба выполнена. Полноценная приёмка функции не подтверждена."
+        "SYNTHETIC_PROBE_FAILED" -> "Контрольная проба не дала ожидаемый результат."
+        "VIDEO_DECODER_DECLARED" -> "Декодер объявлен системой; воспроизведение не проверялось."
+        "MEMORY_AVAILABLE" -> "На момент пробы система не сообщала о нехватке памяти."
+        "MEMORY_PRESSURE" -> "Система сообщила о нехватке памяти."
         "HTTP_DOCUMENT_REACHABLE" ->
             "Сайт ответил на анонимный запрос. Поиск, авторизация и загрузка не проверялись."
         "HTTP_ACCESS_DENIED" ->
