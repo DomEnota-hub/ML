@@ -59,7 +59,8 @@ internal fun LyricsTimingEditor(player:Player,positionMs:Long,durationMs:Long,in
     val currentBusy by rememberUpdatedState(busy)
     val currentClose by rememberUpdatedState(onClose)
     var rows by remember{mutableStateOf(initial)}
-    var selected by remember{mutableIntStateOf(initial.indexOfFirst{!it.confirmed}.coerceAtLeast(0))}
+    var selected by remember{mutableIntStateOf(LyricTiming.missingIndices(initial).firstOrNull()?:0)}
+    var missingOnly by remember{mutableStateOf(LyricTiming.missingIndices(initial).isNotEmpty() && initial.any{LyricTiming.hasInterval(it)})}
     var edgeStart by remember{mutableStateOf(true)}
     var realtime by remember{mutableStateOf(false)}
     var loop by remember{mutableStateOf(false)}
@@ -80,6 +81,8 @@ internal fun LyricsTimingEditor(player:Player,positionMs:Long,durationMs:Long,in
     var splitOpen by remember{mutableStateOf(false)}
     var splitAt by remember{mutableIntStateOf(0)}
     val list=rememberLazyListState()
+    val missing=remember(rows){LyricTiming.missingIndices(rows)}
+    val visible=remember(rows,missingOnly,missing){if(missingOnly)missing else rows.indices.toList()}
     val row=rows.getOrNull(selected)
     val valid=LyricTiming.valid(rows,durationMs)
     fun usable()=!currentBusy&&currentAllowed()
@@ -89,7 +92,8 @@ internal fun LyricsTimingEditor(player:Player,positionMs:Long,durationMs:Long,in
         selected=selected.coerceIn(0,rows.lastIndex);notice=null}
     fun update(next:LyricTimingRow){change(rows.mapIndexed{i,r->if(i==selected)next else r})}
     fun select(index:Int){if(!usable()||index !in rows.indices)return;selected=index;edgeStart=true;loop=false
-        rows[index].startMs?.let{center=it;seek(it)}}
+        val target=LyricTiming.repairPosition(rows,index).coerceIn(0,(durationMs-1).coerceAtLeast(0))
+        center=target;scrub=target;seek(target)}
     fun mark(start:Boolean,value:Long){val r=rows.getOrNull(selected)?:return
         if(!usable()||durationMs<=1)return
         val v=if(start)value.coerceIn(0,durationMs-1) else value.coerceIn(1,durationMs)
@@ -101,7 +105,11 @@ internal fun LyricsTimingEditor(player:Player,positionMs:Long,durationMs:Long,in
         if(!LyricTiming.valid(next,durationMs)){notice="Проверьте границы и пересечение строк";return false}
         change(next);return true
     }
-    fun nextLine(){if(selected<rows.lastIndex){selected++;edgeStart=true;loop=false;rows[selected].startMs?.let{center=it}}}
+    fun nextLine(){
+        val pending=LyricTiming.missingIndices(rows)
+        val next=if(missingOnly)pending.firstOrNull{it>selected}?:pending.firstOrNull{it!=selected} else (selected+1).takeIf{it in rows.indices}
+        if(next!=null)select(next) else if(missingOnly&&pending.isEmpty())missingOnly=false
+    }
     fun close(){if(busy)return;if(rows!=initial)closeConfirm=true else currentClose()}
     LaunchedEffect(Unit){
         try{val wave=loadWave{preview->if(currentAllowed())peaks=preview};if(currentAllowed()&&wave.isNotEmpty())peaks=wave}catch(c:CancellationException){throw c}catch(_:Exception){}finally{waveLoading=false}
@@ -120,7 +128,8 @@ internal fun LyricsTimingEditor(player:Player,positionMs:Long,durationMs:Long,in
                 player.playbackParameters=original
         }
     }
-    LaunchedEffect(selected){if(rows.isNotEmpty())list.animateScrollToItem(selected)}
+    LaunchedEffect(selected,visible){val index=visible.indexOf(selected);if(index>=0)list.animateScrollToItem(index)}
+    LaunchedEffect(Unit){if(missingOnly)select(selected)}
     LaunchedEffect(positionMs,dragging,zoom){
         if(!dragging)scrub=positionMs.coerceIn(0,durationMs.coerceAtLeast(0))
         val span=(durationMs/zoom).coerceAtLeast(1)
@@ -145,9 +154,9 @@ internal fun LyricsTimingEditor(player:Player,positionMs:Long,durationMs:Long,in
             }
             Row(verticalAlignment=Alignment.CenterVertically){
                 Text(title,Modifier.weight(1f),style=MaterialTheme.typography.titleSmall,maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                Text("${rows.count{it.confirmed}}/${rows.size}",color=accent,style=MaterialTheme.typography.titleMedium)
+                Text("Синхронизировано: ${rows.size-missing.size}/${rows.size}",color=accent,style=MaterialTheme.typography.labelLarge)
             }
-            LinearProgressIndicator(progress={rows.count{it.confirmed}.toFloat()/rows.size.coerceAtLeast(1)},modifier=Modifier.fillMaxWidth().height(3.dp),color=accent)
+            LinearProgressIndicator(progress={(rows.size-missing.size).toFloat()/rows.size.coerceAtLeast(1)},modifier=Modifier.fillMaxWidth().height(3.dp),color=accent)
             Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
                 FilterChip(!realtime,{realtime=false},modifier=Modifier.weight(1f),label={Text("Точная настройка",maxLines=1)})
                 FilterChip(realtime,{realtime=true;loop=false},modifier=Modifier.weight(1f),label={Text("В реальном времени",maxLines=1)})
@@ -241,7 +250,7 @@ internal fun LyricsTimingEditor(player:Player,positionMs:Long,durationMs:Long,in
                         onValueChange={dragging=true;scrub=(it*durationMs).toLong()},onValueChangeFinished={dragging=false;center=scrub;seek(scrub)},enabled=!busy,accentColor=accent,modifier=Modifier.testTag("timing-seek"))
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
                         Text(timingLabel(left),style=MaterialTheme.typography.labelSmall)
-                        Text("Шкала · ${zoom}×",style=MaterialTheme.typography.labelSmall)
+                        Text("Шкала: ${zoom}×",style=MaterialTheme.typography.labelSmall)
                         Text(timingLabel(right),style=MaterialTheme.typography.labelSmall)
                     }
                     if(realtime){
@@ -288,17 +297,33 @@ internal fun LyricsTimingEditor(player:Player,positionMs:Long,durationMs:Long,in
                 IconButton(onClick={if(redo.isNotEmpty()){undo=(undo+listOf(rows)).takeLast(40);rows=redo.last();redo=redo.dropLast(1);selected=selected.coerceIn(0,rows.lastIndex)}},enabled=!busy&&redo.isNotEmpty()){Icon(Icons.Rounded.Redo,"Повторить")}
                 IconButton(onClick={val i=((selected+1 until rows.size).toList()+(0..selected).toList()).firstOrNull{!rows[it].confirmed};if(i!=null)select(i)},enabled=!busy){Icon(Icons.Rounded.SkipNext,"Следующая неподтверждённая")}
             }
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                FilterChip(!missingOnly,{missingOnly=false},label={Text("Все: ${rows.size}",maxLines=1)})
+                FilterChip(missingOnly,{missingOnly=true;if(missing.isNotEmpty())select(missing.first())},
+                    label={Text("Без интервала: ${missing.size}",maxLines=1)})
+                Spacer(Modifier.weight(1f))
+                if(missing.isNotEmpty()){
+                    IconButton(onClick={select(missing.lastOrNull{it<selected}?:missing.last())},enabled=!busy){
+                        Icon(Icons.Rounded.KeyboardArrowUp,"Предыдущая строка без интервала")
+                    }
+                    IconButton(onClick={select(missing.firstOrNull{it>selected}?:missing.first())},enabled=!busy){
+                        Icon(Icons.Rounded.KeyboardArrowDown,"Следующая строка без интервала")
+                    }
+                }
+            }
             LazyColumn(state=list,modifier=Modifier.weight(1f).fillMaxWidth().testTag("timing-rows"),verticalArrangement=Arrangement.spacedBy(4.dp)){
-                itemsIndexed(rows){i,r->
+                if(visible.isEmpty())item{Text("Все строки синхронизированы",color=accent,modifier=Modifier.padding(8.dp))}
+                itemsIndexed(visible,key={_,index->index}){_,i->
+                    val r=rows[i]
                     Surface(Modifier.fillMaxWidth().clickable{select(i)},shape=RoundedCornerShape(12.dp),
                         color=if(i==selected)accent.copy(alpha=.12f) else colors.surfaceContainerHigh){
                         Row(Modifier.padding(10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                            Icon(when{r.confirmed->Icons.Rounded.CheckCircle;r.startMs!=null||r.endMs!=null->Icons.Rounded.ErrorOutline;else->Icons.Rounded.RadioButtonUnchecked},null,
-                                tint=if(r.confirmed)colors.tertiary else if(i==selected)accent else colors.onSurfaceVariant)
+                            Icon(when{LyricTiming.hasInterval(r)->Icons.Rounded.CheckCircle;r.startMs!=null||r.endMs!=null->Icons.Rounded.ErrorOutline;else->Icons.Rounded.RadioButtonUnchecked},null,
+                                tint=if(LyricTiming.hasInterval(r))colors.tertiary else if(i==selected)accent else colors.onSurfaceVariant)
                             Column(Modifier.weight(1f)){
-                                Text(r.text,color=if(i==selected)accent else colors.onSurface)
+                                Text("${i+1}: ${r.text}",color=if(i==selected)accent else colors.onSurface)
                                 Text(if(r.startMs==null&&r.endMs==null)"Не синхронизирована" else timingLabel(r.startMs)+" – "+timingLabel(r.endMs)+
-                                    if(r.status==LyricTimingStatus.AI)" · AI" else if(r.status==LyricTimingStatus.MANUAL)" · вручную" else "",
+                                    if(r.status==LyricTimingStatus.AI)" (AI)" else if(r.status==LyricTimingStatus.MANUAL)" (вручную)" else "",
                                     style=MaterialTheme.typography.labelMedium,color=colors.onSurfaceVariant)
                             }
                             if(i==selected)IconButton(onClick={update(LyricTimingRow(r.text,status=LyricTimingStatus.DRAFT))},enabled=!busy){Icon(Icons.Rounded.DeleteOutline,"Очистить метки")}
