@@ -130,11 +130,30 @@ public final class Stage13Fusion {
         if(result.matched()*100L<n*95L)return wanted;
         for(int i=0;i<n;i++){
             Candidate a=anchors[i],m=mix[i];
-            if(wanted[i]&&result.sources[i]==MIX&&m!=null&&m.strong()&&a!=null&&
-                Math.abs(a.start-m.start)<=1200&&Math.abs(a.end-m.end)<=1200)
-                wanted[i]=false;
+            if(wanted[i]&&m!=null&&m.strong()&&a!=null){
+                long drift=Math.max(Math.abs(a.start-m.start),Math.abs(a.end-m.end));
+                if((result.sources[i]==MIX&&drift<=1200)||
+                    (result.sources[i]==GIGA&&drift<=400))wanted[i]=false;
+            }
         }
         return wanted;
+    }
+
+    /** Narrow only already covered rows with mutually consistent acoustic evidence.
+     * Missing or uncertain rows keep their full search windows. */
+    public static Stage13LocalAp.Window[] vocalWindows(Stage13LocalAp.Window[] windows,
+            boolean[] wanted,Candidate[] anchors,Candidate[] mix,Result result){
+        Stage13LocalAp.Window[] out=windows.clone();
+        if(result.matched()*100L<windows.length*95L)return out;
+        for(int i=0;i<out.length;i++){
+            Candidate a=anchors[i],m=mix[i];Stage13LocalAp.Window w=out[i];
+            if(!wanted[i]||w==null||result.sources[i]==NONE||a==null||m==null||!m.strong())continue;
+            if(Math.abs(a.start-m.start)>1500||Math.abs(a.end-m.end)>1500)continue;
+            long s=Math.max(w.startMs,Math.min(a.start,m.start)-750);
+            long e=Math.min(w.endMs,Math.max(a.end,m.end)+750);
+            if(e-s>1000&&e-s<w.endMs-w.startMs)out[i]=new Stage13LocalAp.Window(s,e);
+        }
+        return out;
     }
 
     /** UVR works on its original 44.1 kHz fixed grid. Include margin for resampling/filter context.
