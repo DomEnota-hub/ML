@@ -10,6 +10,12 @@ import org.json.JSONObject
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[34])
 class TaskHistoryCodecTest {
+    @Test fun typedProviderFailureRetainsItsCause() {
+        assertEquals(TaskFailure.SOURCE_REJECTED,TaskFailureClassifier.from(
+            com.domenota.medialoader.data.download.ClassifiedDownloadFailure("rejected",TaskFailure.SOURCE_REJECTED)))
+        assertEquals(TaskFailure.NETWORK,TaskFailureClassifier.from(
+            java.io.IOException("wrapper",com.domenota.medialoader.data.download.ClassifiedDownloadFailure("offline",TaskFailure.NETWORK))))
+    }
     @Test fun alignmentOperationSurvivesHistoryAndHasSpecificTitle() {
         val details=TaskDetails(operation=TaskOperation.LYRICS_ALIGNMENT,outcomes=TaskOutcomes(skipped=1))
         val row=TaskSnapshot(taskId(TaskOwner.LYRICS,"fixture"),TaskKind.LYRICS,TaskStatus.PARTIAL,updatedAt=200,details=details)

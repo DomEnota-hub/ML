@@ -1101,7 +1101,7 @@ internal fun GalleryModeScreen(
 private fun GalleryFolderPickerSheet(folders: List<CatalogFolderEntity>, currentFolder: String?,
     onDismiss: () -> Unit, onChoose: (String?) -> Unit) {
     var search by remember { mutableStateOf("") }
-    com.domenota.medialoader.ui.components.NoticeSheet(
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ) {

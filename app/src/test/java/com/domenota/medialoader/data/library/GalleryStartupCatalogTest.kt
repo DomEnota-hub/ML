@@ -89,6 +89,21 @@ class GalleryStartupCatalogTest {
         assertEquals("gallery-v1:updated",result.cameraFirst.single().version)
         assertNull(cache.read(LibrarySource.PHONE,"a"){true})
     }
+    @Test fun headInsertionPreservesPositionsAndMetadataOfUnchangedRows()=runBlocking {
+        val cache=GalleryStartupCatalog(context)
+        val original=(1..40).map{row(it)}
+        assertTrue(cache.write(LibrarySource.PHONE,"old",original,emptyList()){true})
+        val next=listOf(row(41))+original
+        assertTrue(cache.write(LibrarySource.PHONE,"head",next,emptyList()){true})
+        assertEquals(next.take(36),cache.readPage(LibrarySource.PHONE,"head","all",0){true})
+        assertEquals(next.drop(36),cache.readPage(LibrarySource.PHONE,"head","all",36){true})
+        val edited=original[12].copy(name="changed.jpg")
+        val third=listOf(row(42),row(41))+original.map{if(it.id==edited.id)edited else it}
+        assertTrue(cache.write(LibrarySource.PHONE,"head2",third,emptyList()){true})
+        assertEquals(third.take(36),cache.readPage(LibrarySource.PHONE,"head2","all",0){true})
+        assertEquals(third.drop(36),cache.readPage(LibrarySource.PHONE,"head2","all",36){true})
+        assertNull(cache.read(LibrarySource.PHONE,"old"){true})
+    }
     @Test fun revocationClearsOnlyDerivedGalleryFilesAndInvalidatesRunningWriters()=runBlocking {
         val cache=GalleryStartupCatalog(context)
         assertTrue(cache.write(LibrarySource.PHONE,"stamp",listOf(row(1)),emptyList()){true})

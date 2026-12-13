@@ -63,6 +63,16 @@ class LibraryDisplayInventoryTest {
             }
         }
     }
+    @Test fun galleryBridgeRetainsOnlyUnchangedPreviouslyAdmittedRows() {
+        val a=LibraryMediaRef("a",setOf("a"),row("a"),"a")
+        val b=LibraryMediaRef("b",setOf("b"),row("b"),null)
+        val c=LibraryMediaRef("c",setOf("c"),row("c"),null)
+        val old=GalleryDisplayInventory.build(listOf(a,b),emptyList())
+        assertSame(old,old.retainCurrent(listOf(c,a,b),emptyList()))
+        assertEquals(listOf(a),old.retainCurrent(listOf(a,c),emptyList()).refs)
+        assertEquals(listOf(a),old.retainCurrent(listOf(a,b.copy(item=b.item.copy(savedUri="content://media/changed"))),emptyList()).refs)
+        assertTrue(old.retainCurrent(emptyList(),emptyList()).items.isEmpty())
+    }
     @Test fun indexedAndSessionRowsKeepHistoryAliasesAndRejectBlockedAndPrivateRows() {
         val a = row("app:a")
         val ref = LibraryMediaRef(a.id, setOf("phone:image:7", "app:a"), a, a.id)

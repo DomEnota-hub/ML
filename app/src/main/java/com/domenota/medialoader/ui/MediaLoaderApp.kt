@@ -614,7 +614,8 @@ fun MediaLoaderApp(
     // independent analytics/recents projection while Gallery is foreground.
     val observeAudioCatalog = (appMode == AppMode.MUSIC &&
         (phoneMusic.loaded || currentRoute in setOf("home", MEDIA_VIEWER_ROUTE))) ||
-        (currentRoute == MEDIA_VIEWER_ROUTE && phoneMusic.loaded) ||
+        (currentRoute == MEDIA_VIEWER_ROUTE && phoneMusic.loaded &&
+            backStackEntry?.savedStateHandle?.get<Boolean>("gallery_presentation") != true) ||
         (collectionRouteActive && collectionCatalogRequest == CollectionCatalogRequest.AUDIO)
     val audioCatalogFlow = remember(observeAudioCatalog) {
         if (observeAudioCatalog) libraryModel.audioCatalog else kotlinx.coroutines.flow.flowOf(null)

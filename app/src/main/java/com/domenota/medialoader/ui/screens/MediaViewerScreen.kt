@@ -1083,6 +1083,7 @@ internal fun LocalVideoPlayer(
                     var startX = 0f
                     var startY = 0f
                     var horizontalDistance = 0f
+                    var scrubStartMs = 0L
                     var verticalDistance = 0f
                     var totalX = 0f
                     var totalY = 0f
@@ -1111,7 +1112,8 @@ internal fun LocalVideoPlayer(
                                         if (playbackOwnsGestures() && playableDurationMs > 0L) {
                                             chromeVisible = true
                                             centerHiddenAfterSeek = true
-                                            scrubPositionMs = player.currentPosition.coerceAtLeast(0L)
+                                            scrubStartMs = player.currentPosition.coerceAtLeast(0L)
+                                            scrubPositionMs = scrubStartMs
                                             horizontalDistance = totalX
                                             if (!galleryPagingEnabled) playerView?.showController()
                                         }
@@ -1137,7 +1139,7 @@ internal fun LocalVideoPlayer(
                             when (gestureMode) {
                                 VideoGestureMode.SEEK -> if (playbackOwnsGestures() && scrubPositionMs != null && playableDurationMs > 0L) {
                                     horizontalDistance = totalX
-                                    val target = VideoScrubPolicy.target(player.currentPosition,
+                                    val target = VideoScrubPolicy.target(scrubStartMs,
                                         horizontalDistance, size.width, playableDurationMs)
                                     scrubPositionMs = target
                                     if (!galleryPagingEnabled) playerView?.showController()
@@ -1170,7 +1172,7 @@ internal fun LocalVideoPlayer(
                         },
                         onDragEnd = {
                             if (gestureMode == VideoGestureMode.SEEK && scrubPositionMs != null && playbackOwnsGestures()) {
-                                player.seekTo(VideoScrubPolicy.target(player.currentPosition, horizontalDistance, size.width, playableDurationMs))
+                                player.seekTo(requireNotNull(scrubPositionMs))
                             }
                             scrubPositionMs = null
                             adjustmentActive = false
@@ -1205,6 +1207,7 @@ internal fun LocalVideoPlayer(
                         .pointerInput(player, playableDurationMs, playbackGestureActive, videoViewportSize) {
                             var distanceX = 0f
                             var distanceY = 0f
+                            var scrubStartMs = 0L
                             var pausedGesture = false
                             var mode = com.domenota.medialoader.data.editor.GalleryHorizontalMode.NONE
                             detectHorizontalDragGestures(
@@ -1219,7 +1222,8 @@ internal fun LocalVideoPlayer(
                                         mode = com.domenota.medialoader.data.editor.GalleryHorizontalMode.NONE
                                     if (mode == com.domenota.medialoader.data.editor.GalleryHorizontalMode.SEEK) {
                                         centerHiddenAfterSeek = true
-                                        scrubPositionMs = player.currentPosition.coerceAtLeast(0L)
+                                        scrubStartMs = player.currentPosition.coerceAtLeast(0L)
+                                        scrubPositionMs = scrubStartMs
                                         chromeVisible = true
                                     }
                                 },
@@ -1233,7 +1237,7 @@ internal fun LocalVideoPlayer(
                                         distanceX = change.position.x - gestureOrigin.x
                                         distanceY = change.position.y - gestureOrigin.y
                                         if (mode == com.domenota.medialoader.data.editor.GalleryHorizontalMode.SEEK)
-                                            scrubPositionMs = VideoScrubPolicy.target(player.currentPosition, distanceX, size.width, playableDurationMs)
+                                            scrubPositionMs = VideoScrubPolicy.target(scrubStartMs, distanceX, size.width, playableDurationMs)
                                         change.consume()
                                     }
                                 },
@@ -1242,7 +1246,7 @@ internal fun LocalVideoPlayer(
                                         VideoGesturePolicy.gallerySwipeDirection(distanceX, size.width.toFloat(), gestureThresholdPx, distanceY)?.let { swipePausedMedia?.invoke(it) }
                                     else if (!holdSpeed.active && playbackOwnsGestures()) when (mode) {
                                         com.domenota.medialoader.data.editor.GalleryHorizontalMode.SEEK -> {
-                                            val target = VideoScrubPolicy.target(player.currentPosition, distanceX, size.width, playableDurationMs)
+                                            val target = VideoScrubPolicy.target(scrubStartMs, distanceX, size.width, playableDurationMs)
                                             player.seekTo(target)
                                             galleryDisplayedPositionMs = target
                                         }
@@ -1437,7 +1441,11 @@ internal fun LocalVideoPlayer(
                 },
                 onNext = { onNextVideo?.invoke(player.playWhenReady) },
                 onSeekTo = { position ->
-                    if (playableDurationMs > 0L) player.seekTo(position.coerceIn(0L, playableDurationMs))
+                    if (playableDurationMs > 0L) {
+                        val target = position.coerceIn(0L, playableDurationMs)
+                        player.seekTo(target)
+                        galleryDisplayedPositionMs = target
+                    }
                 },
                 onLockChange = { next ->
                     // On lock, show a real unlock target immediately; on
