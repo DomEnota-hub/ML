@@ -357,7 +357,8 @@ internal object Stage13Inference {
             AppLog.i("LyricsAlignment","STAGE13_WINDOW_PLAN · eligible=${eligible.count{it}} · gapSearch=${search.estimated.count{it}} · total=${lines.size} · windowMs=${windows.filterNotNull().sumOf{it.endMs-it.startMs}}")
             fun filterSearch(rows:Array<Stage13Fusion.Candidate?>):Array<Stage13Fusion.Candidate?>{
                 var rejected=0
-                for(i in rows.indices)if(search.estimated[i]&&rows[i]!=null&&!Stage13GapSearch.admissible(rows[i],phoneCounts[i])){
+                for(i in rows.indices)if(search.estimated[i]&&rows[i]!=null&&(!Stage13GapSearch.admissible(rows[i],phoneCounts[i])||
+                    independent&&(rows[i]!!.coverage<.95||rows[i]!!.agreement<.92))){
                     rows[i]=null;rejected++
                 }
                 AppLog.i("LyricsAlignment","STAGE13_GAP_FILTER · rejected=$rejected")
@@ -381,7 +382,8 @@ internal object Stage13Inference {
                     var accepted=0
                     for(i in candidates.indices){
                         val c=candidates[i]?:continue
-                        if(!c.strong()||!c.valid(duration)||search.estimated[i]&&!Stage13GapSearch.admissible(c,alt[i]?.ids?.size?:0))continue
+                        if(!c.strong()||!c.valid(duration)||search.estimated[i]&&!Stage13GapSearch.admissible(c,alt[i]?.ids?.size?:0)||
+                            independent&&(c.coverage<.95||c.agreement<.92))continue
                         val prior=a[i]
                         if(prior!=null&&c.score(base[i])<=prior.score(base[i]))continue
                         a[i]=c
@@ -394,8 +396,9 @@ internal object Stage13Inference {
                 trace.phase("MIX_DONE"," · candidates=${a.count{it!=null}} · matched=${first.matched()} · mix=${first.count(Stage13Fusion.MIX)} · giga=${first.count(Stage13Fusion.GIGA)} · adjusted=${first.adjusted}")
                 val wanted=if(independent)BooleanArray(lines.size) else Stage13Fusion.prioritizeVocal(base,a,first,eligible)
                 val samples=Stage13Dsp.Resample(mix,44100).size()
-                val cores=Stage13Fusion.vocalCores(windows,wanted,samples)
-                AppLog.i("LyricsAlignment","STAGE13_UVR_PLAN · rows=${wanted.count{it}} · cores=${cores.count{it}} · totalCores=${cores.size}")
+                val vocalWindows=Stage13Fusion.vocalWindows(windows,wanted,base,a,first)
+                val cores=Stage13Fusion.vocalCores(vocalWindows,wanted,samples)
+                AppLog.i("LyricsAlignment","STAGE13_UVR_PLAN · rows=${wanted.count{it}} · cores=${cores.count{it}} · totalCores=${cores.size} · narrowed=${windows.indices.count{windows[it]!==vocalWindows[it]}}")
                 var b=empty
                 if(cores.any{it}){
                     try{
@@ -404,7 +407,7 @@ internal object Stage13Inference {
                         vocals=v
                         mix.clear();trace.phase("UVR_DONE"," · samples=${v.size()} · cores=${cores.count{it}}")
                         progress("TIFA · вокал",75)
-                        b=filterSearch(refine(context,root,v,encoded,anchors,duration,"VOCAL",windows,wanted,::check){n->
+                        b=filterSearch(refine(context,root,v,encoded,anchors,duration,"VOCAL",vocalWindows,wanted,::check){n->
                             progress("TIFA · вокал",75+n*23/lines.size)
                         })
                     }catch(error:OrtException){
