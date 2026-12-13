@@ -1,6 +1,9 @@
 package com.domenota.medialoader.ui.screens.music
 
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -214,7 +217,6 @@ internal fun TrackLyricsSheet(
     var alignmentNotice by remember(key,experimental){mutableStateOf<String?>(null)}
     var loadedVersion by remember(key){mutableStateOf<String?>(null)}
     var alignedLyrics by remember(key,experimental,lyrics,loadedVersion){mutableStateOf<TrackLyrics?>(null)}
-    var aiPreview by remember(key,experimental,lyrics,loadedVersion){mutableStateOf(true)}
     var timingOpen by remember(key){mutableStateOf(false)}
     var manualTiming by remember(key){mutableStateOf<List<LyricTimingRow>?>(null)}
     var timingReady by remember(key){mutableStateOf(false)}
@@ -423,11 +425,7 @@ internal fun TrackLyricsSheet(
             LyricTiming.playback(base,manualTiming.takeIf{timingReady},alignedLyrics?.takeIf{timingReady},durationMs,experimental)
         }
     }
-    val playback=remember(availablePlayback,aiPreview,lyrics,manualTiming,timingReady,durationMs){
-        if(aiPreview)availablePlayback else lyrics?.takeIf{availablePlayback!=null}?.let{
-            LyricTiming.playback(it,manualTiming.takeIf{timingReady},null,durationMs,false)
-        }
-    }
+    val playback=availablePlayback
     val data=playback?.lyrics
     val currentPlayback by rememberUpdatedState(playback)
     fun startAlignment(){
@@ -448,7 +446,7 @@ internal fun TrackLyricsSheet(
                     return@launch
                 }
                 if(!model.installed()){alignmentNotice="GigaAM не установлена. Откройте раздел AI-моделей.";return@launch}
-                if(!stage13Models.installed()){alignmentNotice="Импортируйте пакет UVR + TIFA в AI-моделях.";return@launch}
+                if(!stage13Models.installed()){alignmentNotice="Установите пакет UVR + TIFA в AI-моделях.";return@launch}
                 com.domenota.medialoader.data.playback.alignment.LyricsAlignmentCoordinator.start(context,verified,version,expected)
             }catch(cancelled:CancellationException){throw cancelled}
             catch(error:Exception){if(key===latestKey && com.domenota.medialoader.data.playback.alignment.ExperimentalLyricsAccess.allowed(context))
@@ -457,11 +455,6 @@ internal fun TrackLyricsSheet(
         }
     }
     val alignmentForTrack=experimental && loadedVersion!=null && alignmentState.version==loadedVersion
-    LaunchedEffect(key,alignmentForTrack,alignmentState.serial,alignmentState.running){
-        if(alignmentForTrack&&!alignmentState.running&&alignmentState.terminalStatus in setOf(
-            com.domenota.medialoader.data.tasks.TaskStatus.COMPLETE,
-            com.domenota.medialoader.data.tasks.TaskStatus.PARTIAL))aiPreview=true
-    }
     val plainLines=remember(data){data?.plain?.lines().orEmpty()}
     val listState=rememberLazyListState()
     val plainListState=rememberLazyListState()
@@ -469,8 +462,19 @@ internal fun TrackLyricsSheet(
     LaunchedEffect(settingsOpen,manualOpen){if(settingsOpen && manualOpen)settingsListState.scrollToItem(0)}
     val previewDrafts=playback?.includeDrafts==true
     val active=data?.active(positionMs,correction,includeDrafts=previewDrafts) ?: -1
-    LaunchedEffect(data,active,follow,settingsOpen) {
-        if(follow && active>=0 && !settingsOpen)listState.animateScrollToItem(active)
+    var browsing by remember(key){mutableStateOf(false)}
+    LaunchedEffect(listState,key){
+        listState.interactionSource.interactions.collect{event->
+            if(event is DragInteraction.Start)browsing=true
+        }
+    }
+    LaunchedEffect(data,active,follow,browsing,settingsOpen) {
+        if(follow && !browsing && active>=0 && !settingsOpen){
+            // Scroll the current row near the middle, including after a seek or reopening.
+            val offset=-(listState.layoutInfo.viewportSize.height/2-
+                (listState.layoutInfo.visibleItemsInfo.firstOrNull{it.index==active}?.size?:0)/2).coerceAtLeast(0)
+            listState.animateScrollToItem(active,offset)
+        }
     }
     fun seek(index:Int) {
         val target=data?.seek(index,correction,durationMs,includeDrafts=previewDrafts) ?: return
@@ -615,19 +619,12 @@ internal fun TrackLyricsSheet(
                                 com.domenota.medialoader.data.playback.alignment.LyricsAlignmentCoordinator.messageFor(alignmentState,data).takeIf{alignmentForTrack},
                                 enabled=!busy && !alignmentState.running,onStart=::startAlignment,
                                 onCancel={com.domenota.medialoader.data.playback.alignment.LyricsAlignmentCoordinator.cancel()},
-                                onPreview=if(availablePlayback?.experimental==true)({aiPreview=true;follow=true;settingsOpen=false})else null,
                                 prepared=availablePlayback?.takeIf{it.experimental}?.lyrics?.timingRows?.let{rows->
-                                    "Подготовлены фрагменты: ${rows.count{it.startMs!=null&&it.endMs!=null}}/${rows.size}"
-                                })
-                        }
-                    }
-                    if(!manualOpen && availablePlayback?.experimental==true) {
-                        item {
-                            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
-                                horizontalArrangement=Arrangement.SpaceBetween) {
-                                Text("Предпросмотр AI",Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
-                                Switch(checked=aiPreview,onCheckedChange={aiPreview=it},modifier=Modifier.testTag("lyrics-ai-preview"))
-                            }
+                                    "Синхронизировано: ${rows.count{LyricTiming.hasInterval(it)}}/${rows.size}"
+                                },
+                                onRepair=availablePlayback?.lyrics?.timingRows?.takeIf{LyricTiming.missingIndices(it).isNotEmpty()}?.let{
+                                    {message=null;timingOpen=true}
+                                }?.takeIf{!busy&&timingReady&&seekAvailable&&durationMs>0&&!alignmentState.running})
                         }
                     }
                     if(!manualOpen && playback?.hasTiming==true) {
@@ -635,7 +632,7 @@ internal fun TrackLyricsSheet(
                             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
                                 horizontalArrangement=Arrangement.SpaceBetween) {
                                 Text("Автопрокрутка",Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
-                                Switch(checked=follow,onCheckedChange={follow=it})
+                                Switch(checked=follow,onCheckedChange={follow=it;if(it)browsing=false})
                             }
                         }
                         item {
@@ -691,9 +688,9 @@ internal fun TrackLyricsSheet(
                                 }
                             },modifier=Modifier.fillMaxWidth()){
                                 Column {
-                                    Text(signature.title+" · "+signature.artist,color=MaterialTheme.colorScheme.onSurface)
+                                    Text(signature.title+": "+signature.artist,color=MaterialTheme.colorScheme.onSurface)
                                     Text(if(version.timed.isEmpty())"Обычный текст" else "С синхронизацией",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text(signature.album.orEmpty()+" · "+(signature.durationMs/1000)+" с",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(signature.album.orEmpty()+": "(signature.durationMs/1000)+" с",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                         }
@@ -723,17 +720,22 @@ internal fun TrackLyricsSheet(
                 }
             } else {
                 if(data!=null) {
-                    if(playback?.experimental==true)Text(if(previewDrafts)"AI-синхронизация · предпросмотр" else "AI-синхронизация",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                     if(data.timed.isNotEmpty() || data.timingRows!=null) {
                         LazyColumn(state=listState,modifier=Modifier.fillMaxWidth().weight(1f).clipToBounds().testTag("lyrics-timed-list"),
                             contentPadding=PaddingValues(top=4.dp,bottom=24.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
                             itemsIndexed(data.timingRows?.map{it.text}?:data.timed.map{it.text}){index,line->
+                                val tint by animateColorAsState(if(index==active)musicPlaybackAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    animationSpec=tween(160),label="lyricsHighlight")
                                 Text(line,
                                     modifier=Modifier.fillMaxWidth().clickable(enabled=seekAvailable && data.seek(index,correction,durationMs,includeDrafts=previewDrafts)!=null){seek(index)}.padding(vertical=9.dp),
                                     style=MaterialTheme.typography.titleMedium,
-                                    color=if(index==active)musicPlaybackAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color=tint,
                                     fontWeight=if(index==active)FontWeight.SemiBold else FontWeight.Normal)
                             }
+                        }
+                        if(browsing && follow && active>=0)TextButton(onClick={browsing=false},modifier=Modifier.align(Alignment.CenterHorizontally)){
+                            Icon(Icons.Rounded.MyLocation,null,modifier=Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp));Text("К текущей строке")
                         }
                     } else PlainLyricsList(plainLines,plainListState,Modifier.weight(1f))
                 } else if(!loading && !busy && ready && loadedVersion!=null) {
