@@ -1,6 +1,7 @@
 package com.domenota.medialoader.data.diagnostics
 
 import com.domenota.medialoader.core.diagnostics.DiagnosticCoordinator
+import com.domenota.medialoader.core.diagnostics.DiagnosticComponent
 import com.domenota.medialoader.core.diagnostics.DiagnosticFinding
 import com.domenota.medialoader.core.diagnostics.DiagnosticMode
 import com.domenota.medialoader.core.diagnostics.DiagnosticRun
@@ -19,9 +20,10 @@ class DiagnosticJournalRunner(
     suspend fun execute(
         mode: DiagnosticMode = DiagnosticMode.LOCAL,
         networkConsent: Boolean = false,
+        components: Set<DiagnosticComponent>? = null,
         onFinding: (DiagnosticFinding) -> Unit = {},
     ): DiagnosticRun {
-        val result = coordinator.run(mode, networkConsent, onFinding)
+        val result = coordinator.run(mode, networkConsent, components, onFinding)
         journal.record(result)
         return result
     }
