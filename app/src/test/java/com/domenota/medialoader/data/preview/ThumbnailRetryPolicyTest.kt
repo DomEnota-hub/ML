@@ -47,4 +47,13 @@ class ThumbnailRetryPolicyTest {
         now = 15_000L
         assertTrue(policy.canAttempt(url))
     }
+    @Test fun savedVideoUsesLocalPreviewAndNeverTreatsContentAsRemote() {
+        val url = "https://scontent.example.com/poster.jpg"
+        assertFalse(ThumbnailFallbackPolicy.allowRemote("content://media/1", true, url))
+        assertTrue(ThumbnailFallbackPolicy.allowRemote(null, true, url))
+        assertTrue(ThumbnailFallbackPolicy.allowRemote("content://media/2", false, url))
+        assertFalse(ThumbnailFallbackPolicy.allowRemote(null, false, "content://media/2"))
+        assertFalse(ThumbnailFallbackPolicy.allowRemote(null, false, "http://example.com/image.jpg"))
+        assertFalse(ThumbnailFallbackPolicy.allowRemote(null, false, "https://user@example.com/image.jpg"))
+    }
 }

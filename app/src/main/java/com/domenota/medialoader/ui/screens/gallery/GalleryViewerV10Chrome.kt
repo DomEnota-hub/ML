@@ -17,6 +17,7 @@ import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.AccessTime
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 
@@ -24,6 +25,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.draw.alpha
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -42,6 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.domenota.medialoader.ui.screens.VideoPlayerUiPolicy
 
 /** Approved MediaLoader photo/video viewer v10. Geometries follow the HTML reference exactly. */
 private val v10MenuSurface = Color(0xFF2C2C2D)
@@ -198,6 +204,7 @@ private val v10PhotoRows = listOf(
     V10MenuRow("album", "В альбом", "album"),
     V10MenuRow("wallpaper", "Установить как обои", "wallpaper"),
     V10MenuRow("info", "Сведения", "info"),
+    V10MenuRow("notes", "Заметки", "notes"),
     V10MenuRow("divider1", "", ""),
     V10MenuRow("extract", "Извлечь", "extract", true),
     V10MenuRow("cutout", "Вырезка фото", "cutout"),
@@ -214,6 +221,7 @@ private val v10VideoRows = listOf(
     V10MenuRow("album", "В альбом", "album"),
     V10MenuRow("wallpaper", "Установить как обои", "wallpaper"),
     V10MenuRow("info", "Сведения", "info"),
+    V10MenuRow("notes", "Заметки", "notes"),
     V10MenuRow("divider1", "", ""),
     V10MenuRow("cast", "Транслировать", "cast"),
     V10MenuRow("loop", "Зациклить одно видео", "loop"),
@@ -234,6 +242,7 @@ internal fun galleryVideoMenuGlyph(id: String): ImageVector? = when (id) {
     "speed" -> Icons.Rounded.Speed
     "aspect" -> Icons.Rounded.AspectRatio
     "time" -> Icons.Rounded.AccessTime
+    "notes" -> Icons.Rounded.EditNote
     else -> null
 }
 
@@ -246,15 +255,45 @@ private fun GalleryVideoMenuIcon(id: String, fallback: String, modifier: Modifie
 }
 
 /** Stable labels are verified against the approved photo/video action lists. */
-internal fun galleryV10ActionLabels(isPhoto: Boolean): List<String> =
+internal fun galleryV10ActionLabels(isPhoto: Boolean, allowNotes: Boolean = true): List<String> =
     (if (isPhoto) v10PhotoRows else v10VideoRows)
-        .filterNot { it.id.startsWith("divider") }
+        .filterNot { it.id.startsWith("divider") || (!allowNotes && it.id == "notes") }
         .map { it.title }
 
 /** Keep nested action surfaces adjacent to their selected parent row, respecting short screens. */
 internal fun galleryV10SubmenuTop(anchor: androidx.compose.ui.unit.Dp, viewport: androidx.compose.ui.unit.Dp, panel: androidx.compose.ui.unit.Dp): androidx.compose.ui.unit.Dp {
     val freeEnd = (viewport - panel - 8.dp).coerceAtLeast(8.dp)
     return (anchor - 8.dp).coerceIn(8.dp, freeEnd)
+}
+
+/** A continuous loss has a visual grace period; this state never grants action access. */
+internal data class GalleryMenuAvailability(
+    val retained: Boolean,
+    val lossStartedMs: Long? = null,
+) {
+    fun observe(available: Boolean, nowMs: Long): GalleryMenuAvailability = when {
+        available -> GalleryMenuAvailability(true)
+        !retained -> this
+        lossStartedMs == null -> copy(lossStartedMs = nowMs)
+        nowMs - lossStartedMs >= 1000L -> GalleryMenuAvailability(false)
+        else -> this
+    }
+
+    fun remainingMs(nowMs: Long): Long =
+        lossStartedMs?.let { (1000L - (nowMs - it)).coerceAtLeast(0L) } ?: 0L
+}
+
+@Composable
+private fun rememberGalleryMenuVisualAvailability(available: Boolean): Boolean {
+    var gate by remember { mutableStateOf(GalleryMenuAvailability(available)) }
+    LaunchedEffect(available) {
+        gate = gate.observe(available, android.os.SystemClock.elapsedRealtime())
+        while (!available && gate.retained) {
+            delay(gate.remainingMs(android.os.SystemClock.elapsedRealtime()).coerceAtLeast(1L))
+            gate = gate.observe(false, android.os.SystemClock.elapsedRealtime())
+        }
+    }
+    return available || gate.retained
 }
 
 /** Actual actions are supplied by the hosting screen; this popup never silently simulates them. */
@@ -268,7 +307,15 @@ internal fun GalleryV10Popup(
     onDismiss: () -> Unit,
     onAction: (String) -> Unit,
     onSpeed: (Float) -> Unit,
+    allowNotes: Boolean = false,
+    showNotes: Boolean = allowNotes,
 ) {
+    val trackAvailable = com.domenota.medialoader.ui.screens.GalleryAudioTrackPolicy.showSelector(audioTrackCount)
+    val notesVisual = rememberGalleryMenuVisualAvailability(allowNotes && showNotes)
+    val tracksVisual = rememberGalleryMenuVisualAvailability(trackAvailable)
+    val liveNotes by rememberUpdatedState(allowNotes && showNotes)
+    val liveTracks by rememberUpdatedState(trackAvailable)
+    val liveAction by rememberUpdatedState(onAction)
     var secondary by remember(isPhoto) { mutableStateOf<String?>(null) }
     val anchorPositions = remember(isPhoto) { mutableStateMapOf<String, Float>() }
     var rootTopPx by remember { mutableStateOf(0f) }
@@ -281,7 +328,7 @@ internal fun GalleryV10Popup(
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .55f)).clickable(onClick = onDismiss))
         val menuWidth = minOf(287.dp, maxWidth - 32.dp)
         val bodyHeight = maxHeight * .65f
-        val menuRows = (if (isPhoto) v10PhotoRows else v10VideoRows).filter { (allowPrivate || it.id != "private") && (it.id != "tracks" || com.domenota.medialoader.ui.screens.GalleryAudioTrackPolicy.showSelector(audioTrackCount)) }
+        val menuRows = (if (isPhoto) v10PhotoRows else v10VideoRows).filter { (allowPrivate || it.id != "private") && (showNotes || it.id != "notes") }
         Column(
             modifier = Modifier.align(Alignment.TopEnd).offset(x = (-16).dp, y = maxHeight * .23f)
                 .width(menuWidth).heightIn(max = bodyHeight).clip(RoundedCornerShape(17.dp))
@@ -294,15 +341,23 @@ internal fun GalleryV10Popup(
                     Box(Modifier.fillMaxWidth().padding(horizontal = 18.dp).height(1.dp).background(Color(0x66666666)))
                     Spacer(Modifier.height(10.dp))
                 } else {
+                    val visualEnabled = when (row.id) {
+                        "notes" -> notesVisual
+                        "tracks" -> tracksVisual
+                        else -> true
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth().heightIn(min = 55.dp)
+                            .alpha(if (visualEnabled) 1f else .38f)
                             .onGloballyPositioned { coordinates ->
                                 if (row.hasSub) anchorPositions[row.id] = coordinates.positionInRoot().y - rootTopPx
                             }
-                            .clickable {
+                            .clickable(enabled = visualEnabled) {
                                 when (row.id) {
                                     "extract", "speed" -> secondary = row.id
-                                    else -> onAction(row.id)
+                                    "notes" -> if (liveNotes) liveAction(row.id)
+                                    "tracks" -> if (liveTracks) liveAction(row.id)
+                                    else -> liveAction(row.id)
                                 }
                             }
                             .padding(horizontal = 18.dp, vertical = 9.dp),
@@ -331,7 +386,8 @@ internal fun GalleryV10Popup(
         val activeSubmenu = secondary
         if (activeSubmenu != null) {
             val maxPanelHeight = maxHeight * .54f
-            val expectedPanelHeight = if (secondary == "extract") 124.dp else 398.dp
+            val expectedPanelHeight = if (secondary == "extract") 124.dp
+                else (68 + 55 * VideoPlayerUiPolicy.playbackSpeeds.size).dp
             val panelHeight = minOf(maxPanelHeight, expectedPanelHeight)
             val anchorDp = with(density) {
                 (anchorPositions[activeSubmenu] ?: (maxHeight * .23f).toPx()).toDp()
@@ -356,7 +412,7 @@ internal fun GalleryV10Popup(
                 if (secondary == "extract") {
                     V10SecondaryRow("Распознать текст", selected = false) { onAction("ocr") }
                 } else {
-                    listOf(.5f, .75f, 1f, 1.25f, 1.5f, 2f).forEach { value ->
+                    VideoPlayerUiPolicy.playbackSpeeds.forEach { value ->
                         V10SecondaryRow("${value}x", selected = value == speed) { onSpeed(value) }
                     }
                 }

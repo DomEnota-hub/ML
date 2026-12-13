@@ -1,0 +1,30 @@
+{
+  "base_sha": "3befc0c8b70e61f0750e3524e58d4f9630ef586a",
+  "result": {
+    "total": 86,
+    "passed": 86,
+    "skipped": []
+  },
+  "classes": [
+    "com.domenota.medialoader.data.catalog.CatalogFavoriteBatchTest",
+    "com.domenota.medialoader.data.library.UnifiedMediaLibraryTest",
+    "com.domenota.medialoader.data.library.VisualProviderCatalogTest",
+    "com.domenota.medialoader.ui.LatestProjectionCacheTest",
+    "com.domenota.medialoader.ui.LibraryDisplayInventoryTest",
+    "com.domenota.medialoader.ui.LibraryReadModelMaterializationTest",
+    "com.domenota.medialoader.ui.LibraryShareTest",
+    "com.domenota.medialoader.ui.LibraryValidationGateTest",
+    "com.domenota.medialoader.ui.VisualCatalogQueriesTest",
+    "com.domenota.medialoader.ui.VisualProviderPreviewRowsTest",
+    "com.domenota.medialoader.ui.components.AlbumTrashMembershipTest",
+    "com.domenota.medialoader.ui.screens.GalleryBrowseInventoryTest",
+    "com.domenota.medialoader.ui.screens.GalleryViewerStateTest",
+    "com.domenota.medialoader.ui.screens.music.MusicFavoritesPolicyTest"
+  ],
+  "verification": "Exact XML inventory; no failures/errors/skips; compileDebugKotlin and unit-test compilation passed after extracting visual Compose state to fix MethodTooLarge",
+  "limitations": [
+    "No Xiaomi measurements or device QA",
+    "No APK signing/publication or full CI",
+    "Provider metadata delta remains the next block; derived caches retained until comparison"
+  ]
+}

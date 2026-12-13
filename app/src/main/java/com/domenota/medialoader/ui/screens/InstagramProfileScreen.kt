@@ -1,5 +1,7 @@
 package com.domenota.medialoader.ui.screens
 
+import com.domenota.medialoader.core.model.RussianQuantity
+
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
@@ -200,7 +202,7 @@ fun InstagramProfileScreen(onBack: () -> Unit) {
             if (page == "checks") Button(onClick = {
                 val started = controller.checkFavorites()
                 if (started.isEmpty()) message = if (favorites.isEmpty()) "Добавьте профиль в избранное"
-                    else "Сначала завершите просмотр предыдущей проверки"
+                    else "Сначала заверши просмотр предыдущей проверки"
                 else { jobs = controller.store.jobs(); activeId = started.first() }
             }, enabled = jobs.none { it.favoriteCheck &&
                 (it.phase == InstagramProfilePhase.SCANNING || it.scanComplete && !it.reviewed) },
@@ -234,7 +236,7 @@ fun InstagramProfileScreen(onBack: () -> Unit) {
             Spacer(Modifier.height(12.dp))
             Button(onClick = {
                 activeId = controller.search(input, period?.start, period?.endInclusive, withReels)
-                if (activeId == null) message = "Введите ссылку на профиль Instagram"
+                if (activeId == null) message = "Введи ссылку на профиль Instagram"
                 else { jobs = controller.store.jobs(); page = "results" }
             }, enabled = InstagramProfileLink.parse(input) != null,
                 modifier = Modifier.fillMaxWidth()) { Text("Найти фото и видео") }
@@ -322,7 +324,7 @@ private fun InstagramProfileResults(job: InstagramProfileJob?, posts: List<Insta
                             onPreview = { preview = post })
                         Column(Modifier.padding(8.dp)) {
                             Text(if (post.post.video) "Видео" else "Публикация")
-                            Text("${post.post.mediaCount} файл(ов) · ${post.post.epochSecond.asDate()}",
+                            Text("${RussianQuantity.FILE.count(post.post.mediaCount)} · ${post.post.epochSecond.asDate()}",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                             if (post.taskIds.isNotEmpty()) Text("В истории загрузок",
                                 style = MaterialTheme.typography.bodySmall)
@@ -355,7 +357,7 @@ private fun InstagramProfilePreview(post: InstagramStoredPost, onDismiss: () -> 
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            error = "Не удалось открыть файлы публикации. Попробуйте позже."
+            error = "Не удалось открыть файлы публикации. Попробуй позже."
         } finally { loading = false }
     }
     val pager = rememberPagerState(pageCount = { visuals.size.coerceAtLeast(1) })
@@ -363,7 +365,7 @@ private fun InstagramProfilePreview(post: InstagramStoredPost, onDismiss: () -> 
         com.domenota.medialoader.ui.theme.TransparentWindowNavigation()
         Surface(shape = MaterialTheme.shapes.large) {
             Column(Modifier.padding(12.dp)) {
-                Text("Публикация · ${if (visuals.isEmpty()) post.post.mediaCount else visuals.size} файл(ов)",
+                Text("Публикация · ${RussianQuantity.FILE.count(if (visuals.isEmpty()) post.post.mediaCount else visuals.size)}",
                     style = MaterialTheme.typography.titleMedium)
                 if (loading) Box(Modifier.fillMaxWidth().height(320.dp), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
@@ -392,7 +394,7 @@ private fun InstagramProfilePreview(post: InstagramStoredPost, onDismiss: () -> 
                                 color = MaterialTheme.colorScheme.onSurface)
                         }
                     }
-                    Text("${pager.currentPage + 1} из ${visuals.size} · листайте изображения",
+                    Text("${pager.currentPage + 1} из ${visuals.size} · листай изображения",
                         style = MaterialTheme.typography.bodySmall)
                 } else Text(error ?: "Файлы не найдены", Modifier.padding(vertical = 20.dp))
                 Row {
@@ -437,7 +439,7 @@ private fun InstagramPostTile(post: InstagramStoredPost, modifier: Modifier = Mo
 
 private fun phaseLabel(job: InstagramProfileJob) = when (job.phase) {
     InstagramProfilePhase.SCANNING -> "Идёт поиск"
-    InstagramProfilePhase.READY -> if (job.scanComplete) "Поиск завершён" else "Пауза после ${job.batchLimit} публикаций"
+    InstagramProfilePhase.READY -> if (job.scanComplete) "Поиск завершён" else "Пауза после ${RussianQuantity.PUBLICATION.genitive(job.batchLimit)}"
     InstagramProfilePhase.DOWNLOADING -> "Добавление в загрузки"
     InstagramProfilePhase.FINISHED -> "Добавлено в загрузки"
     InstagramProfilePhase.ERROR -> "Проверка остановлена"

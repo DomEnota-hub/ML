@@ -27,7 +27,8 @@ data class StreamFormat(
     val hasDrm: Boolean = false,
 )
 
-class ExtractionException(message: String, val kind: Kind = Kind.FAILED, cause: Throwable? = null) :
+class ExtractionException(message: String, val kind: Kind = Kind.FAILED, cause: Throwable? = null,
+    val allowGapiReserve: Boolean = false) :
     Exception(message, cause) {
     /**
      * UNAVAILABLE: private, removed or blocked video.

@@ -39,6 +39,15 @@ class MuzmoDownloadUrlsTest {
         assertFalse(MuzmoDownloadUrls.isMp3(redirected.toString()))
     }
 
+    @Test fun observedDsHostUsesSameRestrictedMp3Route() {
+        val url = "https://ds.mzmdl.com/get/music/20261212/song.mp3"
+        assertTrue(MuzmoDownloadUrls.isTrustedRedirect(url))
+        assertFalse(MuzmoDownloadUrls.isMp3(url))
+        assertFalse(MuzmoDownloadUrls.isTrustedRedirect("https://ds.mzmdl.com.evil.test/get/music/20261212/song.mp3"))
+        assertFalse(MuzmoDownloadUrls.isTrustedRedirect("https://ds.mzmdl.com/info?id=1"))
+        assertFalse(MuzmoDownloadUrls.isTrustedRedirect(url.replace("https:", "http:")))
+    }
+
     @Test fun ds2HostIsExactHttpsOnlyAndCannotBeUsedForOpenRedirects() {
         for(url in listOf(
             "https://ds3.mzmdl.com/get/music/20261119/song.mp3",

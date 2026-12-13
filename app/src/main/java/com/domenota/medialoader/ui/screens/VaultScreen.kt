@@ -1,5 +1,7 @@
 package com.domenota.medialoader.ui.screens
 
+import com.domenota.medialoader.core.model.RussianQuantity
+
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
@@ -198,7 +200,7 @@ internal fun VaultScreen(access:PrivateAccessManager,onBack:()->Unit,recoveryOnl
                     contentPadding=PaddingValues(12.dp),
                     verticalArrangement=Arrangement.spacedBy(10.dp)) {
                     if(listing.items.isEmpty()) item {
-                        Text(if(recoveryOnly) "Нет ранее защищённых файлов" else "Сейф пока пуст. Выберите файлы через системный проводник.",
+                        Text(if(recoveryOnly) "Нет ранее защищённых файлов" else "Сейф пока пуст. Выбери файлы через системный проводник.",
                             Modifier.padding(14.dp),color=MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     items(listing.items,key={it.id}) { record ->
@@ -271,7 +273,7 @@ internal fun VaultScreen(access:PrivateAccessManager,onBack:()->Unit,recoveryOnl
     if(state.unlocked && pendingSelection!=null) AlertDialog(
         onDismissRequest={pendingSelection=null},
         title={Text("Добавить в Сейф?")},
-        text={Text("Выбрано ${pendingSelection!!.size} файлов. Сначала ML создаст защищённые копии. Для полного скрытия понадобится отдельно подтвердить удаление публичных оригиналов.")},
+        text={Text("${RussianQuantity.FILE.action(pendingSelection!!.size,"Выбран","Выбрано")}. Сначала ML создаст защищённые копии. Для полного скрытия понадобится отдельно подтвердить удаление публичных оригиналов.")},
         confirmButton={TextButton(onClick={
             val selected=pendingSelection.orEmpty()
             pendingSelection=null
@@ -306,7 +308,7 @@ internal fun VaultScreen(access:PrivateAccessManager,onBack:()->Unit,recoveryOnl
     if(showUninstallWarning) AlertDialog(
         onDismissRequest={showUninstallWarning=false},
         title={Text("Важно о резервных копиях")},
-        text={Text("Файлы Сейфа зашифрованы ключом Android Keystore и находятся внутри ML. При удалении приложения или потере ключа они могут стать безвозвратно недоступны. До удаления ML экспортируйте нужные файлы через «Резервная копия» в выбранное вами безопасное место. Экспорт делает файл публично доступным в выбранном каталоге.")},
+        text={Text("Файлы Сейфа зашифрованы ключом Android Keystore и находятся внутри ML. При удалении приложения или потере ключа они могут стать безвозвратно недоступны. До удаления ML необходимо экспортировать нужные файлы через «Резервная копия» в безопасное место. Экспорт делает файл публично доступным в выбранном каталоге.")},
         confirmButton={TextButton(onClick={showUninstallWarning=false}){Text("Понятно")}}
     )
 }

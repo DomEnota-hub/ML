@@ -54,6 +54,33 @@ class GapiKeyStore internal constructor(
     // Kept for callers migrated from the old developer-only settings UI.
     fun builtinAllowed(): Boolean = true
 
+    enum class PrimaryMethod { ACCOUNT, GAPI }
+
+    var primaryMethod: PrimaryMethod
+        get() = synchronized(lock) {
+            if (preferences?.getString("primary_method_ig_vk", null) == "GAPI") PrimaryMethod.GAPI else PrimaryMethod.ACCOUNT
+        }
+        set(value) {
+            synchronized(lock) { preferences?.edit()?.putString("primary_method_ig_vk", value.name)?.commit() }
+        }
+
+    // Never inherit the old account-fallback permission as permission to spend API credits.
+    var paidReserveEnabled: Boolean
+        get() = synchronized(lock) { preferences?.getBoolean("paid_reserve_ig_vk", false) ?: false }
+        set(value) {
+            synchronized(lock) { preferences?.edit()?.putBoolean("paid_reserve_ig_vk", value)?.commit() }
+        }
+
+    internal fun permitsGapi(primary: PrimaryMethod): Boolean = synchronized(lock) {
+        storageAvailable && primaryMethod == primary && (primary == PrimaryMethod.GAPI || paidReserveEnabled)
+    }
+
+    var youtubeReserveEnabled: Boolean
+        get() = synchronized(lock) { preferences?.getBoolean("youtube_reserve", false) ?: false }
+        set(value) {
+            synchronized(lock) { preferences?.edit()?.putBoolean("youtube_reserve", value)?.commit() }
+        }
+
     var fallbackEnabled: Boolean
         get() = preferences?.getBoolean("account_fallback", true) ?: true
         set(value) {
@@ -101,7 +128,8 @@ class GapiKeyStore internal constructor(
                     novemberFirstKeyBalance(key.id, usage, recorded)
                 else -> recorded ?: seed
             }
-            key.copy(remaining = if (key.exhaustedMonth == month && !manual) 0 else remaining,
+            val uncertain = usage.optString("month") == month && usage.optBoolean("uncertain")
+            key.copy(remaining = if (key.exhaustedMonth == month && !manual) 0 else if (uncertain) null else remaining,
                 exhaustedMonth = if (manual) usage.optString("exhaustedMonth").takeIf { it.isNotBlank() } else key.exhaustedMonth,
                 monthlyLimit = limit, lastUsage = usage.optString("last").takeIf { it.isNotBlank() },
                 balanceId = balanceId, balanceCheckedAt = usage.optLong("checkedAt").takeIf { it > 0 })
@@ -140,7 +168,7 @@ class GapiKeyStore internal constructor(
         val other = sharedWith?.let { target -> keys.firstOrNull { it.id == target && it.id != id } ?: return false }
         val balanceId = other?.balanceId ?: if (keys.any { it.id != id && it.balanceId == key.balanceId }) "account-${UUID.randomUUID()}" else key.balanceId
         val usage = readUsage(balanceId).put("manual",true).put("limit",limit)
-            .put("month",currentMonth()).put("remaining",remaining).put("checkedAt",now())
+            .put("month",currentMonth()).put("remaining",remaining).put("checkedAt",now()).put("uncertain",false)
             .put("exhaustedMonth", if (remaining == 0) currentMonth() else "")
         if (!prefs.edit().putString("balance:$id",balanceId).putString("usage:$balanceId",usage.toString()).commit()) return false
         true
@@ -256,15 +284,19 @@ class GapiKeyStore internal constructor(
                     endpoint.endsWith("/vk") -> "VK"
                     else -> "GAPI"
                 }
-                val last = "${java.time.Instant.ofEpochMilli(now())} · $source · ${status?.let { "HTTP $it · расход $cost" } ?: "Ответ не получен · расход неизвестен"}"
-                val usage = readUsage(key.balanceId).put("month", currentMonth()).put("last", last)
+                val uncertain = GapiUsagePolicy.uncertainYouTubeCharge(path, status)
+                val last = "${java.time.Instant.ofEpochMilli(now())} · $source · ${status?.let { "HTTP $it · расход ${if (uncertain) "неизвестен" else cost}" } ?: "Ответ не получен · расход неизвестен"}"
+                val usage = readUsage(key.balanceId)
+                if (usage.optString("month") != currentMonth()) usage.put("uncertain", false)
+                usage.put("month", currentMonth()).put("last", last)
+                if (uncertain) usage.put("uncertain", true)
                 if (remaining != null) usage.put("remaining", remaining)
                 // New November usage must never be mistaken for a legacy 156 seed.
                 if (!usage.optBoolean("manual") && builtins.indexOfFirst { it.id == key.id } == 0 &&
                     currentMonth() == "2026-11") usage.put("seedBaseline", 112)
                 val saved = preferences?.edit()?.putString("usage:${key.balanceId}", usage.toString())?.commit() == true
                 com.domenota.medialoader.core.logging.AppLog.i("GapiUsage",
-                    "method=gapi · keyId=${key.id} · endpoint=$endpoint · status=${status ?: "unconfirmed"} · cost=$cost · remaining=${remaining ?: "unknown"} · saved=$saved")
+                    "method=gapi · keyId=${key.id} · endpoint=$endpoint · status=${status ?: "unconfirmed"} · cost=${if (uncertain) "unknown" else cost} · remaining=${if (uncertain) "unknown" else remaining ?: "unknown"} · saved=$saved")
             }
         }
     }

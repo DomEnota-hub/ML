@@ -11,12 +11,23 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Subject
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.border
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
+import androidx.core.content.ContextCompat
+import com.domenota.medialoader.core.model.MediaType
+import com.domenota.medialoader.data.library.DuplicatePrivacyGuard
+import com.domenota.medialoader.data.library.PhoneMediaLibrary
+import com.domenota.medialoader.data.playback.AudioBookmarkAdmission
+import com.domenota.medialoader.data.playback.LocalTrackLyrics
+import com.domenota.medialoader.data.playback.LyricsPresence
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -35,6 +46,37 @@ import com.domenota.medialoader.ui.model.toUi
 import com.domenota.medialoader.ui.screens.audioArtist
 import com.domenota.medialoader.ui.screens.audioTitle
 
+
+internal val LocalLyricsBadgeScope=staticCompositionLocalOf<LyricsBadgeScope?>{null}
+
+@Composable private fun TrackLyricsBadge(track:DownloadEntity) {
+    val scope=LocalLyricsBadgeScope.current ?: return
+    val ref=scope.ref(track) ?: return
+    val context=LocalContext.current.applicationContext
+    val revision by LocalTrackLyrics.presenceChanges.collectAsState()
+    val store=remember(context){LocalTrackLyrics(context)}
+    var presence by remember(scope,ref){mutableStateOf<LyricsPresence?>(null)}
+    LaunchedEffect(scope,ref,revision) {
+        val job=currentCoroutineContext()[Job]
+        val access=AudioBookmarkAdmission(ref,scope.privacyEpoch)
+        fun allowed()=job?.isActive!=false&&DuplicatePrivacyGuard.generation(context)==scope.privacyEpoch&&
+            com.domenota.medialoader.data.archive.SimpleArchiveStore.revisionCurrent(scope.archiveRevision)&&
+            (ref.appDownloadId!=null||PhoneMediaLibrary.canRead(MediaType.AUDIO,android.os.Build.VERSION.SDK_INT){
+                ContextCompat.checkSelfPermission(context,it)==android.content.pm.PackageManager.PERMISSION_GRANTED
+            })
+        val value=store.presence(access,scope.accessEpoch,scope.scanEpoch,::allowed)
+        if(allowed())presence=value else presence=null
+    }
+    val kind=presence ?: return
+    if(kind==LyricsPresence.NONE)return
+    val color=if(kind==LyricsPresence.TIMED)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+    Box(Modifier.size(18.dp),contentAlignment=Alignment.Center){
+        Icon(Icons.Rounded.Subject,if(kind==LyricsPresence.TIMED)"Синхронизированный текст песни" else "Текст песни",Modifier.size(18.dp),tint=color)
+        if(kind==LyricsPresence.TIMED)Icon(Icons.Rounded.Schedule,null,Modifier.align(Alignment.BottomEnd).size(10.dp)
+            .background(MaterialTheme.colorScheme.surface,CircleShape),tint=color)
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun MusicLibraryTrackRow(track: DownloadEntity, onPlay: () -> Unit, isCurrent: Boolean = false,
@@ -43,15 +85,17 @@ internal fun MusicLibraryTrackRow(track: DownloadEntity, onPlay: () -> Unit, isC
                                   selectionMode: Boolean = false, selected: Boolean = false,
                                   onArtworkLongPress: (() -> Unit)? = null,
                                   onToggleSelection: (() -> Unit)? = null,
+                                  themedCurrent:Boolean=false,
                                   trailing: @Composable () -> Unit) {
     val darkTheme = MaterialTheme.colorScheme.background.luminance() < .5f
     Row(Modifier.fillMaxWidth().background(if (isCurrent) {
-        if (darkTheme) editorSliderYellow.copy(alpha = .11f) else Color(0xFFFFF2CE)
+        if(themedCurrent) MaterialTheme.colorScheme.primary.copy(alpha=.11f)
+        else if (darkTheme) editorSliderYellow.copy(alpha = .11f) else Color(0xFFFFF2CE)
     } else Color.Transparent)
         .clickable(onClick = if(selectionMode) onToggleSelection ?: onPlay else onPlay).semantics { if(isCurrent) stateDescription=if(isPlaying) "Воспроизводится" else "Пауза" }.testTag("music-track-${track.id}").heightIn(min = if(compact)56.dp else 76.dp).padding(horizontal = if(compact)12.dp else 17.dp, vertical = if(compact)4.dp else 11.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if(compact)8.dp else 12.dp)) {
         if (isCurrent) Box(Modifier.width(3.dp).height(49.dp)
-            .background(editorSliderYellow, RoundedCornerShape(3.dp)))
+            .background(if(themedCurrent)MaterialTheme.colorScheme.primary else editorSliderYellow, RoundedCornerShape(3.dp)))
         rank?.let { Text(it.toString(),Modifier.widthIn(min=20.dp),color=MaterialTheme.colorScheme.primary,fontWeight=androidx.compose.ui.text.font.FontWeight.Medium) }
         Box(Modifier.size(if(compact)38.dp else 53.dp).clip(RoundedCornerShape(10.dp))
             .background(MaterialTheme.colorScheme.surfaceContainer)
@@ -65,7 +109,8 @@ internal fun MusicLibraryTrackRow(track: DownloadEntity, onPlay: () -> Unit, isC
         }
         Column(Modifier.weight(1f)) {
             Text(displayAudioTitle(track), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                color = if (isCurrent && darkTheme) editorSliderYellow else MaterialTheme.colorScheme.onSurface)
+                color = if(isCurrent&&themedCurrent) MaterialTheme.colorScheme.primary
+                    else if (isCurrent && darkTheme) editorSliderYellow else MaterialTheme.colorScheme.onSurface)
             val artist = audioArtist(track)
             if (artist != null) Text(artist,
                 Modifier.padding(top = 5.dp), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -73,11 +118,14 @@ internal fun MusicLibraryTrackRow(track: DownloadEntity, onPlay: () -> Unit, isC
             listeningCount?.let { Text("Прослушиваний: $it",Modifier.padding(top=4.dp),fontSize=11.sp,color=MaterialTheme.colorScheme.primary) }
         }
         if(secondaryTime!=null)Text(secondaryTime,fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
-        else if(showDuration)track.durationMs?.takeIf { it > 0 }?.let { duration ->
+        else if(showDuration)Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+            TrackLyricsBadge(track)
+            track.durationMs?.takeIf { it > 0 }?.let { duration ->
             val seconds = duration / 1000
             Text(if (seconds >= 3600) "%d:%02d:%02d".format(seconds/3600,seconds/60%60,seconds%60)
                 else "%d:%02d".format(seconds/60,seconds%60), fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
         if(selectionMode && onToggleSelection!=null) {
             Box(Modifier.size(48.dp).testTag("music-selection-${track.id}")

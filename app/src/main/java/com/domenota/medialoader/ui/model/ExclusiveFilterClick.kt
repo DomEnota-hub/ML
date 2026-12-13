@@ -1,5 +1,7 @@
 package com.domenota.medialoader.ui.model
 
+import com.domenota.medialoader.core.model.RussianQuantity
+
 /**
  * Source/type chips are single-choice filters with an explicit "All" state.
  * A second tap on the active chip returns to "All"; never invert that
@@ -11,13 +13,4 @@ internal fun <T> exclusiveFilterClick(all: Set<T>, enabled: Set<T>, chosen: T): 
 }
 
 /** Russian file counts for the trash header, including 11-14 exceptions. */
-internal fun russianFileCount(count: Int): String {
-    require(count >= 0)
-    val word = when {
-        count % 100 in 11..14 -> "файлов"
-        count % 10 == 1 -> "файл"
-        count % 10 in 2..4 -> "файла"
-        else -> "файлов"
-    }
-    return "$count $word"
-}
+internal fun russianFileCount(count: Int): String = RussianQuantity.FILE.count(count)

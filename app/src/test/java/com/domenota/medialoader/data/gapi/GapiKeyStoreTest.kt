@@ -28,6 +28,47 @@ class GapiKeyStoreTest {
         context.getSharedPreferences("ui-test", 0), listOf(builtin), { now },
     )
 
+    @Test fun `route migration preserves independent permissions`() {
+        val prefs = context.getSharedPreferences("gapi-test", 0)
+        prefs.edit().putBoolean("account_fallback", true).commit()
+        assertEquals(GapiKeyStore.PrimaryMethod.ACCOUNT, store().primaryMethod)
+        assertFalse(store().paidReserveEnabled)
+        assertTrue(store().fallbackEnabled)
+        store().paidReserveEnabled = true
+        store().primaryMethod = GapiKeyStore.PrimaryMethod.GAPI
+        store().fallbackEnabled = false
+        assertEquals(GapiKeyStore.PrimaryMethod.GAPI, store().primaryMethod)
+        assertFalse(store().fallbackEnabled)
+        assertTrue(store().paidReserveEnabled)
+        store().primaryMethod = GapiKeyStore.PrimaryMethod.ACCOUNT
+        assertTrue(store().permitsGapi(GapiKeyStore.PrimaryMethod.ACCOUNT))
+        assertFalse(store().permitsGapi(GapiKeyStore.PrimaryMethod.GAPI))
+        store().paidReserveEnabled = false
+        assertFalse(store().permitsGapi(GapiKeyStore.PrimaryMethod.ACCOUNT))
+    }
+
+    @Test fun `youtube permission independent and uncertain charge requires manual balance`() {
+        val store = store()
+        assertFalse(store.youtubeReserveEnabled)
+        store.paidReserveEnabled = true
+        assertFalse(store().youtubeReserveEnabled)
+        store.youtubeReserveEnabled = true
+        assertTrue(store().youtubeReserveEnabled)
+        assertTrue(store.setBalance(builtin.id, 200, 20))
+        store.recordResponse("/v2/youtube/info?url=redacted", builtin.token, 200)
+        assertEquals(19, store().snapshot().single().remaining)
+        store.recordResponse("/v2/youtube?url=redacted", builtin.token, 200)
+        assertEquals(11, store().snapshot().single().remaining)
+        store.recordResponse("/v2/youtube?url=redacted", builtin.token, 502)
+        assertNull(store().snapshot().single().remaining)
+        assertTrue(store.setBalance(builtin.id, 200, 3))
+        assertEquals(3, store().snapshot().single().remaining)
+        store.recordResponse("/v2/youtube?url=redacted", builtin.token, null)
+        assertNull(store().snapshot().single().remaining)
+        now = Instant.parse("2026-12-01T00:00:00Z").toEpochMilli()
+        assertEquals(200, store().snapshot().single().remaining)
+    }
+
     @Test fun `known balances persist per key and never expose request URLs`() {
         val prefs = context.getSharedPreferences("gapi-test", 0)
         val ui = context.getSharedPreferences("ui-test", 0)

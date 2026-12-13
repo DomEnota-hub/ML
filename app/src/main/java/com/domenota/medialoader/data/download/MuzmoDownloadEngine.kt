@@ -50,14 +50,14 @@ class MuzmoDownloadEngine(
                         val trusted = MuzmoDownloadUrls.isTrustedRedirect(next.toString())
                         AppLog.verbose("Muzmo", "MP3 redirect · id=${task.id} · hop=$hop · trusted=$trusted · ${SafeNetworkAddress.describe(next.toString())}")
                         if (!trusted) {
-                            throw DownloadFailure("Muzmo перенаправил файл на неподтверждённый адрес.")
+                            throw ClassifiedDownloadFailure("Muzmo перенаправил файл на неподтверждённый адрес.", com.domenota.medialoader.data.tasks.TaskFailure.SOURCE_REJECTED)
                         }
                         current = next
                         return@repeat
                     }
-                    if (status !in 200..299) throw DownloadFailure("Muzmo не отдал MP3 (HTTP $status).")
+                    if (status !in 200..299) throw ClassifiedDownloadFailure("Muzmo не отдал MP3 (HTTP $status).", com.domenota.medialoader.data.tasks.TaskFailure.SOURCE_REJECTED)
                     if (type.contains("html", true) || type.contains("json", true) || type.contains("text/", true)) {
-                        throw DownloadFailure("Muzmo вернул страницу вместо MP3.")
+                        throw ClassifiedDownloadFailure("Muzmo вернул страницу вместо MP3.", com.domenota.medialoader.data.tasks.TaskFailure.SOURCE_REJECTED)
                     }
                     val expected = connection.contentLengthLong.takeIf { it > 0L }
                     var bytes = 0L
@@ -73,7 +73,7 @@ class MuzmoDownloadEngine(
                         }
                     } }
                     if (bytes == 0L || expected != null && bytes != expected || !isMp3(temp)) {
-                        throw DownloadFailure("Muzmo передал некорректный MP3.")
+                        throw ClassifiedDownloadFailure("Muzmo передал некорректный MP3.", com.domenota.medialoader.data.tasks.TaskFailure.DECODE)
                     }
                     task.publishAfter?.await()
                     val saved = storage.publish(temp, task.fileName, "audio/mpeg")

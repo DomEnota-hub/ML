@@ -33,12 +33,14 @@ object MuzmoDownloadUrls {
     } ?: false
 
     /** Android 16 log 19.11.2026: rmr.muzmo.cc -> 302 -> ds2.mzmdl.com.
-     * Trust only the exact observed host and dated MP3 routes; never
+     * 12.12.2026 and 13.12.2026: the same trusted origin redirected to ds.mzmdl.com.
+     * Trust only the exact observed hosts and dated MP3 routes; never
      * arbitrary CDN subdomains, malformed URLs, HTTP or login redirects. */
     fun isTrustedRedirect(url: String): Boolean = safe(url)?.let {
         (MusicOrigins.isTrusted(MusicOriginProvider.MUZMO, it.host) ||
             it.host.equals("mzmdl.com", true) ||
-            it.host.equals("ds2.mzmdl.com", true)) &&
+            it.host.equals("ds2.mzmdl.com", true) ||
+            it.host.equals("ds.mzmdl.com", true)) &&
             MUSIC_PATH.matches(it.path)
     } ?: false
 

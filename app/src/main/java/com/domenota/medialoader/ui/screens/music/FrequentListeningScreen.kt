@@ -1,5 +1,7 @@
 package com.domenota.medialoader.ui.screens.music
 
+import com.domenota.medialoader.core.model.RussianQuantity
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -95,8 +97,7 @@ internal fun FrequentListeningScreen(selection: ListeningSelection, rows: Map<St
                                 Icon(Icons.Rounded.GraphicEq,null,Modifier.size(40.dp),tint=musicPlaybackAccent)
                             }
                             Column(Modifier.weight(1f)) {
-                                Text("Твой топ",style=MaterialTheme.typography.titleLarge,color=musicPlaybackAccent)
-                                Text("${ids.size} треков · ${period.label}",style=MaterialTheme.typography.bodyMedium)
+                                Text("${RussianQuantity.TRACK.count(ids.size)}, ${period.label}",style=MaterialTheme.typography.bodyMedium)
                             }
                         }
                         Row(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically) {
@@ -107,9 +108,9 @@ internal fun FrequentListeningScreen(selection: ListeningSelection, rows: Map<St
                         }
                     }
                 }
-                if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal=17.dp))
+                com.domenota.medialoader.ui.components.LibraryRefreshIndicator(loading,Modifier.padding(horizontal=17.dp))
                 (operationError ?: error)?.let { Text(it,Modifier.padding(17.dp),color=MaterialTheme.colorScheme.error) }
-                if (!loading && ids.isEmpty()) Text("Здесь появятся треки, которые ты прослушал не менее двух раз за выбранный период. Статистика собирается с момента обновления ML.",
+                if (!loading && ids.isEmpty()) Text("Треки с двумя и более прослушиваниями за период. Статистика с момента обновления ML.",
                     Modifier.padding(17.dp),color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
             items(ranked,key={it.trackId}) { entry ->

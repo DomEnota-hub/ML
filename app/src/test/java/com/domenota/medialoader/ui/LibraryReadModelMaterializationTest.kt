@@ -106,6 +106,21 @@ class LibraryReadModelMaterializationTest {
         val retained=snapshots.last { it.ready }
         assertEquals(listOf(photo,audio),retained.refs) // Raw data itself grants no access.
         assertEquals(listOf(photo),guardedRetainedIndexRefs(retained,guard,privacy,current,revoked,true))
+        val visual = retained.copy(refs = listOf(photo), musicRevision = 0, musicAccessEpoch = 0)
+        // Compare both display projections after the existing access filter.
+        // Audio revoke, visual revoke, changed privacy and unknown visibility
+        // must never let a derived display act as an access certificate.
+        for (pictures in listOf(current, revoked)) {
+            for (keys in listOf(privacy, setOf("new-private"), null)) {
+                for (visibility in listOf(guard, guard.copy(policy=guard.policy.copy(unknownPending=true)), null)) {
+                    val old = guardedRetainedIndexRefs(retained,visibility,keys,pictures,revoked,true)
+                    val next = guardedRetainedIndexRefs(visual,visibility,keys,pictures,PhoneLibraryState(),true)
+                    assertEquals(old?.filter { it.item.mediaType != MediaType.AUDIO },next)
+                    assertEquals(old?.let { LibraryDisplayInventory.build(it,emptyList()).items.filter { row -> row.mediaType != MediaType.AUDIO } },
+                        next?.let { GalleryDisplayInventory.build(it,emptyList()).items })
+                }
+            }
+        }
         assertFalse(visibleLibraryValidationPending(AppMode.GALLERY,retained,current,revoked))
         assertTrue(visibleLibraryValidationPending(AppMode.MUSIC,retained,current,revoked))
         assertFalse(snapshots.last().ready);assertTrue(snapshots.last().refs.isEmpty())

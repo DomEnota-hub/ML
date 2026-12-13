@@ -80,7 +80,10 @@ internal data class FolderVisibilityLibraryGuard(
 
     /** Addressed collections and persisted queue aliases need the same guard as
      * visible lists. Include exact retired locators, not only current row IDs. */
-    fun blockedKeys(): Set<String> = buildSet {
+    fun blockedKeys(): Set<String> = blockedKeysSnapshot
+    // This guard is immutable. Repeated UI and worker consumers must not
+    // reconstruct its potentially large denial set for the same generation.
+    private val blockedKeysSnapshot: Set<String> by lazy { buildSet {
         addAll(retired)
         policy.archiveBlockedIds.forEach { add(it); add("app:$it") }
         policy.archiveBlockedUris.forEach { add(it); add("uri:$it") }
@@ -105,5 +108,5 @@ internal data class FolderVisibilityLibraryGuard(
             add(receipt.downloadId); add("app:${receipt.downloadId}")
             receipt.destinationUri?.let { add(it); add("uri:$it") }
         }
-    }
+    } }
 }

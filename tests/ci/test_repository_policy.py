@@ -19,13 +19,13 @@ class RepositoryPolicyTest(unittest.TestCase):
             root=Path(tmp)
             directory=root/'.github/workflows'
             directory.mkdir(parents=True)
-            (directory/'ml-ci.yml').write_text('current')
-            policy.validate_workflows(root,['ml-ci.yml'])
+            (directory/'ml-independent.yml').write_text('current')
+            policy.validate_workflows(root,['ml-independent.yml'])
             (directory/'old.yml').write_text('retired')
-            with self.assertRaises(ValueError):policy.validate_workflows(root,['ml-ci.yml'])
+            with self.assertRaises(ValueError):policy.validate_workflows(root,['ml-independent.yml'])
             (directory/'old.yml').unlink()
-            (directory/'ml-ci.yml').unlink()
-            with self.assertRaises(ValueError):policy.validate_workflows(root,['ml-ci.yml'])
+            (directory/'ml-independent.yml').unlink()
+            with self.assertRaises(ValueError):policy.validate_workflows(root,['ml-independent.yml'])
 
     def test_retired_runner_or_archive_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -38,12 +38,26 @@ class RepositoryPolicyTest(unittest.TestCase):
                 with self.assertRaises(ValueError):policy.validate_retired_paths(root)
                 item.unlink()
 
-    def test_ci_allows_only_explicit_dispatch_or_label(self):
-        text = "on:\n  pull_request:\n    types: [labeled]\n  workflow_dispatch:\npermissions:\n  contents: read\n"
+    def test_ci_allows_only_explicit_dispatch_or_marker(self):
+        text = """on:
+  push:
+    branches: ['research/ml-ci-optimization-20261126']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  plan:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[ci ')
+  checks:
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+"""
         policy.validate_ci_trigger(text)
-        for invalid in [text.replace('[labeled]', '[labeled, synchronize]'),
-                        text.replace('[labeled]', '[opened]'),
-                        text.replace('on:\n', 'on:\n  push:\n'),
-                        text.replace('    types: [labeled]\n', '')]:
+        for invalid in [text.replace('  push:', '  pull_request:'),
+                        text.replace('  workflow_dispatch:', '  schedule:'),
+                        text.replace("contains(github.event.head_commit.message, '[ci ')", 'true'),
+                        text.replace('fail-fast: false', 'fail-fast: true'),
+                        text.replace('max-parallel:', 'other:')]:
             with self.assertRaises(ValueError):
                 policy.validate_ci_trigger(invalid)

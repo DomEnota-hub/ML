@@ -5,6 +5,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -16,9 +19,15 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.HelpOutline
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -50,8 +59,12 @@ fun GapiKeysDialog(
     onDismissRequest: () -> Unit,
 ) {
     var keys by remember(store) { mutableStateOf(store.snapshot()) }
-    var builtinAllowed by remember(store) { mutableStateOf(store.builtinAllowed()) }
-    var fallback by remember(store) { mutableStateOf(store.fallbackEnabled) }
+    var nextKeyId by remember(store) { mutableStateOf(store.eligible().firstOrNull()?.id) }
+    var menuKeyId by remember { mutableStateOf<String?>(null) }
+    var primary by remember(store) { mutableStateOf(store.primaryMethod) }
+    var primaryMenu by remember { mutableStateOf(false) }
+    var youtubeReserve by remember(store) { mutableStateOf(store.youtubeReserveEnabled) }
+    var fallback by remember(store) { mutableStateOf(if (primary == GapiKeyStore.PrimaryMethod.ACCOUNT) store.paidReserveEnabled else store.fallbackEnabled) }
     var help by remember { mutableStateOf(false) }
     val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
     var adding by remember { mutableStateOf(false) }
@@ -67,11 +80,13 @@ fun GapiKeysDialog(
     var balanceError by remember { mutableStateOf<String?>(null) }
     fun refresh() {
         keys = store.snapshot()
-        builtinAllowed = store.builtinAllowed()
-        fallback = store.fallbackEnabled
+        nextKeyId = store.eligible().firstOrNull()?.id
+        youtubeReserve = store.youtubeReserveEnabled
+        primary = store.primaryMethod
+        fallback = if (primary == GapiKeyStore.PrimaryMethod.ACCOUNT) store.paidReserveEnabled else store.fallbackEnabled
     }
     fun mutate(action: () -> Boolean) {
-        error = if (action()) null else "Не удалось сохранить изменение. Проверьте данные и повторите."
+        error = if (action()) null else "Не удалось сохранить изменение. Проверь данные и повтори."
         refresh()
     }
     LaunchedEffect(store, gateRevision) {
@@ -79,118 +94,148 @@ fun GapiKeysDialog(
     }
     if (help) AlertDialog(onDismissRequest = { help = false }, title = { Text("GAPI: как подключить") },
         text = { Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("1. Откройте gapi.dev и нажмите «Войти». Войдите через Google или GitHub.")
-            Text("2. В личном кабинете откройте «Ключи API» и создайте ключ. Скопируйте его целиком.")
-            Text("3. Вернитесь сюда, нажмите «Добавить ключ», задайте название и вставьте ключ. Поднимите его выше, если хотите использовать первым.")
+            Text("1. Открой gapi.dev и нажми «Войти». Войди через Google или GitHub.")
+            Text("2. В личном кабинете открой «Ключи API» и создай ключ. Скопируй его целиком.")
+            Text("3. Вернись сюда, нажми «Добавить ключ», задай название и вставь ключ. Для приоритета перемести его выше.")
             Text("Баланс расчётный и учитывает запросы только с этого устройства. Точный остаток доступен в личном кабинете GAPI.")
             NeutralTextButton(onClick = { uriHandler.openUri("https://gapi.dev/ru/docs") }) { Text("Открыть GAPI") }
         } }, confirmButton = { NeutralTextButton(onClick = { help = false }) { Text("Понятно") } })
     // Always show masked built-in keys; developer settings must not control API availability.
     val visibleKeys = keys
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismissRequest,
-        title = { Text("Ключи GAPI", color = MaterialTheme.colorScheme.onSurface) },
-        text = {
-            Column(Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState())) {
-                Text("GAPI — основной способ загрузки из Instagram и видео VK.",
-                    color = MaterialTheme.colorScheme.onSurface)
-                Spacer(Modifier.height(8.dp))
-                Text("Сначала используется верхний доступный ключ. Когда его месячный лимит исчерпан, приложение переключается на следующий.",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                NeutralTextButton(onClick = { help = true }) { Text("Как получить ключ · FAQ") }
-                Text("Расчётный баланс обновляется по запросам с этого устройства.", style = MaterialTheme.typography.bodySmall)
-                if (!store.storageAvailable) Text(
-                    "Защищённое хранилище ключей недоступно. GAPI отключён. Перезапустите приложение и попробуйте снова.",
-                    color = MaterialTheme.colorScheme.error,
-                )
-                Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Резервный способ", color = MaterialTheme.colorScheme.onSurface)
-                        Text("При ошибке API использовать прежний способ загрузки и сохранённый аккаунт, если он потребуется",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Switch(checked = fallback, enabled = store.storageAvailable, onCheckedChange = {
-                        store.fallbackEnabled = it
-                        refresh()
-                        if (fallback != it) error = "Не удалось сохранить настройку"
-                    })
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+            Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onDismissRequest) { Icon(Icons.Rounded.ArrowBack, "Назад") }
+                    Text("Ключи GAPI", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    IconButton(onClick = { help = true }) { Icon(Icons.Rounded.HelpOutline, "Справка GAPI") }
+                    IconButton(enabled = store.storageAvailable, onClick = {
+                        adding = true; name = ""; token = ""; error = null
+                    }) { Icon(Icons.Rounded.Add, "Добавить ключ") }
                 }
-                if (visibleKeys.isEmpty()) Text(
-                    "Ключей GAPI в этой сборке нет. Добавьте свой ключ или установите сборку со встроенными ключами.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                visibleKeys.forEachIndexed { index, key ->
-                    Spacer(Modifier.height(12.dp))
-                    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                    Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text("${index + 1}. ${key.name}", style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface)
-                                Text("${if (key.builtIn) "Встроенный" else "Свой"} · ••••",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text("Расчётный остаток: ${key.remaining?.toString() ?: "неизвестен"}${key.monthlyLimit?.let { " из $it" } ?: ""}", style = MaterialTheme.typography.bodySmall)
-                                key.lastUsage?.let { Text("Последний запрос: $it", style = MaterialTheme.typography.bodySmall) }
-                                Text(keyStatus(key, store.currentMonth()),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (key.invalid) MaterialTheme.colorScheme.error
-                                        else MaterialTheme.colorScheme.onSurfaceVariant)
+                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Расчётный баланс · только это устройство", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (!store.storageAvailable) Text(
+                        "Защищённое хранилище недоступно. GAPI отключён.",
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Основной метод Instagram и VK", Modifier.weight(1f))
+                        Box {
+                            NeutralTextButton(enabled = store.storageAvailable, onClick = { primaryMenu = true }) {
+                                Text(if (primary == GapiKeyStore.PrimaryMethod.ACCOUNT) "Аккаунт" else "Ключи GAPI")
                             }
-                            Switch(checked = key.enabled, enabled = store.storageAvailable, onCheckedChange = { enabled ->
-                                mutate { store.setEnabled(key.id, enabled) }
-                            })
-                        }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            IconButton(modifier = Modifier.size(40.dp), enabled = index > 0, onClick = {
-                                val target = visibleKeys[index - 1]
-                                mutate { store.move(key.id, keys.indexOf(target) - keys.indexOf(key)) }
-                            }) { Icon(Icons.Rounded.KeyboardArrowUp, "Повысить приоритет") }
-                            IconButton(modifier = Modifier.size(40.dp), enabled = index < visibleKeys.lastIndex, onClick = {
-                                val target = visibleKeys[index + 1]
-                                mutate { store.move(key.id, keys.indexOf(target) - keys.indexOf(key)) }
-                            }) { Icon(Icons.Rounded.KeyboardArrowDown, "Понизить приоритет") }
-                            NeutralTextButton(onClick = {
-                                editing = key; name = key.name; token = ""; error = null
-                            }) { Text("Название") }
-                        }
-                        if (key.remaining != null && key.monthlyLimit != null && key.monthlyLimit > 0) {
-                            LinearProgressIndicator(progress = { (key.remaining.toFloat() / key.monthlyLimit).coerceIn(0f,1f) },
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
-                        }
-                        val linked = keys.filter { it.id != key.id && it.balanceId == key.balanceId }
-                        if (linked.isNotEmpty()) Text("Общий счёт: ${linked.joinToString { it.name }}",style = MaterialTheme.typography.bodySmall)
-                        key.balanceCheckedAt?.let { Text("Сверено: ${DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT).format(Date(it))}", style = MaterialTheme.typography.bodySmall) }
-                        NeutralTextButton(enabled = store.storageAvailable, onClick = {
-                            balanceTarget = key
-                            limitInput = (key.monthlyLimit ?: 200).toString()
-                            remainderInput = key.remaining?.toString().orEmpty()
-                            sharedWith = keys.firstOrNull { it.id != key.id && it.balanceId == key.balanceId }?.id
-                            balanceError = null
-                        }) { Text("Изменить остаток") }
-                        if (key.invalid || (key.exhaustedMonth == store.currentMonth() && key.balanceCheckedAt == null) ||
-                            key.pauseUntilMillis > System.currentTimeMillis()) {
-                            NeutralTextButton(enabled = store.storageAvailable, onClick = {
-                                mutate { store.resetStatus(key.id) }
-                            }) { Text("Проверить снова") }
-                        }
-                        NeutralTextButton(onClick = { remove = key }) {
-                            Text("Удалить", color = MaterialTheme.colorScheme.error)
+                            DropdownMenu(expanded = primaryMenu, onDismissRequest = { primaryMenu = false }) {
+                                GapiKeyStore.PrimaryMethod.entries.forEach { method ->
+                                    DropdownMenuItem(text = { Text(if (method == GapiKeyStore.PrimaryMethod.ACCOUNT) "Аккаунт" else "Ключи GAPI") },
+                                        onClick = {
+                                            primaryMenu = false
+                                            store.primaryMethod = method
+                                            refresh()
+                                            if (primary != method) error = "Не удалось сохранить настройку"
+                                        })
+                                }
+                            }
                         }
                     }
+                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Резервный способ")
+                            Text(if (primary == GapiKeyStore.PrimaryMethod.ACCOUNT) "GAPI при подтверждённом отказе" else "Аккаунт при отказе GAPI", style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(checked = fallback, enabled = store.storageAvailable, onCheckedChange = {
+                            if (primary == GapiKeyStore.PrimaryMethod.ACCOUNT) store.paidReserveEnabled = it
+                            else store.fallbackEnabled = it
+                            refresh()
+                            if (fallback != it) error = "Не удалось сохранить настройку"
+                        })
                     }
+                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Резервный для YouTube")
+                            Text("yt-dlp → GAPI · 8 токенов за файл, 1 за список качеств", style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(checked = youtubeReserve, enabled = store.storageAvailable, onCheckedChange = {
+                            store.youtubeReserveEnabled = it
+                            refresh()
+                            if (youtubeReserve != it) error = "Не удалось сохранить настройку"
+                        })
+                    }
+                    if (youtubeReserve) Text("YouTube: " + (store.eligible().firstOrNull { (it.remaining ?: -1) >= 8 }?.name
+                        ?: "нет ключа с подтверждённым остатком"), style = MaterialTheme.typography.bodySmall)
+                    if (visibleKeys.isEmpty()) Text("Нет ключей GAPI", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    visibleKeys.forEachIndexed { index, key ->
+                        Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                            Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("${index + 1}. ${key.name}", style = MaterialTheme.typography.titleSmall)
+                                        Text("${if (key.builtIn) "Встроенный" else "Свой"} · ••••",
+                                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Switch(checked = key.enabled, enabled = store.storageAvailable, onCheckedChange = { enabled ->
+                                        mutate { store.setEnabled(key.id, enabled) }
+                                    })
+                                    Box {
+                                        IconButton(onClick = { menuKeyId = key.id }) { Icon(Icons.Rounded.MoreVert, "Действия ключа") }
+                                        DropdownMenu(expanded = menuKeyId == key.id, onDismissRequest = { menuKeyId = null }) {
+                                            DropdownMenuItem(text = { Text("Повысить приоритет") }, enabled = store.storageAvailable && index > 0,
+                                                onClick = { menuKeyId = null; mutate { store.move(key.id, -1) } })
+                                            DropdownMenuItem(text = { Text("Понизить приоритет") }, enabled = store.storageAvailable && index < visibleKeys.lastIndex,
+                                                onClick = { menuKeyId = null; mutate { store.move(key.id, 1) } })
+                                            DropdownMenuItem(text = { Text("Переименовать") }, enabled = store.storageAvailable, onClick = {
+                                                menuKeyId = null; editing = key; name = key.name; token = ""; error = null
+                                            })
+                                            DropdownMenuItem(text = { Text("Изменить остаток") }, enabled = store.storageAvailable, onClick = {
+                                                menuKeyId = null; balanceTarget = key
+                                                limitInput = (key.monthlyLimit ?: 200).toString()
+                                                remainderInput = key.remaining?.toString().orEmpty()
+                                                sharedWith = keys.firstOrNull { it.id != key.id && it.balanceId == key.balanceId }?.id
+                                                balanceError = null
+                                            })
+                                            if (key.invalid || key.exhaustedMonth == store.currentMonth() || key.pauseUntilMillis > System.currentTimeMillis()) {
+                                                DropdownMenuItem(text = { Text("Сбросить локальный статус") }, enabled = store.storageAvailable,
+                                                    onClick = { menuKeyId = null; mutate { store.resetStatus(key.id) } })
+                                            }
+                                            DropdownMenuItem(text = { Text("Удалить", color = MaterialTheme.colorScheme.error) }, enabled = store.storageAvailable,
+                                                onClick = { menuKeyId = null; remove = key })
+                                        }
+                                    }
+                                }
+                                Text("Остаток: ${key.remaining?.toString() ?: "неизвестен"}${key.monthlyLimit?.let { " / $it" } ?: ""}")
+                                if (key.remaining != null && key.monthlyLimit != null && key.monthlyLimit > 0) {
+                                    LinearProgressIndicator(progress = { (key.remaining.toFloat() / key.monthlyLimit).coerceIn(0f, 1f) },
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp))
+                                }
+                                Text(if (!store.storageAvailable) "Хранилище недоступно" else if (nextKeyId == key.id && (primary == GapiKeyStore.PrimaryMethod.GAPI || fallback)) "Следующий доступный ключ" else keyStatus(key, store.currentMonth()),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (key.invalid) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                                val linked = keys.filter { it.id != key.id && it.balanceId == key.balanceId }
+                                if (linked.isNotEmpty()) Text("Общий счёт: ${linked.joinToString { it.name }}", style = MaterialTheme.typography.bodySmall)
+                                key.lastUsage?.let { usage ->
+                                    val timestamp = usage.substringBefore(" · ")
+                                    val local = runCatching { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(java.time.Instant.parse(timestamp).toEpochMilli())) }.getOrNull()
+                                    Text("Последний ответ счёта: ${local ?: "Дата неизвестна"}${usage.substringAfter(" · ", "").takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""}",
+                                        style = MaterialTheme.typography.bodySmall)
+                                }
+                                key.balanceCheckedAt?.let { Text("Сверено: ${DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(it))}", style = MaterialTheme.typography.bodySmall) }
+                            }
+                        }
+                    }
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    Spacer(Modifier.height(8.dp))
                 }
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                Spacer(Modifier.height(8.dp))
-                NeutralTextButton(onClick = ::refresh) { Text("Обновить статусы") }
             }
-        },
-        confirmButton = { NeutralTextButton(onClick = onDismissRequest) { Text("Закрыть") } },
-        dismissButton = { NeutralTextButton(enabled = store.storageAvailable, onClick = {
-            adding = true; name = ""; token = ""; error = null
-        }) { Text("Добавить ключ") } },
-    )
+        }
+    }
 
     if (adding || editing != null) AlertDialog(
         onDismissRequest = { adding = false; editing = null; token = ""; error = null },
@@ -245,7 +290,7 @@ fun GapiKeysDialog(
                         Text("Общий с «${other.name}»")
                     }
                 }
-                Text("Ключи одного аккаунта используют общий баланс. Укажите фактический остаток из кабинета.",style = MaterialTheme.typography.bodySmall)
+                Text("Ключи одного аккаунта используют общий баланс. Укажи фактический остаток из кабинета.",style = MaterialTheme.typography.bodySmall)
                 balanceError?.let { Text(it,color = MaterialTheme.colorScheme.error) }
             } }, confirmButton = {
                 NeutralTextButton(enabled = limit != null && limit > 0 && remaining != null && remaining in 0..limit, onClick = {

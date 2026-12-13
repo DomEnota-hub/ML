@@ -1,0 +1,41 @@
+{
+  "run": 46411779553,
+  "run_number": 350,
+  "sha": "019f2daf98ec57fdedc062694407bd14631b5a7b",
+  "conclusion": "success",
+  "profiles": [
+    "privacy"
+  ],
+  "compile_android_test": true,
+  "coverage": {
+    "total": 1059,
+    "passed": 1059,
+    "skipped": [],
+    "isolated_methods": 1,
+    "workers_observed": 2,
+    "qualification": false
+  },
+  "diagnostic_cases_verified": 14,
+  "lint": {
+    "errors": 0,
+    "warnings": 124,
+    "information": 35
+  },
+  "jvm_artifact": {
+    "id": 15376022424,
+    "sha256": "89c08ba07e8933ad3126224b167a6630ed4cb81a76a44193066045435b7b059f"
+  },
+  "lint_artifact": {
+    "id": 15375278206,
+    "sha256": "f793a04ff4daead78af28674aa29285703d54f637dc815edd775329b3745d293"
+  },
+  "verification": [
+    "zip SHA256/CRC",
+    "original gate.validate_cases",
+    "original focused.validate_markers",
+    "exact PR head before and after CI"
+  ],
+  "device_qa": "PENDING",
+  "release_started": false,
+  "stable": false
+}

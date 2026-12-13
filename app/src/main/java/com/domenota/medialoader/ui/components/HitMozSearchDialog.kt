@@ -41,7 +41,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import com.domenota.medialoader.ui.components.NeutralTextButton as TextButton
@@ -206,7 +205,7 @@ fun HitMozSearchDialog(
                 loading = false
                 originProposal = proposal
                 loadError = if (proposal == null) "Музыкальный источник недоступен. Прежний адрес сохранён."
-                    else "Найден возможный новый адрес: ${proposal.newHost}. Подтвердите его использование."
+                    else "Найден возможный новый адрес: ${proposal.newHost}. Подтверди его использование."
             }
         }
         return true
@@ -380,7 +379,7 @@ fun HitMozSearchDialog(
         fallbackRevision = revision
         if (appendResults) {
             loading = false
-            loadError = "Не удалось загрузить следующую страницу. Повторите запрос."
+            loadError = "Не удалось загрузить следующую страницу. Повтори запрос."
             return
         }
         val requestedArtist = artist
@@ -408,7 +407,7 @@ fun HitMozSearchDialog(
             } else {
                 loading = false
                 appendResults = false
-                loadError = "Не удалось получить результаты от музыкального сервиса. Повторите запрос."
+                loadError = "Не удалось получить результаты поиска"
                 AppLog.w("HitMoz", "No usable search results from browser or HTTP fallback · revision=$revision")
             }
         }
@@ -641,7 +640,7 @@ fun HitMozSearchDialog(
                         loading = false
                         searchRevision += 1
                         extractionRevision = -1
-                        loadError = "Не удалось загрузить результаты поиска."
+                        loadError = "Не удалось загрузить результаты поиска"
                         AppLog.e("HitMoz", "Hidden WebView error: ${error.errorCode}")
                     }
                 }
@@ -843,7 +842,7 @@ fun HitMozSearchDialog(
                         TextButton(onClick = onDismiss) { Text("Закрыть") }
                     }
 
-                    OutlinedTextField(
+                    FullSongQueryField(
                         value = artist,
                         onValueChange = {
                             if (artist != it) {
@@ -851,11 +850,10 @@ fun HitMozSearchDialog(
                                 invalidateSearchAfterEdit()
                             }
                         },
-                        label = { Text("Исполнитель") },
-                        singleLine = true,
+                        label = "Исполнитель",
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    OutlinedTextField(
+                    FullSongQueryField(
                         value = title,
                         onValueChange = {
                             if (title != it) {
@@ -863,8 +861,7 @@ fun HitMozSearchDialog(
                                 invalidateSearchAfterEdit()
                             }
                         },
-                        label = { Text("Название") },
-                        singleLine = true,
+                        label = "Название",
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -909,7 +906,7 @@ fun HitMozSearchDialog(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
-                                    "Введите название или исполнителя.",
+                                    "Введи название или исполнителя.",
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }

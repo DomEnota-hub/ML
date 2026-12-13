@@ -216,6 +216,7 @@ class BackgroundLibraryProjectionTest {
     @Test fun identicalGalleryGenerationsKeepPreviousObjectButRevokeOnAccessChange() {
         data class PreparedGrid(val ids:List<String>,val sourceGeneration:Int)
         var generation by mutableIntStateOf(1)
+        var complete by mutableStateOf(true)
         var access by mutableStateOf<String?>("permission-epoch-1")
         val builds=java.util.concurrent.atomic.AtomicInteger()
         var published=PreparedGrid(emptyList(),-1)
@@ -224,7 +225,7 @@ class BackgroundLibraryProjectionTest {
         compose.setContent {
             val projected=backgroundLibraryProjection(
                 PreparedGrid(emptyList(),-1),emptySet(),generation,
-                accessGuard=access, retentionGuard=access,
+                accessGuard=access, retentionGuard=access,buildWhen=complete,reuseExactInput=true,
                 equivalentContent={old,next->old.ids==next.ids}) {
                 builds.incrementAndGet()
                 PreparedGrid(listOf("photo-a","photo-b"),generation)
@@ -234,15 +235,41 @@ class BackgroundLibraryProjectionTest {
         }
         compose.waitUntil(5_000) {ready && published.ids.size==2}
         val warm=published
+        // Intermediate progress neither starts a new build nor publishes a false
+        // complete/empty catalogue; access revocation remains synchronous.
+        val priorBuilds=builds.get()
+        compose.runOnIdle {complete=false}
+        compose.waitForIdle()
+        assertSame(warm,published);assertFalse(ready)
+        compose.runOnIdle {complete=true}
+        compose.waitForIdle()
+        compose.waitUntil(5_000) {ready}
+        assertSame(warm,published);assertEquals(priorBuilds,builds.get())
+        compose.runOnIdle {complete=false;generation++}
+        compose.waitForIdle()
+        assertSame(warm,published);assertFalse(ready);assertEquals(priorBuilds,builds.get())
+        compose.runOnIdle {complete=true}
+        // Flush the newly scheduled recomposition before polling plain
+        // SideEffect observations, as in the other generation transitions.
+        compose.waitForIdle()
+        try {
+            compose.waitUntil(15_000) { ready && builds.get()>priorBuilds }
+        } catch (failure: androidx.compose.ui.test.ComposeTimeoutException) {
+            throw AssertionError("Complete generation did not settle: generation=$generation " +
+                "builds=${builds.get()} prior=$priorBuilds ready=$ready " +
+                "published=${published.ids} frames=${frames.takeLast(8)}",failure)
+        }
+        compose.runOnIdle { assertSame(warm,published) }
         // An initial cold first frame may be empty. Only re-emitted
         // generations AFTER the first validated grid must never blank it.
         val firstWarmFrame=frames.indexOfFirst { it.first=="permission-epoch-1" && it.second.size==2 }
         assertTrue(firstWarmFrame>=0)
         repeat(5) { index ->
+            val previousBuilds=builds.get()
             compose.runOnIdle { generation++ }
             compose.waitForIdle() // flush the newly scheduled Compose generation
             try {
-                compose.waitUntil(15_000) { ready && builds.get()>=index+2 }
+                compose.waitUntil(15_000) { ready && builds.get()>previousBuilds }
             } catch (failure: androidx.compose.ui.test.ComposeTimeoutException) {
                 throw AssertionError(
                     "Gallery projection did not settle: iteration=$index " +
@@ -254,10 +281,13 @@ class BackgroundLibraryProjectionTest {
         assertFalse(frames.drop(firstWarmFrame).any {
             it.first=="permission-epoch-1" && it.second.isEmpty()
         })
-        compose.runOnIdle {access=null}
+        compose.runOnIdle {complete=false;access=null}
         compose.waitForIdle()
-        assertTrue(published.ids.isEmpty()) // fail closed on permission revoke
+        assertTrue(published.ids.isEmpty()) // fail closed even during incomplete progress
         compose.runOnIdle {access="permission-epoch-2"}
+        compose.waitForIdle()
+        assertTrue(published.ids.isEmpty());assertFalse(ready)
+        compose.runOnIdle {complete=true}
         compose.waitForIdle()
         try {
             compose.waitUntil(15_000) { ready && published.ids.size==2 }
@@ -269,4 +299,39 @@ class BackgroundLibraryProjectionTest {
         assertNotSame(warm,published)
     }
 
+
+    @Test fun suspendingCatalogueBuildCannotPublishAfterAccessRevoked() {
+        var access by mutableStateOf<String?>("before")
+        var complete by mutableStateOf(false)
+        val started=java.util.concurrent.atomic.AtomicBoolean(false)
+        val release=kotlinx.coroutines.CompletableDeferred<Unit>()
+        var shown="";var ready=false
+        val frames=mutableListOf<Pair<String?,String>>()
+        compose.setContent {
+            val captured=access
+            val result=backgroundLibraryProjection("",emptySet(),captured,
+                accessGuard=captured,buildWhen=complete,
+                suspendBuild={
+                    if(captured=="before"){started.set(true);release.await()}
+                    requireNotNull(captured)
+                }) { error("Unexpected synchronous builder") }
+            SideEffect { shown=result.value;ready=result.ready;frames+=captured to shown }
+            Text(shown)
+        }
+        try {
+            compose.waitForIdle()
+            assertFalse(started.get());assertFalse(ready)
+            compose.runOnIdle {complete=true}
+            compose.waitForIdle()
+            compose.waitUntil(5000){started.get()}
+            compose.runOnIdle {access=null;complete=false}
+            compose.waitForIdle()
+            assertEquals("",shown);assertFalse(ready)
+            release.complete(Unit)
+            compose.runOnIdle {access="after";complete=true}
+            compose.waitForIdle()
+            compose.waitUntil(5000){ready&&shown=="after"}
+            assertFalse(frames.any { it.first!="before"&&it.second=="before" })
+        } finally { release.complete(Unit) }
+    }
 }

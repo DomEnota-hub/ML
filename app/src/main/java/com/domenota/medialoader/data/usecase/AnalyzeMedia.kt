@@ -5,7 +5,8 @@ import com.domenota.medialoader.data.MediaRepository
 
 /** Keeps provider and download details out of the UI layer. */
 class AnalyzeMedia(private val repository: MediaRepository) {
-    suspend operator fun invoke(url: String): List<MediaItem> = repository.resolve(url)
+    suspend operator fun invoke(url: String, allowPaidYouTubeAnalysis: Boolean = false): List<MediaItem> =
+        repository.resolve(url, allowPaidYouTubeAnalysis)
 }
 
 class QueueMedia(private val repository: MediaRepository) {

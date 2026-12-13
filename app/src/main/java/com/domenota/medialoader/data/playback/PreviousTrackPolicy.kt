@@ -26,6 +26,11 @@ internal object PreviousTrackPolicy{
  * previous-media-item command instead of seekToPrevious(). No queue replacement. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal class MusicPreviousPlayer(private val delegate:Player):ForwardingPlayer(delegate){
+    // null means ordinary sequential enqueue remains on its existing path.
+    internal fun enqueueShuffledNext(item: androidx.media3.common.MediaItem, permit: AudioQueueReadPermit?): Boolean? =
+        if (delegate.shuffleModeEnabled && delegate.mediaItemCount > 0)
+            AudioQueuePlayback.enqueue(delegate, item, next = true, permit = permit)
+        else null
     override fun seekToPrevious(){PreviousTrackPolicy.previous(delegate)}
     override fun seekToPreviousMediaItem(){PreviousTrackPolicy.previous(delegate)}
 }

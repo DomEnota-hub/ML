@@ -11,6 +11,8 @@ import com.domenota.medialoader.core.provider.YouTubeFormats
 import com.domenota.medialoader.core.provider.YouTubeFormatDiagnostics
 import com.domenota.medialoader.core.provider.YouTubeExtractionChoice
 import com.domenota.medialoader.core.provider.YouTubeWarningDiagnostics
+import com.domenota.medialoader.core.provider.YouTubeReserveFailurePolicy
+import com.domenota.medialoader.data.download.YouTubeReserveDownloadFailure
 import com.domenota.medialoader.core.provider.YtDlpJson
 import com.domenota.medialoader.data.download.DownloadFailure
 import com.yausername.ffmpeg.FFmpeg
@@ -243,12 +245,12 @@ class YoutubeDlAndroid(context: Context) : StreamExtractor, YtDlpDownloader {
         return supervisorScope {
             val publicTask = async {
                 try {
-                    YtDlpJson.parse(executeExtract(url, ANONYMOUS_EXTRACTOR_ARGS, includeCookies = false).trim())
+                    Result.success(YtDlpJson.parse(executeExtract(url, ANONYMOUS_EXTRACTOR_ARGS, includeCookies = false).trim()))
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
                     AppLog.w("YouTube", "Public client did not provide formats", error)
-                    null
+                    Result.failure<StreamInfo>(classifyAnalysisFailure(error))
                 }
             }
             val savedTask = async {
@@ -257,7 +259,7 @@ class YoutubeDlAndroid(context: Context) : StreamExtractor, YtDlpDownloader {
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
-                    Result.failure(error)
+                    Result.failure<StreamInfo>(classifyAnalysisFailure(error))
                 }
             }
             val proofTask = async {
@@ -270,17 +272,20 @@ class YoutubeDlAndroid(context: Context) : StreamExtractor, YtDlpDownloader {
                     null
                 } ?: return@async null
                 try {
-                    YtDlpJson.parse(executeExtract(url, YouTubeProofArgs.forWeb(proof)).trim())
+                    Result.success(YtDlpJson.parse(executeExtract(url, YouTubeProofArgs.forWeb(proof)).trim()))
                 } catch (cancelled: CancellationException) {
                     throw cancelled
-                } catch (_: Exception) {
-                    // yt-dlp errors may contain extractor args, including the proof.
+                } catch (error: Exception) {
+                    // Do not retain or log proof-bearing raw exception causes.
                     AppLog.w("YouTube", "Browser Web proof did not provide formats")
-                    null
+                    val classified = classifyAnalysisFailure(error)
+                    Result.failure<StreamInfo>(ExtractionException("Не получены форматы YouTube.", classified.kind,
+                        allowGapiReserve = classified.allowGapiReserve))
                 }
             }
             data class Candidate(val info: StreamInfo, val source: String)
-            val publicInfo = publicTask.await()
+            val publicResult = publicTask.await()
+            val publicInfo = publicResult.getOrNull()
             publicInfo?.let { logFormats("public", it) }
             if (publicInfo != null && YouTubeExtractionChoice.publicResultIsEnough(publicInfo)) {
                 savedTask.cancel()
@@ -297,7 +302,7 @@ class YoutubeDlAndroid(context: Context) : StreamExtractor, YtDlpDownloader {
                     withTimeoutOrNull(4_000L) { savedTask.await().getOrNull() }
                 }
                 val quickProof = async {
-                    withTimeoutOrNull(4_000L) { proofTask.await() }
+                    withTimeoutOrNull(4_000L) { proofTask.await()?.getOrNull() }
                 }
                 val savedInfo = quickSaved.await()
                 val proofInfo = quickProof.await()
@@ -320,12 +325,19 @@ class YoutubeDlAndroid(context: Context) : StreamExtractor, YtDlpDownloader {
                 return@supervisorScope chosen.info
             }
             val savedResult = savedTask.await()
-            val proofInfo = proofTask.await()
+            val proofResult = proofTask.await()
+            val proofInfo = proofResult?.getOrNull()
             val savedInfo = savedResult.getOrNull()
             savedInfo?.let { logFormats("saved-session", it) }
             proofInfo?.let { logFormats(YouTubeProofArgs.safeLabel, it) }
             if (savedInfo == null && publicInfo == null && proofInfo == null) {
-                throw savedResult.exceptionOrNull() ?: ExtractionException("YouTube не вернул форматы видео.")
+                val errors = listOfNotNull(savedResult.exceptionOrNull(), publicResult.exceptionOrNull(), proofResult?.exceptionOrNull())
+                val reserveAllowed = errors.size >= 2 && errors.all {
+                    it is ExtractionException && it.kind == ExtractionException.Kind.FAILED && it.allowGapiReserve
+                }
+                val failure = savedResult.exceptionOrNull() as? ExtractionException
+                throw ExtractionException(failure?.message ?: "YouTube не вернул форматы видео.",
+                    failure?.kind ?: ExtractionException.Kind.FAILED, allowGapiReserve = reserveAllowed)
             }
             if (savedInfo == null) AppLog.w("YouTube", "Saved-session client did not provide formats")
             val candidates = listOfNotNull(
@@ -428,7 +440,7 @@ class YoutubeDlAndroid(context: Context) : StreamExtractor, YtDlpDownloader {
             info
         } catch (error: JSONException) {
             AppLog.e("YouTube", "Could not parse yt-dlp JSON: ${error.message}", error)
-            throw ExtractionException("yt-dlp вернул непонятный ответ.", cause = error)
+            throw ExtractionException("yt-dlp вернул непонятный ответ.", cause = error, allowGapiReserve = true)
         }
     }
 
@@ -456,6 +468,7 @@ class YoutubeDlAndroid(context: Context) : StreamExtractor, YtDlpDownloader {
             "YouTube",
             "Download start · audioOnly=$audioOnly · cookies=$hasCookies · source=${cookieSource ?: "none"}",
         )
+        var reserveSafe = true
         val cached = synchronized(videoCache) { videoCache[url] }
         if (cached?.proofBased == true) {
             val proof = YouTubeLocalProof.available()
@@ -472,6 +485,7 @@ class YoutubeDlAndroid(context: Context) : StreamExtractor, YtDlpDownloader {
                 } catch (_: Exception) {
                     // Do not log errors carrying a token in their command line.
                     AppLog.w("YouTube", "Browser Web proof download failed; trying saved session")
+                    reserveSafe = false
                     removePartialOutput(targetDir)
                 }
             } else {
@@ -491,6 +505,7 @@ class YoutubeDlAndroid(context: Context) : StreamExtractor, YtDlpDownloader {
         } catch (error: YoutubeDLException) {
             currentCoroutineContext().ensureActive()
             var failed = error
+            reserveSafe = reserveSafe && reserveFailure(error)
             if (isPageReloadRequired(error)) {
                 AppLog.w("YouTube", "Download player requested reload; trying alternate web_safari client")
                 removePartialOutput(targetDir)
@@ -537,6 +552,7 @@ class YoutubeDlAndroid(context: Context) : StreamExtractor, YtDlpDownloader {
                     return finishDownload(targetDir, false)
                 } catch (retryError: YoutubeDLException) {
                     currentCoroutineContext().ensureActive()
+                    reserveSafe = reserveSafe && reserveFailure(retryError)
                     AppLog.w("YouTube", "Alternate player did not provide selected format", retryError)
                 }
                 // Analysis can succeed only through the anonymous client when
@@ -556,6 +572,7 @@ class YoutubeDlAndroid(context: Context) : StreamExtractor, YtDlpDownloader {
                         return finishDownload(targetDir, false)
                     } catch (anonymousError: YoutubeDLException) {
                         currentCoroutineContext().ensureActive()
+                        reserveSafe = reserveSafe && reserveFailure(anonymousError)
                         AppLog.w("YouTube", "Other client did not provide selected format", anonymousError)
                     }
                 }
@@ -570,11 +587,13 @@ class YoutubeDlAndroid(context: Context) : StreamExtractor, YtDlpDownloader {
                     return finishDownload(targetDir, true)
                 } catch (retryError: YoutubeDLException) {
                     currentCoroutineContext().ensureActive()
+                    reserveSafe = reserveSafe && reserveFailure(retryError)
                     AppLog.w("YouTube", "Saved-session audio fallback failed", retryError)
                 }
             }
             if (!isHttp403(failed)) {
                 AppLog.e("YouTube", "Download failed: ${failed.message}", failed)
+                if (reserveSafe && reserveFailure(failed)) throw YouTubeReserveDownloadFailure(failureMessage(failed))
                 throw DownloadFailure(failureMessage(failed), failed)
             }
 
@@ -716,7 +735,7 @@ class YoutubeDlAndroid(context: Context) : StreamExtractor, YtDlpDownloader {
             }.also { AppLog.i("YouTube", "Analyze attempt completed · ms=${SystemClock.elapsedRealtime() - started}") }
         } catch (error: TimeoutCancellationException) {
             AppLog.w("YouTube", "Analyze attempt timed out · ms=${SystemClock.elapsedRealtime() - started}")
-            throw ExtractionException("YouTube не ответил за 60 секунд. Проверьте сеть или VPN и повторите анализ.", cause = error)
+            throw ExtractionException("YouTube не ответил за 60 секунд. Проверь сеть или VPN и повтори анализ.", cause = error)
         }
         val output = if (compactOutput) {
             try {
@@ -791,6 +810,17 @@ class YoutubeDlAndroid(context: Context) : StreamExtractor, YtDlpDownloader {
             .forEach { runCatching { it.deleteRecursively() } }
     }
 
+    private fun reserveFailure(error: YoutubeDLException): Boolean =
+        !isAuthRequired(error) && !isBotChallenge(error) && !isHttp403(error) &&
+            YouTubeReserveFailurePolicy.eligible(error.message.orEmpty())
+
+    private fun classifyAnalysisFailure(error: Exception): ExtractionException = when (error) {
+        is ExtractionException -> error
+        is YoutubeDLException -> toExtractionException(error)
+        is JSONException -> ExtractionException("yt-dlp вернул непонятный ответ.", allowGapiReserve = true)
+        else -> ExtractionException("Не удалось получить форматы YouTube.")
+    }
+
     private fun toExtractionException(error: YoutubeDLException): ExtractionException {
         val text = error.message.orEmpty()
         val kind = if (UNAVAILABLE_MARKERS.any { text.contains(it, ignoreCase = true) }) {
@@ -798,7 +828,8 @@ class YoutubeDlAndroid(context: Context) : StreamExtractor, YtDlpDownloader {
         } else {
             ExtractionException.Kind.FAILED
         }
-        return ExtractionException(failureMessage(error), kind, error)
+        return ExtractionException(failureMessage(error), kind, error,
+            allowGapiReserve = kind == ExtractionException.Kind.FAILED && reserveFailure(error))
     }
 
     /** Return a user-facing reason without yt-dlp's raw URLs or video identifiers. */
@@ -807,15 +838,15 @@ class YoutubeDlAndroid(context: Context) : StreamExtractor, YtDlpDownloader {
         return when {
             hasCookies && isBotChallenge(error) ->
                 "YouTube отклонил запрос загрузчика проверкой безопасности, хотя вход выполнен. " +
-                    "Попробуйте обновить yt-dlp и повторить анализ. Если ошибка останется — сохраните логи."
+                    "Попробуй обновить yt-dlp и повторить анализ. Если ошибка останется — сохрани логи."
             isAuthRequired(error) ->
-                "YouTube требует вход в аккаунт. Откройте Настройки → Аккаунт YouTube."
+                "YouTube требует вход в аккаунт. Открой Настройки → Аккаунт YouTube."
             isHttp403(error) -> RECOVERY_FAILED_MESSAGE
             isPageReloadRequired(error) ->
-                "YouTube отклонил запрос проигрывателя. Попробуйте «Обновить yt-dlp» в настройках."
-            isFormatUnavailable(error) -> "YouTube не предоставил выбранное качество. Повторите анализ видео."
+                "YouTube отклонил запрос проигрывателя. Попробуй «Обновить yt-dlp» в настройках."
+            isFormatUnavailable(error) -> "YouTube не предоставил выбранное качество. Повтори анализ видео."
             text.contains("No address associated with hostname", ignoreCase = true) ->
-                "Не удалось найти сервер YouTube. Проверьте подключение и повторите попытку."
+                "Не удалось найти сервер YouTube. Проверь подключение и повтори попытку."
             else -> "Не удалось получить видео с YouTube. Подробности доступны в логах."
         }
     }
@@ -873,7 +904,7 @@ class YoutubeDlAndroid(context: Context) : StreamExtractor, YtDlpDownloader {
         const val AUTO_UPDATE_FRESH_MS = 24L * 60L * 60L * 1000L
         const val AUTO_UPDATE_COOLDOWN_MS = 30L * 60L * 1000L
         const val RECOVERY_FAILED_MESSAGE =
-            "YouTube не дал доступ к потоку. yt-dlp и резервный клиент не помогли — откройте Логи для диагностики."
+            "YouTube не дал доступ к потоку. yt-dlp и резервный клиент не помогли — открой Логи для диагностики."
         val AUTH_COOKIE_NAMES = setOf(
             "SAPISID", "APISID", "SID", "HSID", "SSID", "LOGIN_INFO",
             "__Secure-1PAPISID", "__Secure-3PAPISID",

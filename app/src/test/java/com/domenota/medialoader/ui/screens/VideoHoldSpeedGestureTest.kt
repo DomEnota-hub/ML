@@ -12,6 +12,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
+import com.domenota.medialoader.data.editor.VideoGesturePolicy
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -60,6 +61,18 @@ class VideoHoldSpeedGestureTest {
         canvas.performTouchInput { doubleClick(Offset(width * .2f, height * .5f)) }
         compose.mainClock.advanceTimeBy(400)
         compose.runOnIdle { assertEquals(listOf("forward", "back"), events) }
+        // The seek policy deliberately has no playback/gesture ownership input.
+        // Paused gallery paging must remain available, while a double tap still seeks.
+        assertFalse(VideoGesturePolicy.playbackOwnsGestures(false, true, false))
+        val policy = VideoPlayerUiPolicy
+        assertEquals(10_000L, policy.doubleTapSeekDelta(256f, 320))
+        assertEquals(-10_000L, policy.doubleTapSeekDelta(64f, 320))
+        assertNull(policy.doubleTapSeekDelta(160f, 320))
+        assertEquals(20_000L, policy.doubleTapSeekTarget(10_000L, 60_000L, 10_000L))
+        assertEquals(30_000L, policy.doubleTapSeekTarget(20_000L, 60_000L, 10_000L))
+        assertEquals(0L, policy.doubleTapSeekTarget(4_000L, 60_000L, -10_000L))
+        assertEquals(60_000L, policy.doubleTapSeekTarget(59_000L, 60_000L, 10_000L))
+        assertNull(policy.doubleTapSeekTarget(0L, 0L, 10_000L))
     }
 
     @Test fun leftHoldAndQuickRightDragNeverBoost() {

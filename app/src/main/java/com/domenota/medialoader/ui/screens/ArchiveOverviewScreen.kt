@@ -1,5 +1,7 @@
 package com.domenota.medialoader.ui.screens
 
+import com.domenota.medialoader.core.model.RussianQuantity
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -115,7 +117,7 @@ internal fun ArchiveOverviewScreen(
                         horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                         Column(Modifier.weight(1f)) {
                             Text(folder.name,style=MaterialTheme.typography.bodyMedium)
-                            Text("${folder.count} файлов",style=MaterialTheme.typography.labelSmall)
+                            Text(RussianQuantity.FILE.count(folder.count),style=MaterialTheme.typography.labelSmall)
                         }
                         OutlinedButton(onClick={ onPreview?.invoke(folder.id) },
                             enabled=trialEnabled && !busy && onPreview!=null &&

@@ -1,5 +1,7 @@
 package com.domenota.medialoader.ui.components
 
+import com.domenota.medialoader.core.model.RussianQuantity
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -135,7 +137,7 @@ fun BulkProgressCard(
                     }
                 } else {
                     Text(if (state.phase == BulkPhase.PREVIEW)
-                            "${state.urls.size} ссылок обработано"
+                            RussianQuantity.LINK.action(state.urls.size,"Обработана","Обработано")
                         else "Выбрано: ${counts.selected}, в очереди: ${counts.queued}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)

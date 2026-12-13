@@ -21,6 +21,13 @@ class GalleryLandscapeOrientationTest {
         )
     }
 
+    @Test fun photoRotationCyclesAllFourSidesAndFitsCurrentViewport() {
+        assertEquals(listOf(90,180,270,0),generateSequence(0,::nextGalleryPhotoRotation).drop(1).take(4).toList())
+        assertEquals(.5f,galleryPhotoFitCorrection(100,200,100,200,90),.001f)
+        assertEquals(2f,galleryPhotoFitCorrection(100,200,200,100,270),.001f)
+        assertEquals(1f,galleryPhotoFitCorrection(100,200,100,200,180),.001f)
+    }
+
     @Test fun rotationBackToPortraitIsExplicit() {
         assertEquals(
             ActivityInfo.SCREEN_ORIENTATION_PORTRAIT,

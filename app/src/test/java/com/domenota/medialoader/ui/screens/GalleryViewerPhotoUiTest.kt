@@ -26,6 +26,44 @@ import org.robolectric.annotation.*
 class GalleryViewerPhotoUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
+    @Test fun photoRotateChangesDisplayedPixelsWithoutChangingActivityOrientation() {
+        val item=photo("Rotation")
+        var open by mutableStateOf(true)
+        val portrait=android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        compose.runOnIdle{compose.activity.requestedOrientation=portrait}
+        compose.setContent{MaterialTheme{if(open)Viewer(item,listOf(item)){}}}
+        compose.waitUntil(5000){compose.onAllNodesWithContentDescription("Rotation").fetchSemanticsNodes().isNotEmpty()}
+        for(angle in listOf(90,180,270)){
+            compose.onNodeWithContentDescription("Повернуть").performClick()
+            compose.onNodeWithContentDescription("Rotation").assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription,"Поворот: $angle°"))
+            compose.runOnIdle{assertEquals(portrait,compose.activity.requestedOrientation)}
+        }
+        compose.onNodeWithContentDescription("Повернуть").performClick()
+        compose.onNodeWithContentDescription("Rotation").assert(SemanticsMatcher.keyNotDefined(androidx.compose.ui.semantics.SemanticsProperties.StateDescription))
+        compose.runOnIdle{open=false}
+        compose.runOnIdle{assertEquals(portrait,compose.activity.requestedOrientation)}
+    }
+
+    @Test fun viewerNormalizesExifOrientationWithoutChangingSource() {
+        val file=File(compose.activity.cacheDir,"viewer-exif.jpg")
+        val bitmap=Bitmap.createBitmap(80,40,Bitmap.Config.ARGB_8888).apply{eraseColor(Color.BLUE)}
+        file.outputStream().use{bitmap.compress(Bitmap.CompressFormat.JPEG,100,it)}
+        bitmap.recycle()
+        android.media.ExifInterface(file.absolutePath).apply{
+            setAttribute(android.media.ExifInterface.TAG_ORIENTATION,"6")
+            saveAttributes()
+        }
+        val before=file.readBytes()
+        val decoded=requireNotNull(decodeLocalImage(compose.activity,Uri.fromFile(file),orient=true))
+        try{
+            assertEquals(40,decoded.sourceWidth)
+            assertEquals(80,decoded.sourceHeight)
+            assertEquals(40,decoded.bitmap.width)
+            assertEquals(80,decoded.bitmap.height)
+            org.junit.Assert.assertArrayEquals(before,file.readBytes())
+        }finally{decoded.bitmap.recycle()}
+    }
+
     @Test fun deletingCurrentPhotoPublishesNeighborAndKeepsItAfterAnotherQueueUpdate() {
         val first = photo("First")
         val middle = photo("Middle")

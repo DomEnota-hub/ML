@@ -88,6 +88,13 @@ fun BackgroundAudioPlayer(
     onBack: () -> Unit = {}, onEqualizer: (() -> Unit)? = null,
     favoriteIds: Set<String> = emptySet(), onFavorite: ((DownloadEntity) -> Unit)? = null, onEdit: ((DownloadEntity) -> Unit)? = null,
     onRecognize:((DownloadEntity,Long)->Unit)?=null, onToggle:(()->Unit)?=null,
+    onSaveQueue: (suspend (String, List<MediaItem>) -> Unit)? = null,
+    onEnqueueArtistTracks: (suspend (List<DownloadEntity>) -> Unit)? = null,
+    onBookmarkRef: (suspend (MediaItem) -> com.domenota.medialoader.data.library.LibraryMediaRef?)? = null,
+    bookmarkPermissionEpoch: Long = 0L,
+    artistPlaylists:List<com.domenota.medialoader.data.library.MediaPlaylist> = emptyList(),
+    onAddArtistTracks:(suspend (String,List<DownloadEntity>)->Unit)?=null,
+    onPreviewArtistTrack:(suspend (String,List<DownloadEntity>)->Unit)?=null,
 ) {
     val context = LocalContext.current
     val playableQueue = remember(item.id, queue) {
@@ -270,6 +277,11 @@ fun BackgroundAudioPlayer(
         waveform = withContext(Dispatchers.IO) { peekAudioWaveform(context, currentUri) }
         val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
         waveform = withContext(Dispatchers.IO) {
+            val providerDuration = com.domenota.medialoader.ui.components.readWaveformSourceVersion(context,currentUri).providerDuration
+            if(providerDuration>0L) {
+                val cached=com.domenota.medialoader.ui.components.readCachedAudioWaveform(context,currentUri,providerDuration)
+                if(!cached.isNullOrEmpty())return@withContext com.domenota.medialoader.ui.components.waveformColumnPeaks(cached,256)
+            }
             val metadataDuration = runCatching {
                 val retriever = MediaMetadataRetriever()
                 try {
@@ -288,14 +300,21 @@ fun BackgroundAudioPlayer(
                 if (peaks.isNotEmpty()) com.domenota.medialoader.ui.components.waveformColumnPeaks(
                     peaks, 256) else null
             } else {
-                // A malformed provider without duration retains the legacy fallback.
-                loadAudioWaveform(context, currentUri)
+                // Without a trustworthy duration retain the already saved legacy preview.
+                peekAudioWaveform(context,currentUri)
             }
         }
     }
 
     if (libraryLayout) {
+        val lyricIdentity = durationState.identity
+        var artistCredit by remember(lyricIdentity, bookmarkPermissionEpoch) { mutableStateOf<String?>(null) }
+        var lyricsOpen by remember(lyricIdentity, bookmarkPermissionEpoch, blockedIdentities) { mutableStateOf(false) }
+        var playlistOpen by remember(lyricIdentity, bookmarkPermissionEpoch, blockedIdentities) { mutableStateOf(false) }
         val blocked = privateSession || currentItem.id in blockedIdentities || currentIdentityKeys.any(blockedIdentities::contains)
+        val playlistAvailable = !blocked && lyricIdentity?.uri != null && lyricIdentity.uri == currentItem.savedUri &&
+            !currentItem.isPrivate && !currentItem.hidden && controller!=null && onBookmarkRef!=null &&
+            (onAddArtistTracks!=null || onSaveQueue!=null)
         if (blocked) Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             Text("Воспроизведение в «Личном»")
             TextButton(onBack) { Text("Назад") }
@@ -303,11 +322,75 @@ fun BackgroundAudioPlayer(
             MusicPlayerControls(currentItem, controller, positionMs, durationMs, isPlaying, shuffleEnabled, repeatMode, playbackSpeed,
                 onBack, onEqualizer, { queueOpen = true }, onFavorite?.let { action -> { action(currentItem) } },
                 seekAvailable=seekAvailable, favorite = currentItem.id in favoriteIds, onEdit = onEdit?.let { action -> { action(currentItem) } },
-                onToggle=onToggle,onRecognize=onRecognize?.takeIf{!currentItem.isPrivate&&!currentItem.hidden&&controller!=null}?.let{action->{action(currentItem,controller?.currentPosition?.coerceAtLeast(0L)?:positionMs)}})
+                onToggle=onToggle,onRecognize=onRecognize?.takeIf{!currentItem.isPrivate&&!currentItem.hidden&&controller!=null}?.let{action->{action(currentItem,controller?.currentPosition?.coerceAtLeast(0L)?:positionMs)}},
+                bookmarks = if (onBookmarkRef != null && controller != null && durationState.identity != null) ({
+                    com.domenota.medialoader.ui.screens.music.AudioBookmarksPanel(
+                        controller, durationState.identity!!, positionMs, durationMs, seekAvailable,
+                        blockedIdentities, bookmarkPermissionEpoch, onBookmarkRef)
+                }) else null,
+                onLyrics = if (onBookmarkRef != null && controller != null && lyricIdentity != null &&
+                    !currentItem.isPrivate && !currentItem.hidden) ({ lyricsOpen = true }) else null,
+                onArtist = if (onEnqueueArtistTracks != null && metadataLookup.isNotEmpty() && !audioArtist(currentItem).isNullOrBlank()) ({ artistCredit = audioArtist(currentItem) }) else null,
+                onPlaylist = if(playlistAvailable) ({playlistOpen=true}) else null)
+        }
+        if (artistCredit != null && !blocked) {
+            com.domenota.medialoader.ui.screens.music.ArtistTracksSheet(
+                requireNotNull(artistCredit), metadataLookup, blockedIdentities,
+                onDismiss = { artistCredit = null }, onEnqueue = onEnqueueArtistTracks,
+                onSave = onSaveQueue?.let { save -> { name, rows ->
+                    val items = withContext(Dispatchers.IO) { rows.map { row ->
+                        toAudioMediaItem(row, row.savedUri?.let { com.domenota.medialoader.data.playback.PublicMediaIdentity.capture(context, it) }.orEmpty())
+                    } }
+                    save(name, items)
+                } },
+                playlists=artistPlaylists,onAddToPlaylist=onAddArtistTracks,currentId=currentItem.id,
+                playing=isPlaying,onPreview=onPreviewArtistTrack)
+        }
+        if (lyricsOpen && !blocked && controller != null && lyricIdentity != null && onBookmarkRef != null) {
+            com.domenota.medialoader.ui.screens.music.TrackLyricsSheet(
+                controller, lyricIdentity, positionMs, durationMs, seekAvailable,
+                blockedIdentities, bookmarkPermissionEpoch, onBookmarkRef,
+                onDismiss = { lyricsOpen = false })
+        }
+        if(playlistOpen && playlistAvailable) {
+            val active = requireNotNull(controller)
+            val identity = requireNotNull(lyricIdentity)
+            val target = currentItem
+            val resolve = requireNotNull(onBookmarkRef)
+            suspend fun verifiedTarget(): Pair<MediaItem,DownloadEntity> {
+                com.domenota.medialoader.data.storage.HistoricalRecoverySignals.requireIdle()
+                fun current(): MediaItem {
+                    val media=checkNotNull(active.currentMediaItem)
+                    check(AudioPlaybackMetadata.durationIdentity(media)==identity &&
+                        !com.domenota.medialoader.data.playback.PrivatePlaybackPolicy.blocked(media,false,blockedIdentities) &&
+                        !com.domenota.medialoader.data.playback.PrivatePlaybackPolicy.blocked(media,false,
+                            com.domenota.medialoader.data.library.DuplicatePrivacyGuard.currentBlockedKeys()))
+                    return media
+                }
+                val media=current()
+                val ref=checkNotNull(resolve(media))
+                check(ref.item.savedUri==target.savedUri && !ref.item.isPrivate && !ref.item.hidden &&
+                    ref.item.mediaType==com.domenota.medialoader.core.model.MediaType.AUDIO)
+                current()
+                return media to ref.item.copy(id=ref.key)
+            }
+            com.domenota.medialoader.ui.screens.music.TrackPlaylistSheet(
+                artistPlaylists,currentIdentityKeys+target.id+identity.id+requireNotNull(identity.uri),
+                onAdd=onAddArtistTracks?.let { add -> { playlistId ->
+                    val (_,row)=verifiedTarget(); add(playlistId,listOf(row))
+                } },
+                onCreate=onSaveQueue?.let { create -> { name ->
+                    val (media,_)=verifiedTarget(); create(name,listOf(media))
+                } },
+                onDismiss={playlistOpen=false})
         }
         if (queueOpen && !blocked) ModalBottomSheet(onDismissRequest = { queueOpen = false }) {
         com.domenota.medialoader.ui.theme.TransparentWindowNavigation()
             Text("Очередь воспроизведения", Modifier.padding(17.dp), style = MaterialTheme.typography.titleLarge)
+            if (onSaveQueue != null && controller != null) {
+                com.domenota.medialoader.ui.screens.music.SaveQueuePlaylistAction(
+                    controller, sessionItems.isNotEmpty(), blockedIdentities, onSaveQueue)
+            }
             com.domenota.medialoader.ui.screens.music.EditableAudioQueue(
                 sessionItems, controller, currentIndex, isPlaying, lookup, blockedIdentities,
                 onSelect = { index ->
@@ -405,7 +488,7 @@ fun BackgroundAudioPlayer(
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 IconButton(
-                    onClick = { controller?.seekToPrevious() },
+                    onClick = { controller?.let{com.domenota.medialoader.data.playback.AudioQueuePlayback.step(it,false)} },
                     enabled = playableQueue.isNotEmpty(),
                     modifier = Modifier.size(52.dp),
                 ) {
@@ -432,7 +515,7 @@ fun BackgroundAudioPlayer(
                 }
 
                 IconButton(
-                    onClick = { controller?.seekToNextMediaItem() },
+                    onClick = { controller?.let{com.domenota.medialoader.data.playback.AudioQueuePlayback.step(it,true)} },
                     enabled = playableQueue.size > 1,
                     modifier = Modifier.size(52.dp),
                 ) {

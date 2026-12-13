@@ -39,6 +39,11 @@ class HistoryRepository(private val dao: DownloadDao, private val catalogDao: Ca
         return if (db != null) db.withTransaction { apply() } else apply()
     }
     suspend fun save(entity: DownloadEntity) = dao.upsert(entity)
+    suspend fun clearPrivateSourceWhenCurrent(row: DownloadEntity) {
+        check(row.isPrivate)
+        check(dao.clearPrivateSourceWhenCurrent(row.id, requireNotNull(row.savedUri),
+            requireNotNull(row.privateSourceUri)) == 1) { "Private transfer row changed during cleanup" }
+    }
     /** Only the real download completion path enqueues review. Existing history,
      * metadata rewrites, imports and editor exports cannot create new inbox entries. */
     suspend fun completeDownload(entity:DownloadEntity,completedAt:Long) {

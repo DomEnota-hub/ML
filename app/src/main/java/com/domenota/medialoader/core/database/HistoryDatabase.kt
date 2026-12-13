@@ -187,6 +187,10 @@ interface DownloadDao {
     @Query("DELETE FROM downloads WHERE hidden = 0 AND isPrivate = 0 AND state IN ('COMPLETED', 'FAILED', 'CANCELLED')")
     suspend fun clearHistory()
 
+    /** Finalize only the verified private row; never overwrite newer metadata. */
+    @Query("UPDATE downloads SET privateSourceUri = NULL WHERE id = :id AND isPrivate = 1 AND state = 'COMPLETED' AND savedUri = :privateUri AND privateSourceUri = :source")
+    suspend fun clearPrivateSourceWhenCurrent(id: String, privateUri: String, source: String): Int
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertRecovered(item: DownloadEntity)
 

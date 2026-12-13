@@ -19,18 +19,20 @@ internal class PersistentProjectionCache(context: Context, namespace: String) {
     private val directory = File(app.noBackupFilesDir, "projections-v1/$namespace")
     private fun target(key: String) = AtomicFile(File(directory, "${digest(key)}.json"))
 
-    suspend fun read(key: String, guard: String): JSONObject? = withContext(Dispatchers.IO) {
+    suspend fun read(key: String, guard: String, report:(String)->Unit={}): JSONObject? = withContext(Dispatchers.IO) {
         mutex.withLock {
             try {
                 val file = target(key)
                 val root = file.openRead().use { input ->
-                    if (input.channel.size() > MAX_BYTES) return@withLock null
+                    if (input.channel.size() > MAX_BYTES) {report("OVERSIZE");return@withLock null}
                     JSONObject(input.bufferedReader().readText())
                 }
-                if (root.getInt("schema") != 1 || root.getString("guard") != guard) return@withLock null
-                root.getJSONObject("value")
+                if (root.getInt("schema") != 1) {report("SCHEMA_MISMATCH");return@withLock null}
+                if(root.getString("guard") != guard) {report("STAMP_OR_PRIVACY_MISMATCH");return@withLock null}
+                root.getJSONObject("value").also{report("HIT")}
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { null }
+            catch (_: java.io.FileNotFoundException) {report("MISSING");null}
+            catch (_: Exception) {report("READ_ERROR");null}
         }
     }
 
@@ -55,8 +57,20 @@ internal class PersistentProjectionCache(context: Context, namespace: String) {
         private const val MAX_ENTRIES = 64
         suspend fun clearAll(context: Context) = withContext(Dispatchers.IO) {
             mutex.withLock { check(File(context.noBackupFilesDir,"projections-v1").deleteRecursively()) { "Unable to revoke derived projection cache" } }
+            GalleryStartupCatalog.clear(context)
+            GalleryThumbnailDiskFence.clear(context)
         }
-        fun digest(value: String): String = MessageDigest.getInstance("SHA-256")
-            .digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+        fun digest(value: String): String = hex(MessageDigest.getInstance("SHA-256")
+            .digest(value.toByteArray(Charsets.UTF_8)))
+
+        /** Exactly the former lowercase %02x encoding, without a Formatter,
+         * locale, and temporary string per byte of every row digest. */
+        fun hex(bytes: ByteArray): String {
+            val alphabet = "0123456789abcdef"
+            return String(CharArray(bytes.size * 2) { index ->
+                val value = bytes[index / 2].toInt() and 0xff
+                alphabet[if (index % 2 == 0) value ushr 4 else value and 15]
+            })
+        }
     }
 }

@@ -73,4 +73,21 @@ class PhoneLibraryChronologyTest {
         assertEquals(listOf(900L, 500L, 100L),
             merged.map { it.item.createdAtEpochMillis })
     }
+
+    @Test fun kindReconciliationUsesGlobalAmbiguityAndOriginalRelativeOrdering() {
+        val uri="content://ambiguous"
+        val visual=listOf(row("v2","content://v2",2),row("v1",uri,8),row("v3","content://v3",8))
+        val audio=listOf(row("a1","content://a1",5,MediaType.AUDIO),row("a2",uri,7,MediaType.AUDIO))
+        val app=listOf(row("history-v",uri,1),row("history-a",uri,2,MediaType.AUDIO),
+            row("history-a1","content://a1",3,MediaType.AUDIO))
+        val matches=PhoneLibraryChronology.exactMatches(app)
+        val mixed=PhoneLibraryChronology.reconcile(visual+audio,app)
+        assertEquals(mixed.filter { it.mediaType!=MediaType.AUDIO },PhoneLibraryChronology.reconcileExact(
+            visual,matches.filterValues { it.mediaType!=MediaType.AUDIO },matches.isNotEmpty()))
+        assertEquals(mixed.filter { it.mediaType==MediaType.AUDIO },PhoneLibraryChronology.reconcileExact(
+            audio,matches.filterValues { it.mediaType==MediaType.AUDIO },matches.isNotEmpty()))
+        assertEquals(8L,mixed.single { it.id=="v1" }.createdAtEpochMillis)
+        assertEquals(7L,mixed.single { it.id=="a2" }.createdAtEpochMillis)
+        assertEquals(3L,mixed.single { it.id=="a1" }.createdAtEpochMillis)
+    }
 }

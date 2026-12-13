@@ -5,6 +5,11 @@ import com.domenota.medialoader.core.model.DownloadTask
 /** Error whose message is safe to show to the user as is. */
 open class DownloadFailure(message: String, cause: Throwable? = null) : Exception(message, cause)
 
+/** A provider may know a failure's cause even when no transport exception exists. */
+internal class ClassifiedDownloadFailure(message: String,
+    val failure: com.domenota.medialoader.data.tasks.TaskFailure, cause: Throwable? = null) :
+    DownloadFailure(message, cause)
+
 data class DownloadResult(
     val savedUri: String,
     val sizeBytes: Long?,

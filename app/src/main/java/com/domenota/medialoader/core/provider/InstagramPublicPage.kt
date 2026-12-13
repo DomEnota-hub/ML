@@ -60,6 +60,10 @@ internal suspend fun fetchInstagramPage(url: String): String = withContext(Dispa
                 next = target!!
                 return@repeat
             }
+            if (status in setOf(502, 503, 504)) throw ProviderException(
+                ProviderException.Reason.TEMPORARY_FAILURE, "Instagram временно не отвечает (HTTP $status).",
+                "instagram", allowGapiReserve = true,
+            )
             if (status !in 200..299) throw IOException("HTTP $status")
             if (next.path.startsWith("/accounts/login")) throw ProviderException(
                 ProviderException.Reason.ACCESS_REQUIRED, "Instagram требует вход", "instagram",

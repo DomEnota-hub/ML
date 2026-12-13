@@ -6,6 +6,8 @@ import com.domenota.medialoader.core.provider.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -16,7 +18,7 @@ class GapiRequestCoordinator {
     internal var lastCallMillis = 0L
 }
 
-/** Every new resolve starts with GAPI; legacy fallback never changes the primary route. */
+/** One primary and at most one alternate route per logical resolve. */
 internal class GapiMediaProvider(
     private val legacy: MediaProvider,
     private val keys: GapiKeyStore,
@@ -32,9 +34,32 @@ internal class GapiMediaProvider(
     override fun safeDownloadUrl(url: String) = legacy.safeDownloadUrl(url)
 
     override suspend fun resolve(url: String): List<MediaItem> = withContext(Dispatchers.IO) {
+        if (!networkAvailable()) throw ProviderException(ProviderException.Reason.TEMPORARY_FAILURE,
+            "Нет соединения. Повторите позже или добавьте ссылку в отложенное.", id)
+        val primary = keys.primaryMethod
+        val paidReserve = primary == GapiKeyStore.PrimaryMethod.ACCOUNT
+        val accountError = if (paidReserve) {
+            val initiallyAllowed = keys.permitsGapi(primary)
+            try {
+                return@withContext legacy.resolve(url)
+            } catch (e: ProviderException) {
+                val supportedPublicLink = when (id) {
+                    "instagram" -> InstagramLinkParser.parse(url)?.isStory == false
+                    "vk" -> VkLinkParser.parse(url)?.canonicalUrl()?.let { canonical ->
+                        runCatching { java.net.URI(canonical).path.matches(Regex("/(?:video|clip)-?\\d+_\\d+", RegexOption.IGNORE_CASE)) }.getOrDefault(false)
+                    } == true
+                    else -> false
+                }
+                if (!initiallyAllowed || !e.allowGapiReserve || e.reason != ProviderException.Reason.TEMPORARY_FAILURE ||
+                    !supportedPublicLink || !networkAvailable() || !keys.permitsGapi(primary)) throw e
+                e
+            }
+        } else null
+
         coordinator.gate.withLock {
-            if (!networkAvailable()) throw ProviderException(ProviderException.Reason.TEMPORARY_FAILURE,
-                "Нет соединения. Повторите позже или добавьте ссылку в отложенное.", id)
+            fun routeAllowed() = networkAvailable() && keys.permitsGapi(primary)
+            currentCoroutineContext().ensureActive()
+            if (paidReserve && !routeAllowed()) throw requireNotNull(accountError)
             var available = keys.eligible()
             if (available.isEmpty()) {
                 val recovery = keys.nextAvailableAtMillis()?.minus(now())
@@ -48,12 +73,18 @@ internal class GapiMediaProvider(
                 var retried = false
                 while (true) {
                     // Builtin activation and user choices may change during an earlier request.
+                    currentCoroutineContext().ensureActive()
+                    if (!routeAllowed()) break@keyLoop
                     if (keys.eligible().none { it.id == key.id }) continue@keyLoop
                     val spacing = (1_100L - (now() - coordinator.lastCallMillis)).coerceAtMost(1_100L)
                     if (spacing > 0) wait(spacing)
+                    currentCoroutineContext().ensureActive()
+                    if (!routeAllowed()) break@keyLoop
+                    val liveKey = keys.eligible().firstOrNull { it.id == key.id && it.token == key.token }
+                        ?: continue@keyLoop
                     coordinator.lastCallMillis = now()
                     try {
-                        val media = resolveGapi(url, key.token)
+                        val media = resolveGapi(url, liveKey.token)
                         if (media.isEmpty()) throw GapiException(GapiFailureKind.NOT_FOUND)
                         keys.markSuccess(key.id)
                         AppLog.i(label, "Media resolved · method=gapi · items=${media.size}")
@@ -68,11 +99,11 @@ internal class GapiMediaProvider(
                             GapiFailureKind.RATE_LIMITED -> {
                                 val retry = (e.retryAfterMillis ?: 2_000L).coerceAtLeast(1_100L)
                                 keys.pause(key.id, now() + retry)
-                                if (!retried && retry <= 5_000L) {
+                                if (!paidReserve && !retried && retry <= 5_000L) {
                                     retried = true; wait(retry); continue
                                 }
                             }
-                            GapiFailureKind.TEMPORARY -> if (!retried) {
+                            GapiFailureKind.TEMPORARY -> if (!paidReserve && !retried) {
                                 retried = true; wait(1_500L); continue
                             }
                             else -> Unit
@@ -81,7 +112,9 @@ internal class GapiMediaProvider(
                     }
                 }
             }
-            if (keys.fallbackEnabled) {
+            currentCoroutineContext().ensureActive()
+            if (paidReserve) throw requireNotNull(accountError)
+            if (networkAvailable() && keys.primaryMethod == primary && keys.fallbackEnabled) {
                 AppLog.i(label, "Using existing extractor for this request · method=legacy-fallback")
                 legacy.resolve(url)
             } else {

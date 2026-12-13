@@ -72,13 +72,17 @@ internal fun visibleDownloadFolders(
     assignments: Map<String, CatalogAssignmentEntity>,
     galleryOnlyFolderIds: Set<String>,
     assigning: Boolean,
+    fullyArchivedFolderIds: Set<String> = emptySet(),
 ): List<CatalogFolderEntity> {
     if (assigning) return folders
     val withDownloads = items.asSequence()
         .filter { it.state == DownloadUiState.COMPLETED }
         .mapNotNull { assignments[it.id]?.folderId }
         .toSet()
-    return folders.filter { it.id !in galleryOnlyFolderIds || it.id in withDownloads }
+    return folders.filter { folder ->
+        folder.id in withDownloads ||
+            (folder.id !in galleryOnlyFolderIds && folder.id !in fullyArchivedFolderIds)
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -104,6 +108,9 @@ internal fun DownloadFolderSheet(
     onBrowseSafFiles: (suspend (String) -> List<NomediaSafEntry>)? = null,
     onVerifySafFile: (suspend (String,String) -> Boolean)? = null,
     onOpenSafFile: (suspend (String,String) -> android.net.Uri)? = null,
+    onArchiveFolder: ((String) -> Unit)? = null,
+    fullyArchivedFolderIds: Set<String> = emptySet(),
+    privateContext: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -117,8 +124,10 @@ internal fun DownloadFolderSheet(
     var safPlaying by remember { mutableStateOf<Pair<NomediaSafEntry,android.net.Uri>?>(null) }
     val completed = items.filter { it.state == DownloadUiState.COMPLETED }
     val shownFolders = visibleDownloadFolders(
-        folders, items, assignments, galleryOnlyFolderIds, assigning = targetDownloadId != null)
-    val hiddenGalleryFolders = folders.size - shownFolders.size
+        folders, items, assignments, galleryOnlyFolderIds, assigning = targetDownloadId != null,
+        fullyArchivedFolderIds = fullyArchivedFolderIds)
+    val hiddenGalleryFolders = folders.size - visibleDownloadFolders(
+        folders, items, assignments, galleryOnlyFolderIds, assigning = targetDownloadId != null).size
     val currentFolderId = targetDownloadId?.let { assignments[it]?.folderId }
     val general = completed.filter { DownloadCatalogSelection.includes(CATALOG_ALL, assignments[it.id], hiddenFolderIds) }
     val favoriteCount = general.count { assignments[it.id]?.isFavorite == true }
@@ -137,6 +146,7 @@ internal fun DownloadFolderSheet(
 
     ModalBottomSheet(onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        if(privateContext)com.domenota.medialoader.ui.components.PrivateCaptureDialogWindow()
         com.domenota.medialoader.ui.theme.TransparentWindowNavigation()
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
             .navigationBarsPadding().imePadding()
@@ -207,7 +217,12 @@ internal fun DownloadFolderSheet(
                                 DropdownMenuItem(text = { Text("Переименовать") }, onClick = {
                                     menuOpen = false; editTarget = folder; name = folder.name; error = null
                                 })
-                                if (onFolderVisibility != null) DropdownMenuItem(
+                                if (onArchiveFolder != null && !folderHidden && !visibilityPending) DropdownMenuItem(
+                                    text = { Text("В архив") },
+                                    leadingIcon = { com.domenota.medialoader.ui.components.ArchiveActionIcon(null) },
+                                    enabled = !busy && count > 0,
+                                    onClick = { menuOpen = false; onArchiveFolder(folder.id) })
+                                if (onFolderVisibility != null && (folderHidden || visibilityPending || onArchiveFolder == null)) DropdownMenuItem(
                                     text = { Text(if (visibilityPending) "Старый журнал: диагностика" else if (folderHidden) "Показать медиа" else "Скрыть медиа") },
                                     leadingIcon = { Icon(if (folderHidden) Icons.Rounded.RemoveRedEye else Icons.Rounded.VisibilityOff,null) },
                                     enabled = !busy && (pendingVisibilityFolderId == null || visibilityPending),
@@ -297,7 +312,7 @@ internal fun DownloadFolderSheet(
 
     if (creating || editTarget != null) AlertDialog(
         onDismissRequest = { if (!busy) { creating = false; editTarget = null } },
-        title = { Text(if (creating) "Новая папка" else "Переименовать папку") },
+        title = { if(privateContext)com.domenota.medialoader.ui.components.PrivateCaptureDialogWindow(); Text(if (creating) "Новая папка" else "Переименовать папку") },
         text = {
             Column {
                 OutlinedTextField(name, { name = it; error = null },
@@ -330,7 +345,7 @@ internal fun DownloadFolderSheet(
 
     deleteTarget?.let { folder -> AlertDialog(
         onDismissRequest = { if (!busy) deleteTarget = null },
-        title = { Text("Удалить папку «${folder.name}»?") },
+        title = { if(privateContext)com.domenota.medialoader.ui.components.PrivateCaptureDialogWindow(); Text("Удалить папку «${folder.name}»?") },
         text = { Column {
             Text("Файлы останутся на телефоне и будут доступны в «Все файлы».")
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }

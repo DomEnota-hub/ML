@@ -1,5 +1,7 @@
 package com.domenota.medialoader.ui.screens
 
+import com.domenota.medialoader.core.model.RussianQuantity
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -79,7 +81,7 @@ fun VkFavoriteCheckScreen(batch: VkFavoriteCheckBatch?, jobs: Map<String, VkComm
                             job == null -> "Результаты удалены · нужна новая проверка"
                             job.phase == VkJobPhase.SCANNING -> "Проверяется…"
                             !job.scanComplete -> "Не удалось проверить: ${job.error ?: "ошибка"}"
-                            else -> "Найдено ${job.found} изображений · выбрано ${job.selected}"
+                            else -> "Найдено ${RussianQuantity.IMAGE.count(job.found)} · выбрано ${job.selected}"
                         }
                         Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         job?.let {

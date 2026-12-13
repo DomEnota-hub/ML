@@ -17,8 +17,31 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** Membership references only. Unavailable tracks stay in the list until explicitly removed. */
+data class PlaylistTrackLabel(val title: String, val artist: String? = null)
+
 data class MediaPlaylist(val id: String, val name: String, val trackIds: List<String>,
-    val trackReferences: Map<String, Set<String>> = emptyMap())
+    val trackReferences: Map<String, Set<String>> = emptyMap(),
+    val trackLabels: Map<String, PlaylistTrackLabel> = emptyMap(),
+    val dismissedUnavailableIds: Set<String> = emptySet()) {
+    /** Dismissal follows membership, not a transient scan or notification timestamp. */
+    fun undismissedUnavailable(ids: List<String>): List<String> =
+        ids.filterNot { it in dismissedUnavailableIds }
+    /** Historical display metadata is not an access permit or a playable locator.
+     * Never disclose names for blocked entries or while the guard is unavailable. */
+    fun unavailableLabel(trackId: String, blocked: Set<String>?,
+        publicHistoryLabel: PlaylistTrackLabel? = null): PlaylistTrackLabel? {
+        val known = trackReferences[trackId].orEmpty() + trackId
+        if (blocked == null || known.any(blocked::contains) || trackId !in trackIds) return null
+        trackLabels[trackId]?.let { return it }
+        publicHistoryLabel?.let { return it }
+        // Older playlists have no title snapshot. Only an unambiguous basename
+        // from a public storage alias can serve as a last-known filename.
+        val filenames = known.asSequence().filter { it.startsWith("file:/storage/") || it.startsWith("file:/sdcard/") }
+            .filterNot { it.contains("/Android/data/", true) || it.contains("/Android/obb/", true) }
+            .map { it.substringAfterLast('/').trim() }.filter { it.isNotBlank() }.distinct().toList()
+        return filenames.singleOrNull()?.let { PlaylistTrackLabel(it.take(300)) }
+    }
+}
 
 class PlaylistRepository(context: Context) {
     private val context = context.applicationContext
@@ -118,7 +141,41 @@ class PlaylistRepository(context: Context) {
 
     suspend fun removeTrack(id: String, trackId: String) {
         require(trackId.isNotBlank()) { "Track ID cannot be blank" }
-        update(id) { it.copy(trackIds = it.trackIds.filterNot { candidate -> candidate == trackId }, trackReferences = it.trackReferences - trackId) }
+        update(id) { it.copy(trackIds = it.trackIds.filterNot { candidate -> candidate == trackId },
+            trackReferences = it.trackReferences - trackId, trackLabels = it.trackLabels - trackId,
+            dismissedUnavailableIds = it.dismissedUnavailableIds - trackId) }
+    }
+
+    /** Explicit acknowledgement only. Never called by catalogue refresh or startup. */
+    suspend fun dismissUnavailableTracks(id: String, trackIds: Set<String>) {
+        if (trackIds.isEmpty()) return
+        update(id) { playlist ->
+            val members = playlist.trackIds.toHashSet()
+            // A canonical ID may change between tapping close and acquiring the
+            // storage mutex. Match only a unique retained membership reference.
+            val resolved = trackIds.mapNotNull { id ->
+                if (id in members) id else playlist.trackReferences.entries
+                    .filter { it.key in members && id in it.value }.singleOrNull()?.key
+            }
+            playlist.copy(dismissedUnavailableIds = playlist.dismissedUnavailableIds + resolved)
+        }
+    }
+
+    /** Cache display metadata only for existing members observed in the admitted public playlist.
+     * This never changes membership, aliases, or physical files. */
+    suspend fun rememberTrackLabels(id: String, labels: Map<String, PlaylistTrackLabel>) {
+        if (labels.isEmpty()) return
+        mutate { lists -> lists.map { playlist ->
+            if (playlist.id != id) playlist else {
+                val members = playlist.trackIds.toHashSet()
+                val known = labels.filterKeys { it in members }.mapNotNull { (key, label) ->
+                    val title = label.title.trim().take(300)
+                    if (title.isBlank()) null else key to PlaylistTrackLabel(title,
+                        label.artist?.trim()?.take(300)?.takeIf { it.isNotBlank() })
+                }.toMap()
+                playlist.copy(trackLabels = playlist.trackLabels + known)
+            }
+        } }
     }
 
     suspend fun addTracksResolved(id: String, trackIds: List<String>, aliases: Map<String, String>) {
@@ -138,14 +195,21 @@ class PlaylistRepository(context: Context) {
         referenceIndex: Map<String, List<String>> = aliases.entries.groupBy({ it.value }, { it.key })): MediaPlaylist {
         val tracks = linkedSetOf<String>()
         val references = mutableMapOf<String, Set<String>>()
+        val labels = mutableMapOf<String, PlaylistTrackLabel>()
+        val dismissed = mutableSetOf<String>()
         (playlist.trackIds + added).forEach { id ->
             val previous = playlist.trackReferences[id].orEmpty() + id
             val resolved = aliases[id] ?: previous.firstNotNullOfOrNull { aliases[it] } ?: id
             tracks += resolved
+            if (id in playlist.dismissedUnavailableIds) dismissed += resolved
             val known = previous + referenceIndex[resolved].orEmpty() + resolved + references[resolved].orEmpty()
             if (known.size > 1) references[resolved] = known
+            (playlist.trackLabels[resolved] ?: labels[resolved] ?: playlist.trackLabels[id])?.let {
+                labels[resolved] = it
+            }
         }
-        return playlist.copy(trackIds = tracks.toList(), trackReferences = references)
+        return playlist.copy(trackIds = tracks.toList(), trackReferences = references,
+            trackLabels = labels, dismissedUnavailableIds = dismissed)
     }
 
     suspend fun moveTrack(id: String, trackId: String, delta: Int) {
@@ -186,8 +250,20 @@ class PlaylistRepository(context: Context) {
         playlists.forEach { playlist ->
             val references = JSONObject()
             playlist.trackReferences.forEach { (id, aliases) -> references.put(id, JSONArray(aliases.toList())) }
-            json.put(JSONObject().put("id", playlist.id).put("name", playlist.name).put("trackIds", JSONArray(playlist.trackIds))
-                .put("trackReferences", references))
+            val entry = JSONObject().put("id", playlist.id).put("name", playlist.name)
+                .put("trackIds", JSONArray(playlist.trackIds)).put("trackReferences", references)
+            if (playlist.trackLabels.isNotEmpty()) {
+                val labels = JSONObject()
+                playlist.trackLabels.forEach { (id, label) ->
+                    val value = JSONObject().put("title", label.title)
+                    label.artist?.let { value.put("artist", it) }
+                    labels.put(id, value)
+                }
+                entry.put("trackLabels", labels)
+            }
+            if (playlist.dismissedUnavailableIds.isNotEmpty())
+                entry.put("dismissedUnavailableIds", JSONArray(playlist.dismissedUnavailableIds.sorted()))
+            json.put(entry)
         }
         return json.toString()
     }
@@ -203,8 +279,20 @@ class PlaylistRepository(context: Context) {
                 val values = stored.getJSONArray(id)
                 (0 until values.length()).map { values.getString(it) }.filter { it.isNotBlank() }.toSet()
             } }.orEmpty()
-            MediaPlaylist(item.getString("id"), validatedName(item.getString("name")),
-                (0 until tracks.length()).map { tracks.getString(it) }.filter { it.isNotBlank() }.distinct(), known)
+            val ids = (0 until tracks.length()).map { tracks.getString(it) }.filter { it.isNotBlank() }.distinct()
+            val members = ids.toHashSet()
+            val labels = item.optJSONObject("trackLabels")?.let { stored ->
+                stored.keys().asSequence().filter { it in members }.mapNotNull { id ->
+                    val label = stored.optJSONObject(id) ?: return@mapNotNull null
+                    val title = label.optString("title").trim().take(300)
+                    if (title.isBlank()) null else id to PlaylistTrackLabel(title,
+                        label.optString("artist").trim().take(300).takeIf { it.isNotBlank() })
+                }.toMap()
+            }.orEmpty()
+            val dismissed = item.optJSONArray("dismissedUnavailableIds")?.let { stored ->
+                (0 until stored.length()).map { stored.optString(it) }.filter { it in members }.toSet()
+            }.orEmpty()
+            MediaPlaylist(item.getString("id"), validatedName(item.getString("name")), ids, known, labels, dismissed)
         }.distinctBy { it.id }
     }
 
