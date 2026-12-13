@@ -197,7 +197,31 @@ public final class CtcLyricsAligner {
     return partial(p,lines,check,report,false);
   }
   public static Result alignResearchDraft(float[][] p,String[] lines,Runnable check,Consumer<String> report) {
-    return partial(p,lines,check,report,true);
+    if(lines.length==0||lines.length>500)return null;
+    String[] normalized=new String[lines.length];
+    ArrayList<String> supported=new ArrayList<>();ArrayList<Integer> indices=new ArrayList<>();
+    for(int i=0;i<lines.length;i++){
+      check.run();String spoken=LyricsPhoneticText.normalize(lines[i]);
+      if(spoken!=null){
+        String n=normalize(spoken);
+        if(n!=null&&!n.isEmpty()){normalized[i]=n;supported.add(spoken);indices.add(i);}
+      }
+      if(normalized[i]==null)report.accept("NORMALIZATION_UNSUPPORTED index="+i);
+    }
+    report.accept("NORMALIZATION supported="+supported.size()+" total="+lines.length);
+    if(supported.isEmpty())return null;
+    Result compact=partial(p,supported.toArray(new String[0]),check,report,true);
+    Result seed=null;
+    if(compact!=null){
+      long[] start=new long[lines.length],end=new long[lines.length];Arrays.fill(start,-1);Arrays.fill(end,-1);
+      int found=0;
+      for(int k=0;k<indices.size();k++){
+        int i=indices.get(k);start[i]=compact.onsetsMs[k];end[i]=compact.endsMs[k];if(start[i]>=0)found++;
+      }
+      if(found>0)seed=new Result(start,end,compact.globalCer,new boolean[lines.length]);
+      if(found==supported.size())return seed;
+    }
+    return LyricsTranscriptRecovery.recover(p,normalized,seed,check,report);
   }
   private static Result partial(float[][] p,String[] lines,Runnable check,Consumer<String> report,boolean research) {
     Result full=strict(p,lines,check,report,research);
