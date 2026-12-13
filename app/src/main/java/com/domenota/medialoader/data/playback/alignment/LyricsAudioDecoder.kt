@@ -31,6 +31,26 @@ internal object LyricsAudioDecoder {
         }
         check();require(ok && pcm.size>=320){"Не удалось декодировать аудио"};return pcm
     }
+    internal data class Both(val mono:Pcm,val native:Stage13Dsp.Pcm)
+    /** One MediaCodec pass, same native clock and exact pinned GigaAM resampler as the independent routes. */
+    suspend fun decodeBoth(context:Context,uri:Uri,check:()->Unit):Both {
+        val mono=Pcm()
+        var native:Stage13Dsp.Pcm?=null
+        val ok=decodePcm(context,uri,check,nativeOutput={rate,left,right->
+            val p=native?:Stage13Dsp.Pcm(rate,2).also{native=it}
+            require(p.rate==rate){"Частота PCM изменилась"}
+            if(p.size()%4096==0)check()
+            p.add(left,right)
+        },monoOutput=true){sample->
+            if(mono.size%4096==0)check()
+            mono.add(sample)
+        }
+        check()
+        val p=requireNotNull(native)
+        require(ok&&p.size()>=2048&&mono.size>=320){"Не удалось декодировать аудио"}
+        AppLog.i("LyricsAlignment","PCM_SHARED · nativeSamples=${p.size()} · monoSamples=${mono.size} · nativeRate=${p.rate}")
+        return Both(mono,p)
+    }
     /** Same admitted playback timeline, native stereo only for the explicit stage13 pilot. */
     suspend fun decodeNative(context:Context,uri:Uri,check:()->Unit):Stage13Dsp.Pcm {
         var pcm:Stage13Dsp.Pcm?=null
@@ -55,7 +75,7 @@ internal object LyricsAudioDecoder {
             } finally { metadata.release() }
         }.getOrDefault(false)
     }
-    private suspend fun decodePcm(context:Context,uri:Uri,checkWork:()->Unit,nativeOutput:((Int,Float,Float)->Unit)?=null,accept:(Float)->Unit):Boolean {
+    private suspend fun decodePcm(context:Context,uri:Uri,checkWork:()->Unit,nativeOutput:((Int,Float,Float)->Unit)?=null,monoOutput:Boolean=nativeOutput==null,accept:(Float)->Unit):Boolean {
         val active = coroutineContext
         val previousPriority = android.os.Process.getThreadPriority(android.os.Process.myTid())
         android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
@@ -133,7 +153,7 @@ internal object LyricsAudioDecoder {
                             if(initialGap>0){
                                 AppLog.i("LyricsAlignment","PCM_INITIAL_SLOT · paddedFrames=$initialGap · rate=$rate · ptsUs=${info.presentationTimeUs}")
                                 if(nativeOutput!=null)repeat(initialGap){nativeOutput(rate,0f,0f);accepted++}
-                                else {val converter=requireNotNull(resampler){"Начальный кадр PCM не сохранён"};repeat(initialGap){converter.accept(0f)}}
+                                if(monoOutput){val converter=requireNotNull(resampler){"Начальный кадр PCM не сохранён"};repeat(initialGap){converter.accept(0f)}}
                             }
                             val mapped=if(frames>0)timeline.playbackPtsUs(info.presentationTimeUs) else 0L
                             val skip=PcmTimeline.skipBeforeZero(mapped,frames,rate)
@@ -143,7 +163,7 @@ internal object LyricsAudioDecoder {
                                 val padding=PcmTimeline.leadingSamples(firstUs)
                                 AppLog.i("LyricsAlignment","PCM_START · ptsUs=${info.presentationTimeUs} · originUs=${timeline.clockOriginUs()} · mappedUs=$firstUs · skippedFrames=$skip · leadingSamples=$padding · rate=$rate · channels=$channels · encoding=$encoding")
                                 if(nativeOutput!=null)repeat(((firstUs*rate+500000L)/1000000L).toInt()){nativeOutput(rate,0f,0f);accepted++}
-                                else repeat(padding){accept(0f)}
+                                if(monoOutput)repeat(padding){accept(0f)}
                                 started=true
                             }
                             repeat((frames-skip).coerceAtLeast(0)) {
@@ -151,6 +171,11 @@ internal object LyricsAudioDecoder {
                                     val left=if(sampleBytes==2)buffer.short/32768f else buffer.float
                                     val right=if(channels==1)left else if(sampleBytes==2)buffer.short/32768f else buffer.float
                                     nativeOutput(rate,left,right);accepted++
+                                    if(monoOutput){
+                                        val converter=resampler?:LyricsAudioResampler.create(context,rate,
+                                            {value->accept(value);accepted++},{active.ensureActive();checkWork()}).also{resampler=it}
+                                        converter.accept(((left.toDouble()+right.toDouble())/2.0).toFloat())
+                                    }
                                 }else{
                                     var mono=0.0
                                     repeat(channels){mono+=if(sampleBytes==2)buffer.short/32768.0 else buffer.float.toDouble()}
