@@ -117,6 +117,7 @@ fun DiagnosticsScreen(
     var lastCheckedAt by remember { mutableStateOf<Long?>(null) }
     var lastMode by remember { mutableStateOf<DiagnosticMode?>(null) }
     var activeMode by remember { mutableStateOf<DiagnosticMode?>(null) }
+    var activeComponent by remember { mutableStateOf<DiagnosticComponent?>(null) }
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
     var checkedCount by remember { mutableStateOf(0) }
     var running by remember { mutableStateOf(false) }
@@ -129,7 +130,7 @@ fun DiagnosticsScreen(
     var controlLinks by remember(controls) { mutableStateOf(controls.links) }
     var controlArtist by remember(controls) { mutableStateOf(controls.artist) }
     var controlTitle by remember(controls) { mutableStateOf(controls.title) }
-    var expanded by remember { mutableStateOf(setOf(DiagnosticComponent.SOURCES)) }
+    var expanded by remember { mutableStateOf(emptySet<DiagnosticComponent>()) }
 
     // System-owned file picker: no broad storage permission or auto-share/upload.
     val reportSaver = rememberLauncherForActivityResult(
@@ -213,13 +214,14 @@ fun DiagnosticsScreen(
             now = System.currentTimeMillis()
         }
     }
-    fun start(mode: DiagnosticMode, approved: Boolean) {
+    fun start(mode: DiagnosticMode, approved: Boolean, component: DiagnosticComponent? = null) {
         if (running) return
         running = true
         if (mode == DiagnosticMode.FULL) {
             fullInputState.value = FullDiagnosticInput.parse(controlLinks, controlArtist, controlTitle)
         }
         activeMode = mode
+        activeComponent = component
         checkedCount = 0
         findings = emptyList()
         notice = null
@@ -227,6 +229,7 @@ fun DiagnosticsScreen(
         currentJob = scope.launch {
             try {
                 val completed = runner.execute(mode, networkConsent = approved,
+                    components = component?.let{setOf(it)},
                     onFinding = { row ->
                         findings = findings + row
                         checkedCount = findings.size
@@ -263,14 +266,9 @@ fun DiagnosticsScreen(
     val visibleSpecs = DiagnosticModeChecks.visible(specs, if (running) activeMode else lastMode)
     val summary = DiagnosticAssessment.application(visibleSpecs, findings, now, currentRun = running)
     val status = if (running) DiagnosticState.RUNNING else summary.state
-    val activeCode = DiagnosticPresentation.activeCode(visibleSpecs, findings, running)
-    val groups = listOf(
-        DiagnosticComponent.SOURCES,
-        DiagnosticComponent.MEDIA_RUNTIME,
-        DiagnosticComponent.DOWNLOAD_QUEUE,
-        DiagnosticComponent.STORAGE,
-        DiagnosticComponent.PHOTO_EDITOR,
-    )
+    val runningSpecs = visibleSpecs.filter{activeComponent==null||it.component==activeComponent}
+    val activeCode = DiagnosticPresentation.activeCode(runningSpecs, findings, running)
+    val groups = DiagnosticComponent.entries.filter{group->specs.any{it.component==group}}
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Row(
@@ -280,7 +278,7 @@ fun DiagnosticsScreen(
             IconButton(onClick = ::closeScreen) {
                 Icon(Icons.Rounded.ArrowBack, contentDescription = "Назад")
             }
-            Text("Диагностика", style = MaterialTheme.typography.headlineSmall)
+            Text("Диагностика", style = MaterialTheme.typography.headlineSmall, color=MaterialTheme.colorScheme.primary)
         }
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -300,7 +298,7 @@ fun DiagnosticsScreen(
                                 Text(
                                     if (lastCheckedAt == null) "Ранее проверка не выполнялась"
                                     else (if (running) "Предыдущая: " else "Последняя: ") +
-                                        "${formatDiagnosticDate(lastCheckedAt!!)} · " +
+                                        "${formatDiagnosticDate(lastCheckedAt!!)} : " +
                                         (when (lastMode) {
                                             DiagnosticMode.LOCAL -> "локальная"
                                             DiagnosticMode.FULL -> "полная"
@@ -320,14 +318,12 @@ fun DiagnosticsScreen(
                         Text("Подтверждено отдельных этапов: ${DiagnosticPresentation.confirmedGoodCount(findings)}",
                             style = MaterialTheme.typography.bodySmall)
                         if (running) {
-                            Text("Фиолетовый значок показывает выполняемый раздел.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            
                             LinearProgressIndicator(
-                                progress = { checkedCount.toFloat() / visibleSpecs.size.coerceAtLeast(1) },
+                                progress = { checkedCount.toFloat() / runningSpecs.size.coerceAtLeast(1) },
                                 modifier = Modifier.fillMaxWidth(),
                             )
-                            Text("$checkedCount из ${visibleSpecs.size} проверок",
+                            Text("$checkedCount из ${runningSpecs.size} проверок",
                                 style = MaterialTheme.typography.labelMedium)
                             OutlinedButton(onClick = { currentJob?.cancel() }) {
                                 Text("Остановить проверку")
@@ -337,16 +333,16 @@ fun DiagnosticsScreen(
                                 modifier = Modifier.fillMaxWidth()) {
                                 Icon(Icons.Rounded.Refresh, contentDescription = null)
                                 Spacer(Modifier.size(8.dp))
-                                Text("Проверить всё")
+                                Text("Быстрая проверка")
                             }
                             OutlinedButton(
                                 onClick = { start(DiagnosticMode.LOCAL, false) },
                                 modifier = Modifier.fillMaxWidth(),
-                            ) { Text("Проверить без интернета") }
+                            ) { Text("Проверка с сетью") }
                             OutlinedButton(onClick = { showFullSettings = !showFullSettings },
                                 modifier = Modifier.fillMaxWidth()) {
                                 Text(if (showFullSettings) "Скрыть параметры полной проверки"
-                                    else "Полная проверка для разработки")
+                                    else "Расширенная проверка")
                             }
                             if (showFullSettings) {
                             OutlinedTextField(value = controlLinks,
@@ -373,10 +369,7 @@ fun DiagnosticsScreen(
                             Text(it, style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Text("Полная проверка испытывает получение метаданных, вход, " +
-                            "обработку медиа и отдельную пробную очередь.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+
                     }
                 }
             }
@@ -411,6 +404,8 @@ fun DiagnosticsScreen(
                                     contentDescription = if (opened) "Свернуть" else "Развернуть")
                             }
                             if (opened) {
+                                TextButton(onClick={ start(DiagnosticMode.LOCAL,false,component) },enabled=!running,
+                                    modifier=Modifier.fillMaxWidth()){Text("Проверить раздел")}
                                 HorizontalDivider()
                                 own.forEach { spec ->
                                     FindingRow(spec, findings.lastOrNull { it.spec.code == spec.code },
