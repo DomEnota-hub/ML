@@ -66,6 +66,62 @@ internal object LyricTiming {
         return words(seed(base).map{it.text})==words(rows.map{it.text})
     }
 
+    /** A playback-only selection: never persists or confirms experimental intervals. */
+    data class Playback(val lyrics:TrackLyrics,val includeDrafts:Boolean,val experimental:Boolean) {
+        val hasTiming get()=lyrics.timed.isNotEmpty() || lyrics.timingRows?.any{
+            includeDrafts && it.status==LyricTimingStatus.DRAFT && it.startMs!=null && it.endMs!=null && it.endMs>it.startMs
+        }==true
+    }
+
+    /**
+     * The manual overlay is authoritative for confirmed intervals, source times, explicitly
+     * cleared rows and incomplete manual edits. A complete but unconfirmed old draft may
+     * be replaced in the preview by newer AI evidence. Neither record is changed.
+     */
+    fun playback(base:TrackLyrics,manual:List<LyricTimingRow>?,aligned:TrackLyrics?,duration:Long,
+        experimental:Boolean,preview:Boolean=true):Playback {
+        val ordinary=manual?.let{display(base,it)}?:base
+        if(!experimental||!preview)return Playback(ordinary,false,false)
+        val source=aligned?.takeIf{it.origin==base.origin&&base.timed.isEmpty()&&
+            seed(it).map{r->r.text}==seed(base).map{r->r.text}}
+        val ai=source?.timingRows?.takeIf{valid(it,duration)}
+        val selected=when {
+            manual==null && ai!=null -> display(base,ai)
+            manual==null && source!=null && source.timingRows==null && source.timed.isNotEmpty() -> source
+            manual!=null && ai!=null && valid(manual,duration) && manual.map{it.text}==ai.map{it.text} ->
+                display(base,mergePreview(manual,ai,duration))
+            else -> ordinary
+        }
+        val drafts=selected.timingRows?.any{it.status==LyricTimingStatus.DRAFT&&it.startMs!=null&&
+            it.endMs!=null&&it.startMs>=0&&it.endMs>it.startMs&&it.endMs<=duration}==true
+        return Playback(selected,drafts,drafts||selected!=ordinary)
+    }
+
+    private fun mergePreview(manual:List<LyricTimingRow>,ai:List<LyricTimingRow>,duration:Long):List<LyricTimingRow> {
+        fun complete(r:LyricTimingRow)=r.startMs!=null&&r.endMs!=null&&r.endMs>r.startMs
+        // Explicitly cleared or half-edited DRAFTs stay untouched; only complete unconfirmed
+        // drafts and never-timed rows are eligible for a new preview interval.
+        fun replaceable(r:LyricTimingRow)=r.status==LyricTimingStatus.UNSET||
+            (r.status==LyricTimingStatus.DRAFT&&complete(r))
+        val result=manual.map{if(replaceable(it))LyricTimingRow(it.text) else it}.toMutableList()
+        for(i in manual.indices){
+            if(!replaceable(manual[i]))continue
+            val candidates=listOf(ai[i],manual[i])
+            for(a in candidates){
+                if(!complete(a)||a.status !in setOf(LyricTimingStatus.AI,LyricTimingStatus.DRAFT))continue
+                val s=requireNotNull(a.startMs);val e=requireNotNull(a.endMs)
+                if(s !in 0 until duration||e>duration)continue
+                // Respect all fixed user intervals and already selected occurrences.
+                if(result.take(i).any{r->r.endMs?.let{it>s}==true}||
+                    result.drop(i+1).any{r->r.startMs?.let{it<e}==true})continue
+                result[i]=a.copy(status=LyricTimingStatus.DRAFT)
+                break
+            }
+        }
+        // Do not lose the saved manual overlay if any structural validation fails.
+        return result.takeIf{valid(it,duration)}?:manual
+    }
+
     /** Keep every user-edited/cleared row. Only fill untouched source/unset rows with exact occurrence matches. */
     fun merge(manual:List<LyricTimingRow>,ai:List<LyricTimingRow>,duration:Long):List<LyricTimingRow> {
         if(manual.map{it.text}!=ai.map{it.text})return manual
