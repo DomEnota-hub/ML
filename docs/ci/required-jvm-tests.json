@@ -12089,5 +12089,21 @@
   "com.domenota.medialoader.ui.theme.TransparentNavigationTest#threeButtonScrimIsDisabledAndIconsFollowDarkAndLightBackgrounds": {
     "skipped": false,
     "failed": false
+  },
+  "com.domenota.medialoader.data.playback.alignment.LyricsHardTracksTest#compatibilityGlyphsAndExplicitAbbreviationsPreserveRussianReading": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.alignment.LyricsHardTracksTest#independentSearchRemainsBoundedAndDoesNotProduceTiming": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.alignment.LyricsHardTracksTest#vocalOptimizationPreservesMissingRowsAndSkipsAgreeingStrongFallback": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.core.diagnostics.DiagnosticCoordinatorTest#selectedComponentRunsOnlyItsLocalProbesWithoutNetworkConsent": {
+    "skipped": false,
+    "failed": false
   }
 }
