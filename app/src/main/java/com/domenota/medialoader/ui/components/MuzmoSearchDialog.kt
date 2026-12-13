@@ -396,6 +396,33 @@ fun MuzmoSearchDialog(
             browser.loadUrl(queryUrl)
         }
     }
+    // WebView can wait much longer than the user-visible operation. Terminate
+    // only the matching request; an origin recovery or a new search owns its own timer.
+    LaunchedEffect(browser, searchId, queryUrl, searching, recoveringOrigin, originProposal) {
+        if (searching && queryUrl.isNotBlank() && !recoveringOrigin && originProposal == null) {
+            kotlinx.coroutines.delay(20_000L)
+            if (searching && !recoveringOrigin && originProposal == null) {
+                searching = false
+                searchId++
+                browser.stopLoading()
+                problem = "Источник не ответил вовремя. Повтори поиск или выбери другой источник."
+                AppLog.w("Muzmo", "Search deadline · op=$operationId")
+            }
+        }
+    }
+    LaunchedEffect(browser, detailId, pending) {
+        if (pending != null) {
+            kotlinx.coroutines.delay(20_000L)
+            if (pending != null) {
+                detailId++
+                pending = null
+                pendingPreview = false
+                browser.stopLoading()
+                problem = "Не удалось получить ссылку вовремя. Повтори попытку."
+                AppLog.w("Muzmo", "Info deadline · op=$operationId")
+            }
+        }
+    }
     fun reset() {
         previewPlayer.stop()
         previewLinks = emptyMap()

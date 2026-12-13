@@ -189,7 +189,7 @@ class HitMozDownloadEngine(
                 networkFailures += reason
                 AppLog.i("HitMoz", "MP3 attempt diagnostic · attempt=$attempt · reason=${reason.logName}")
                 if (reason == HitMozNetworkFailure.Kind.TLS_HANDSHAKE) {
-                    throw DownloadFailure(HitMozNetworkFailure.failedMessage(setOf(reason)),error)
+                    throw ClassifiedDownloadFailure(HitMozNetworkFailure.failedMessage(setOf(reason)),com.domenota.medialoader.data.tasks.TaskFailure.NETWORK,error)
                 }
                 if (!HitMozNetworkFailure.isNetworkFailure(reason)) {
                     throw DownloadFailure("Не удалось получить MP3. Причина ввода-вывода не подтверждена как сетевая.",error)
@@ -211,10 +211,11 @@ class HitMozDownloadEngine(
             }
         }
 
-        throw DownloadFailure(
-            HitMozNetworkFailure.failedMessage(networkFailures),
-            lastFailure,
-        )
+        if (networkFailures.isNotEmpty())
+            throw ClassifiedDownloadFailure(HitMozNetworkFailure.failedMessage(networkFailures),
+                com.domenota.medialoader.data.tasks.TaskFailure.NETWORK, lastFailure)
+        throw ClassifiedDownloadFailure("Сервис временно не отдал MP3. Повтори позже.",
+            com.domenota.medialoader.data.tasks.TaskFailure.SOURCE_REJECTED, lastFailure)
     }
 
     private suspend fun downloadOnce(
@@ -235,7 +236,7 @@ class HitMozDownloadEngine(
                 requestStartedAt=SystemClock.elapsedRealtime()
                 if(cdnHealth.coolingDown(current.host,requestStartedAt,route.key)) {
                     AppLog.w("HitMoz", "CDN temporarily avoided · host=${current.host.lowercase()} · reason=repeated-network-failures")
-                    throw DownloadFailure("На текущем подключении сервер MP3 несколько раз не ответил. Повтор позже или после смены сети.")
+                    throw ClassifiedDownloadFailure("На текущем подключении сервер MP3 несколько раз не ответил. Повтор позже или после смены сети.", com.domenota.medialoader.data.tasks.TaskFailure.NETWORK)
                 }
                 // User-tested MP3 links work when pasted into a browser address bar.
                 // Such a top-level navigation has no originating Referer; sending
@@ -309,9 +310,10 @@ class HitMozDownloadEngine(
                             " · to=" + targetHost + " · trusted=" + trusted + " · hop=" + (hop + 1),
                     )
                     if (!trusted) {
-                        throw DownloadFailure(
+                        throw ClassifiedDownloadFailure(
                             "Источник перенаправляет MP3 на неподтверждённый адрес (" +
                                 targetHost + "). Загрузка остановлена.",
+                            com.domenota.medialoader.data.tasks.TaskFailure.SOURCE_REJECTED,
                         )
                     }
                     if (hop == MAX_REDIRECTS) {
@@ -326,7 +328,7 @@ class HitMozDownloadEngine(
                 if (code == 403) {
                     // Retrying the same denied request five times cannot repair a
                     // missing browser session or a rejected user action.
-                    throw DownloadFailure("Сервер отказал в доступе к ссылке загрузки (HTTP 403). Проверь расширенный журнал.")
+                    throw ClassifiedDownloadFailure("Сервер отказал в доступе к ссылке загрузки (HTTP 403). Проверь расширенный журнал.", com.domenota.medialoader.data.tasks.TaskFailure.SOURCE_REJECTED)
                 }
                 if (code == 408 || code == 425 || code == 429 ||
                     code in 500..599
@@ -339,7 +341,7 @@ class HitMozDownloadEngine(
                     )
                 }
                 if (code !in 200..299) {
-                    throw DownloadFailure("Сервис не отдал MP3 (HTTP " + code + ").")
+                    throw ClassifiedDownloadFailure("Сервис не отдал MP3 (HTTP " + code + ").", com.domenota.medialoader.data.tasks.TaskFailure.SOURCE_REJECTED)
                 }
 
                 val type = active.contentType?.lowercase().orEmpty()

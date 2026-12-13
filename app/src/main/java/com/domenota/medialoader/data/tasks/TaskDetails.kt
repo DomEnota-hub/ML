@@ -16,7 +16,8 @@ internal enum class TaskOperation { LYRICS_ALIGNMENT }
 internal enum class TaskFailure(val label: String) {
     NETWORK("Ошибка соединения"), PERMISSION("Нет разрешения"), STORAGE("Недостаточно места"),
     DECODE("Ошибка обработки"), CACHE_WRITE("Результат не сохранён"), IO("Ошибка чтения или записи"),
-    INTERRUPTED("Обработка прервана"), UNKNOWN("Причина не сохранена")
+    INTERRUPTED("Обработка прервана"), UNKNOWN("Причина не сохранена"),
+    SOURCE_REJECTED("Источник отклонил запрос или адрес")
 }
 /** Classify actual exception types, not provider text, URL or presumed causes. */
 internal object TaskFailureClassifier {
@@ -28,6 +29,7 @@ internal object TaskFailureClassifier {
             val e=current?:return if(io)TaskFailure.IO else TaskFailure.UNKNOWN
             if(!seen.add(e))return if(io)TaskFailure.IO else TaskFailure.UNKNOWN
             when(e){
+                is com.domenota.medialoader.data.download.ClassifiedDownloadFailure -> return e.failure
                 is SecurityException->return TaskFailure.PERMISSION
                 is java.net.UnknownHostException,is java.net.SocketTimeoutException,is java.net.SocketException,is java.net.ProtocolException,is java.io.EOFException->return TaskFailure.NETWORK
                 is android.system.ErrnoException->if(e.errno==android.system.OsConstants.ENOSPC)return TaskFailure.STORAGE
