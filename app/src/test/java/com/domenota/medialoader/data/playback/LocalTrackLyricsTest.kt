@@ -301,7 +301,7 @@ class LocalTrackLyricsTest {
     }
 
 
-    @Test fun manualIntervalsPersistSeparatelyAndAiCannotOverwriteThem() {
+    @Test fun manualIntervalsPersistSeparatelyAndAiCannotOverwriteThem()=kotlinx.coroutines.runBlocking {
         val audio=File.createTempFile("lyrics-intervals-",".mp3",context.cacheDir).apply{writeBytes(byteArrayOf(1,2,3))}
         val a=access(audio)
         try{
