@@ -34,6 +34,20 @@ class DownloadTaskFeedTest {
         assertEquals(1L,group.files!!.done)
         assertEquals(listOf("2"),DownloadTaskFeed.commandTargets(rows,group.id,TaskCommand.RETRY))
     }
+    @Test fun repeatedRowsDoNotDuplicateChildrenOrCommands() {
+        val one = row("1", DownloadState.RUNNING, "g")
+        val two = row("2", DownloadState.QUEUED, "g")
+        val group = DownloadTaskFeed.groups(listOf(one, one, two)).single()
+        assertEquals(2, group.children.size)
+        assertEquals(listOf("1", "2"), DownloadTaskFeed.commandTargets(listOf(one, one, two), group.id, TaskCommand.CANCEL))
+        assertEquals(1, DownloadTaskFeed.groups(listOf(one.copy(groupId = null), one.copy(groupId = null))).size)
+    }
+    @Test fun conflictingCopiesDoNotAuthorizeActions() {
+        val one = row("1", DownloadState.RUNNING)
+        val hidden = one.copy(isPrivate = true)
+        assertTrue(DownloadTaskFeed.groups(listOf(one, hidden)).isEmpty())
+        assertTrue(DownloadTaskFeed.commandTargets(listOf(one, hidden), taskId(TaskOwner.DOWNLOADS, "file:1"), TaskCommand.CANCEL).isEmpty())
+    }
     @Test fun groupActiveCountsOnlyOneTask() {
         val group = DownloadTaskFeed.groups(listOf(row("1",DownloadState.RUNNING,"g"),row("2",DownloadState.QUEUED,"g")))
         assertEquals(1,group.count { it.active })

@@ -525,6 +525,7 @@ class MediaRepository private constructor(context: Context) {
         com.domenota.medialoader.data.tasks.observeDuplicateTasks(appContext, taskFeedScope)
         taskFeedScope.launch {
             combine(downloads, com.domenota.medialoader.data.tasks.TaskHistoryStore.settings, bulk.state) { rows, settings, job -> Triple(rows,settings,job) }.collect { (rows, settings, job) ->
+                try {
                 val feed = com.domenota.medialoader.data.tasks.DownloadTaskFeed
                 val cutoff = if(settings.retention==0) 0L else System.currentTimeMillis() - settings.retention * 86_400_000L
                 val bulkFeed=com.domenota.medialoader.data.tasks.BulkTaskFeed
@@ -560,6 +561,11 @@ class MediaRepository private constructor(context: Context) {
                               catch (_: Exception) { }
                         }
                     }
+                }
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                  catch (e: Exception) {
+                    // A broken presentation snapshot must not terminate the download executor or this collector.
+                    AppLog.w("TaskCenter", "Download feed publication failed · type=${e.javaClass.simpleName}")
                 }
             }
         }

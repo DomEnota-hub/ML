@@ -33,8 +33,26 @@ internal object DownloadTaskFeed {
             wait = wait, commands = commands, updatedAt = row.createdAtEpochMillis.coerceAtLeast(0),
             source=TaskSource.from(row.providerId), media=TaskMedia.valueOf(row.mediaType.name))
     }
+    // Room IDs are unique in a consistent snapshot. Collapse identical repeat
+    // rows defensively; conflicting copies cannot safely authorize commands.
+    private fun uniqueEligible(rows: List<DownloadEntity>): List<DownloadEntity> {
+        val unique = linkedMapOf<String, DownloadEntity>()
+        val conflicts = hashSetOf<String>()
+        var repeats = 0
+        for (row in rows) {
+            val previous = unique.putIfAbsent(row.id, row)
+            if (previous != null) {
+                repeats++
+                if (previous != row) conflicts += row.id
+            }
+        }
+        if (repeats > 0) com.domenota.medialoader.core.logging.AppLog.w(
+            "TaskCenter", "DOWNLOAD_FEED_DUPLICATES repeats=$repeats conflicts=${conflicts.size}")
+        return unique.values.filter { it.id !in conflicts && eligible(it) }
+    }
+
     fun groups(rows: List<DownloadEntity>): List<TaskSnapshot> =
-        rows.filter(::eligible).groupBy { if (it.groupId != null) "group:${it.groupId}" else "file:${it.id}" }
+        uniqueEligible(rows).groupBy { if (it.groupId != null) "group:${it.groupId}" else "file:${it.id}" }
             .map { (key, group) ->
                 val children = group.map(::snapshot)
                 if (!key.startsWith("group:")) children.single() else aggregate(key, children)
@@ -62,7 +80,7 @@ internal object DownloadTaskFeed {
             source=children.map { it.source }.distinct().singleOrNull(), media=children.map { it.media }.distinct().singleOrNull())
     }
     fun commandTargets(rows: List<DownloadEntity>, id: String, command: TaskCommand): List<String> {
-        val eligible = rows.filter(::eligible)
+        val eligible = uniqueEligible(rows)
         val direct = eligible.filter { taskId(TaskOwner.DOWNLOADS, "file:${it.id}") == id }
         val group = if (direct.isNotEmpty()) direct else eligible.filter {
             it.groupId?.let { group -> taskId(TaskOwner.DOWNLOADS, "group:$group") == id } == true

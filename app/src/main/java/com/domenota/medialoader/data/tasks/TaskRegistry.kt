@@ -68,7 +68,7 @@ internal data class TaskSnapshot(
         require(wait == null || status == TaskStatus.WAITING)
         require(!idle || status == TaskStatus.PAUSED)
         require(historyEligible || kind == TaskKind.OCR)
-        require(children.map { it.id }.distinct().size == children.size)
+        require(children.map { it.id }.distinct().size == children.size) { "Duplicate child task IDs: count=${children.size}" }
     }
     val active get() = status == TaskStatus.RUNNING
 }
@@ -211,7 +211,7 @@ internal class TaskRegistry(private val eventSink:(TaskJournalEvent)->Unit = {})
         command: (String, TaskCommand) -> Unit = { _, _ -> }) {
         val next = rows.toList()
         val ids = next.flatMap { listOf(it.id) + it.children.map(TaskSnapshot::id) }
-        require(ids.distinct().size == ids.size)
+        require(ids.distinct().size == ids.size) { "Duplicate task IDs: owner=$owner count=${ids.size}" }
         require(next.none { row -> row.children.any { it.children.isNotEmpty() } })
         sources[owner] = Feed(next, command)
         rebuild()
