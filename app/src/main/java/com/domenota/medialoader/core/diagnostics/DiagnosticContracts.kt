@@ -9,6 +9,7 @@ package com.domenota.medialoader.core.diagnostics
  */
 enum class DiagnosticComponent {
     SOURCES, MEDIA_RUNTIME, DOWNLOAD_QUEUE, STORAGE, PHOTO_EDITOR, FAULT_JOURNAL, DEVICE,
+    GALLERY, MUSIC, VIDEO, AI_MODELS, OCR, DUPLICATES, CATALOG, PRIVACY, TASKS, PERFORMANCE,
 }
 
 enum class DiagnosticState {
