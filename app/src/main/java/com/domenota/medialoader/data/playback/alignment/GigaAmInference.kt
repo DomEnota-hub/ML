@@ -39,7 +39,8 @@ internal object GigaAmInference {
         }
     }
     suspend fun align(context:Context,uri:Uri,lines:List<String>,allowed:()->Boolean,
-        progress:(String,Int?)->Unit,research:Boolean=false):CtcLyricsAligner.Result? {
+        progress:(String,Int?)->Unit,research:Boolean=false,
+        decodeAudio:(suspend ()->LyricsAudioDecoder.Pcm)?=null):CtcLyricsAligner.Result? {
         val coroutine=currentCoroutineContext()
         fun check(){coroutine.ensureActive();check(allowed()){ "Трек изменился или доступ отозван" }}
         check()
@@ -51,7 +52,7 @@ internal object GigaAmInference {
         progress("Проверка модели",null)
         return GigaAmModelStore(context).withModel { model->
             check();probe.mark("MODEL_VERIFIED");progress("Декодирование аудио",null)
-            val pcm=LyricsAudioDecoder.decode(context,uri,::check)
+            val pcm=decodeAudio?.invoke()?:LyricsAudioDecoder.decode(context,uri,::check)
             probe.mark("PCM_READY")
             AppLog.i("LyricsAlignment","ALIGNMENT_AUDIO · samples=${pcm.size} · durationMs=${pcm.size*1000L/16000}")
             val raw=context.assets.open("ai/gigaam_v3_filters.b64").bufferedReader().use{Base64.decode(it.readText(),Base64.DEFAULT)}
