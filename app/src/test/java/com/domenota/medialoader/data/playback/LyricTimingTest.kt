@@ -138,4 +138,16 @@ class LyricTimingTest {
         val p=LyricTiming.playback(original,null,ai,10000,true)
         assertFalse(p.experimental);assertTrue(p.hasTiming);assertEquals(original,p.lyrics)
     }
+
+    @Test fun missingIntervalNavigationKeepsOriginalOccurrencesAndPreviousEnd() {
+        val rows=listOf(LyricTimingRow("Первая",100,500,LyricTimingStatus.DRAFT),
+            LyricTimingRow("Припев"),LyricTimingRow("Припев",8000,9000,LyricTimingStatus.DRAFT),
+            LyricTimingRow("Последняя",9500,status=LyricTimingStatus.DRAFT))
+        assertEquals(listOf(1,3),LyricTiming.missingIndices(rows))
+        assertEquals(500L,LyricTiming.repairPosition(rows,1))
+        assertEquals(9500L,LyricTiming.repairPosition(rows,3))
+        assertEquals(0L,LyricTiming.repairPosition(listOf(LyricTimingRow("Первая")),0))
+        assertTrue(LyricTiming.hasInterval(LyricTimingRow("LRC",100,status=LyricTimingStatus.SOURCE)))
+        assertFalse(rows[0].confirmed)
+    }
 }
