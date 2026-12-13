@@ -13,6 +13,9 @@ object PerformanceLog {
     @Volatile private var screen = "startup"
     @Volatile private var active = false
     @Volatile private var lastAction = "startup"
+    internal data class FrameObservation(val atUptimeMs:Long,val windowMs:Long,val slowFrames:Int,val worstMs:Long)
+    @Volatile private var lastFrames:FrameObservation?=null
+    internal fun recentFrames():FrameObservation?=lastFrames?.takeIf{active&&SystemClock.uptimeMillis()-it.atUptimeMs in 0..30000}
     private val main = Handler(Looper.getMainLooper())
     private val generation = AtomicLong()
     private val epoch = AtomicLong()
@@ -44,6 +47,7 @@ object PerformanceLog {
     fun start() {
         if (active) return
         active = true
+        lastFrames=null
         val session = epoch.incrementAndGet()
         acknowledged.set(0L)
         var waiting = false
@@ -109,6 +113,7 @@ object PerformanceLog {
             frameStart = ms
             if (frameWindow == 0L) frameWindow = ms
             if (ms - frameWindow >= 10_000) {
+                lastFrames=FrameObservation(SystemClock.uptimeMillis(),ms-frameWindow,slowFrames,worstFrameMs)
                 if (slowFrames > 0) AppLog.i("Perf", "FRAME_GAPS · windowMs=${ms - frameWindow} · over50ms=$slowFrames · worstMs=$worstFrameMs · screen=$screen · activeKinds=${runningKinds()}")
                 frameWindow = ms; slowFrames = 0; worstFrameMs = 0
             }
