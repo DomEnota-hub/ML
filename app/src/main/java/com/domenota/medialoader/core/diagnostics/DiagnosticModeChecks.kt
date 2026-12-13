@@ -5,7 +5,7 @@ object DiagnosticModeChecks {
     private val superseded = setOf(
         "runtime.ytdlp.library", "runtime.ffmpeg.library", "runtime.quickjs.bundle",
         "queue.service_manifest", "queue.foreground", "storage.selected_folder",
-        "editor.onnx.library",
+        "editor.onnx.library", "video.decoder",
     )
 
     fun visible(specs: List<DiagnosticCheckSpec>, mode: DiagnosticMode?): List<DiagnosticCheckSpec> =
