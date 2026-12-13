@@ -2,6 +2,8 @@ package com.domenota.medialoader.data.playback.alignment
 
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
+import ai.onnxruntime.OrtException
 import android.util.AtomicFile
 import com.domenota.medialoader.core.logging.AppLog
 import com.domenota.medialoader.data.playback.*
@@ -12,6 +14,28 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
+
+/** Small process-only cache: no raw audio, text, URI or native handles.
+ * Copies prevent later window clipping from mutating a retry snapshot. */
+internal class Stage13AnchorRetryCache(private val nowMs:()->Long=SystemClock::elapsedRealtime) {
+    private data class Entry(val version:String,val textHash:String,val created:Long,val result:CtcLyricsAligner.Result)
+    private var entry:Entry?=null
+    private fun copy(r:CtcLyricsAligner.Result)=CtcLyricsAligner.Result(
+        r.onsetsMs.copyOf(),r.endsMs.copyOf(),r.globalCer,r.trusted.copyOf())
+    @Synchronized fun retainOnly(version:String,textHash:String) {
+        val e=entry?:return
+        if(e.version!=version||e.textHash!=textHash||nowMs()-e.created !in 0L..600_000L)entry=null
+    }
+    @Synchronized fun get(version:String,textHash:String):CtcLyricsAligner.Result? {
+        retainOnly(version,textHash)
+        return entry?.result?.let(::copy)
+    }
+    @Synchronized fun put(version:String,textHash:String,result:CtcLyricsAligner.Result) {
+        retainOnly(version,textHash)
+        if(entry==null)entry=Entry(version,textHash,nowMs(),copy(result))
+    }
+    @Synchronized fun clear(){entry=null}
+}
 
 /** One explicit track at a time. Durable checkpoint holds hashes and random correlation only.
  * After process death the job is paused; explicit resume revalidates the source and restarts
@@ -24,6 +48,7 @@ internal object LyricsAlignmentCoordinator {
     val state=mutable.asStateFlow()
     @Volatile var notificationTaskId:String?=null;private set
     private var initialized=false
+    private val anchorRetry=Stage13AnchorRetryCache()
     private var pending:Request?=null
     private var supplied:AudioBookmarkAdmission?=null
     private var job:Job?=null
@@ -36,6 +61,7 @@ internal object LyricsAlignmentCoordinator {
         if(!ExperimentalLyricsAccess.allowed(prefs))revoke(app)
     }
     @Synchronized fun revoke(context:Context) {
+        anchorRetry.clear()
         if(!initialized){AtomicFile(File(context.noBackupFilesDir,"lyrics-alignment-job-v1.json")).delete();return}
         cancelled=true
         if(job!=null){job?.cancel();return}
@@ -85,6 +111,7 @@ internal object LyricsAlignmentCoordinator {
     }
     @Synchronized private fun cancelPaused(r:Request) {
         if(pending!=r||mutable.value.running)return
+        anchorRetry.clear()
         checkpoint().delete();pending=null;supplied=null
         report(r).report(TaskStatus.CANCELLED,details=details(r,true))
         mutable.value=State(r.version,false,"Синхронизация отменена",mutable.value.serial+1)
@@ -103,6 +130,7 @@ internal object LyricsAlignmentCoordinator {
         val old=pending
         val hash=digest(original.plain)
         check(old==null || old.version==version&&old.text==hash){"Сначала возобновите или отмените предыдущую синхронизацию в Центре задач"}
+        anchorRetry.retainOnly(version,hash)
         val r=old?:Request(version,hash,TaskCorrelation.create())
         save(r);pending=r;activate(r,access)
     }
@@ -121,6 +149,7 @@ internal object LyricsAlignmentCoordinator {
     }
     @Synchronized fun cancel(token:String?=null) {
         if(token!=null&&pending?.token?.value!=token&&executionToken!=token)return
+        anchorRetry.clear()
         cancelled=true;job?.cancel()
         if(job==null && pending!=null){revoke(app)}
     }
@@ -158,9 +187,13 @@ internal object LyricsAlignmentCoordinator {
             AppLog.i("LyricsAlignment","ALIGNMENT_PREP · stage=CATALOG · elapsedMs=${android.os.SystemClock.elapsedRealtime()-preparationStarted} · entries=${catalog.entries.size}")
             val access=catalog.entries[r.version] ?: error("Исходный трек изменился или недоступен")
             val store=LocalTrackLyrics(app)
-            fun allowed()=!cancelled&&coroutine.isActive&&ExperimentalLyricsAccess.allowed(app)&&runCatching{access.requireCurrent(app)}.isSuccess&&
-                catalog.allowed(access)
-            fun current()=allowed()&&store.versionKey(access,::allowed)==r.version
+            fun allowed():Boolean {
+                val valid=!cancelled&&coroutine.isActive&&ExperimentalLyricsAccess.allowed(app)&&
+                    runCatching{access.requireCurrent(app)}.isSuccess&&catalog.allowed(access)
+                if(!valid)anchorRetry.clear()
+                return valid
+            }
+            fun current()=(allowed()&&store.versionKey(access,::allowed)==r.version).also{if(!it)anchorRetry.clear()}
             check(current())
             val original=store.read(access,::allowed) ?: error("Исходный текст недоступен")
             check(digest(original.plain)==r.text){"Версия текста изменилась"}
@@ -178,7 +211,17 @@ internal object LyricsAlignmentCoordinator {
                 }
                 progress("Подготовка синхронизации",null)
                 val lines=original.plain.lines().filter{it.isNotBlank()}
-                val aligned=Stage13Inference.align(app,Uri.parse(requireNotNull(access.ref.item.savedUri)),lines,::allowed,::progress)
+                val aligned=Stage13Inference.align(app,Uri.parse(requireNotNull(access.ref.item.savedUri)),lines,::allowed,::progress,
+                    cachedAnchors={
+                        checkRunning();check(current())
+                        anchorRetry.get(r.version,r.text)
+                    },
+                    rememberAnchors={result->
+                        checkRunning();check(current())
+                        synchronized(this@LyricsAlignmentCoordinator){
+                            if(!cancelled&&pending==r&&ExperimentalLyricsAccess.allowed(app))anchorRetry.put(r.version,r.text,result)
+                        }
+                    })
                 checkRunning();check(current())
                 if(aligned==null) {
                     status=TaskStatus.PARTIAL;outcomes=TaskOutcomes(skipped=1)
@@ -206,6 +249,11 @@ internal object LyricsAlignmentCoordinator {
         catch(error:AlignmentMemoryUnavailable){failure=TaskFailure.DECODE;resultMessage="Недостаточно свободной памяти для синхронизации"}
         catch(error:PcmTimeline.Failure){failure=TaskFailure.DECODE;resultMessage=error.message?:"Ошибка временной шкалы аудио"}
         catch(error:Exception){
+            // Do not export the exception's arbitrary message or the media source path.
+            val safeDetail=if(error is OrtException)error.message.orEmpty()
+                .replace(Regex("""[/\\][^\s,;]+"""),"<path>").replace('\n',' ').replace('\r',' ').take(700) else ""
+            val site=error.stackTrace.firstOrNull{it.className.startsWith("com.domenota.medialoader.data.playback.alignment.")}
+            AppLog.w("LyricsAlignment","ALIGNMENT_EXCEPTION · phase=$phase · type=${error.javaClass.simpleName} · site=${site?.methodName}:${site?.lineNumber} · detail=$safeDetail")
             val classified=TaskFailureClassifier.from(error)
             failure=if(classified==TaskFailure.UNKNOWN && phase=="Декодирование аудио")TaskFailure.DECODE else classified
             resultMessage=when {
@@ -233,6 +281,7 @@ internal object LyricsAlignmentCoordinator {
                     if(cancelled||!ExperimentalLyricsAccess.allowed(app)){
                         status=TaskStatus.CANCELLED;failure=null;outcomes=TaskOutcomes();resultMessage="Синхронизация отменена"
                     }
+                    if(status!=TaskStatus.FAILED||failure==TaskFailure.PERMISSION)anchorRetry.clear()
                     if(status.terminal){checkpoint().delete();pending=null;notificationTaskId=null}
                     if(status==TaskStatus.PAUSED)paused(r)
                     else {
