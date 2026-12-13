@@ -1,0 +1,256 @@
+package com.domenota.medialoader.data.playback.alignment
+
+import android.app.ActivityManager
+import android.content.Context
+import android.net.Uri
+import android.os.Debug
+import android.os.SystemClock
+import ai.onnxruntime.OnnxTensor
+import ai.onnxruntime.OrtEnvironment
+import ai.onnxruntime.OrtSession
+import com.domenota.medialoader.core.logging.AppLog
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.FloatBuffer
+import java.nio.LongBuffer
+import java.text.Normalizer
+import java.util.Locale
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import org.json.JSONObject
+
+/** Explicit single-track, local research pipeline. All refined intervals are drafts. */
+internal object Stage13Inference {
+    private val env get()=OrtEnvironment.getEnvironment()
+    private fun session(file:File):OrtSession=OrtSession.SessionOptions().use{options->
+        options.setIntraOpNumThreads(2);options.setInterOpNumThreads(1)
+        options.setCPUArenaAllocator(false);options.setMemoryPatternOptimization(false)
+        env.createSession(file.path,options)
+    }
+    private fun memory(context:Context,required:Long=900L*1024*1024) {
+        val info=ActivityManager.MemoryInfo().also{context.getSystemService(ActivityManager::class.java).getMemoryInfo(it)}
+        if(info.lowMemory||info.availMem<required)throw AlignmentMemoryUnavailable()
+    }
+    private class Trace {
+        private var previous=SystemClock.elapsedRealtime()
+        private val start=previous
+        fun phase(name:String,extra:String="") {
+            val now=SystemClock.elapsedRealtime();val r=Runtime.getRuntime()
+            AppLog.i("LyricsAlignment","STAGE13 · stage=$name · elapsedMs=${now-start} · phaseMs=${now-previous} · javaKiB=${(r.totalMemory()-r.freeMemory())/1024} · nativeKiB=${Debug.getNativeHeapAllocatedSize()/1024} · pssKiB=${Debug.getPss()}"+extra)
+            previous=SystemClock.elapsedRealtime()
+        }
+    }
+    private data class Encoded(val ids:IntArray,val groups:IntArray)
+    private data class Rows(val start:LongArray,val end:LongArray){
+        fun count()=start.count{it>=0}
+    }
+    private fun floats(result:OrtSession.Result,name:String,size:Int):FloatArray{
+        val tensor=result.get(name).orElseThrow{IllegalStateException("Нет выхода модели: $name")} as OnnxTensor
+        val b=tensor.floatBuffer
+        require(b.remaining()==size){"Неверная форма выхода $name"}
+        return FloatArray(size).also{b.get(it);require(it.all{v->v.isFinite()}){"Нечисловой выход модели"}}
+    }
+    private fun floatTensor(a:FloatArray,vararg shape:Long)=OnnxTensor.createTensor(env,FloatBuffer.wrap(a),shape)
+    private fun longTensor(a:LongArray,vararg shape:Long)=OnnxTensor.createTensor(env,LongBuffer.wrap(a),shape)
+
+    private fun g2p(root:File,words:Set<String>,known:MutableMap<String,List<String>>,check:()->Unit){
+        val missing=words.filter{known[it]==null&&known[it.replace('ё','е')]==null}
+        if(missing.isEmpty())return
+        val chars=JSONObject(File(root,"g2p_char.json").readText())
+        val phones=JSONObject(File(root,"g2p_phonemes.json").readText())
+        val reverse=phones.keys().asSequence().associateBy{phones.getInt(it)}
+        session(File(root,"g2p_encoder.onnx")).use{enc->
+            session(File(root,"g2p_decoder.onnx")).use{dec->
+                for(word in missing){
+                    check();if(word.length>80||word.any{!chars.has(it.toString())})continue
+                    val ids=(listOf(2L)+word.map{chars.getLong(it.toString())}+3L).toLongArray()
+                    longTensor(ids,1,ids.size.toLong()).use{input->
+                        enc.run(mapOf("input_ids" to input)).use{result->
+                            val encData=floats(result,"encoder_outputs",ids.size*128)
+                            var h=floats(result,"hidden",2*256);var c=floats(result,"cell",2*257)
+                            floatTensor(encData,1,ids.size.toLong(),128).use{encoded->
+                                var token=2L;val out=ArrayList<String>();var done=false;var supported=true
+                                for(step in 0 until 48){
+                                    check()
+                                    longTensor(longArrayOf(token),1,1).use{tin->
+                                        floatTensor(h,2,1,256).use{hin->
+                                            floatTensor(c,2,1,257).use{cin->
+                                                dec.run(mapOf("decoder_input" to tin,"hidden" to hin,"cell" to cin,"encoder_outputs" to encoded)).use{r->
+                                                    val logits=floats(r,"logits",49)
+                                                    var best=0;for(i in 1 until logits.size)if(logits[i]>logits[best])best=i
+                                                    token=best.toLong();h=floats(r,"hidden_out",2*256);c=floats(r,"cell_out",2*257)
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if(token==3L){done=true;break}
+                                    if(token>3){val p=reverse[token.toInt()];if(p==null){supported=false;break};out.add(p)}
+                                }
+                                if(done&&supported&&out.isNotEmpty())known[word]=out
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    private fun encode(root:File,lines:List<String>,check:()->Unit):List<Encoded?> {
+        val normalized=lines.map{Normalizer.normalize(it,Normalizer.Form.NFC).lowercase(Locale.ROOT)}
+        val wordPattern=Regex("[а-яё]+")
+        val alphabet="абвгдеёжзийклмнопрстуфхцчшщъыьэюя"
+        val words=normalized.flatMap{wordPattern.findAll(it).map{m->m.value}.toList()}.toSet()
+        require(words.size<=8000){"Слишком большой словарь текста"}
+        val wanted=words+words.map{it.replace('ё','е')}
+        val known=HashMap<String,List<String>>()
+        File(root,"ru_dict.txt").bufferedReader().useLines{seq->
+            seq.forEachIndexed{i,line->
+                if(i%1024==0)check()
+                val tab=line.indexOf('\t')
+                if(tab>0&&tab==line.lastIndexOf('\t')){
+                    val word=line.substring(0,tab)
+                    if(word in wanted&&!known.containsKey(word))known[word]=line.substring(tab+1).trim().split(Regex("\\s+"))
+                }
+            }
+        }
+        g2p(root,words,known,check)
+        val vocab=JSONObject(File(root,"vocabulary.json").readText()).getJSONObject("symbols")
+        return normalized.map{line->
+            check()
+            if(line.any{it.isLetterOrDigit()&&it !in alphabet})null
+            else{
+                val ids=ArrayList<Int>();val groups=ArrayList<Int>();var supported=true
+                for((index,match) in wordPattern.findAll(line).withIndex()){
+                    val w=match.value;val p=known[w]?:known[w.replace('ё','е')]
+                    if(p.isNullOrEmpty()){supported=false;break}
+                    for(phone in p){
+                        val id=vocab.optInt("ru/$phone",-1)
+                        if(id !in 4..51){supported=false;break}
+                        ids.add(id);groups.add(index)
+                    }
+                    if(!supported)break
+                }
+                if(supported&&ids.isNotEmpty()&&ids.size<=800)Encoded(ids.toIntArray(),groups.toIntArray())else null
+            }
+        }
+    }
+    private fun refine(context:Context,root:File,audio:Stage13Dsp.Pcm,encoded:List<Encoded?>,anchors:CtcLyricsAligner.Result,
+        duration:Long,mode:String,check:()->Unit,progress:(Int)->Unit):Rows {
+        val start=LongArray(encoded.size){-1};val end=LongArray(encoded.size){-1}
+        val resample=Stage13Dsp.Resample(audio,48000)
+        val mel=FloatArray(80*1025)
+        ByteBuffer.wrap(File(root,"tifa_mel.f32").readBytes()).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().get(mel)
+        memory(context)
+        session(File(root,"tifa.onnx")).use{model->
+            for(i in encoded.indices){
+                check()
+                try{
+                    val text=encoded[i]?:continue
+                    val w=Stage13LocalAp.window(anchors.onsetsMs,anchors.endsMs,i,duration)?:continue
+                    val from=(w.startMs*48).toInt().coerceIn(0,resample.size())
+                    val to=(w.endMs*48).toInt().coerceIn(from,resample.size())
+                    if(to-from<=48000)continue
+                    val tokens=Stage13LocalAp.addAp(text.ids,text.groups)
+                    val frames=(to-from)/480
+                    val joint=frames.toLong()+tokens.ids.size
+                    // Joint attention may materialize [heads, joint, joint]; decline before allocation.
+                    memory(context,900L*1024*1024+joint*joint*8*4*2)
+                    val features=Stage13Dsp.features(resample.mono(from,to,check),mel,check)
+                    val ids=tokens.ids.map{it.toLong()}.toLongArray()
+                    OnnxTensor.createTensor(env,arrayOf(features)).use{f->
+                        longTensor(ids,1,ids.size.toLong()).use{p->
+                            model.run(mapOf("features" to f,"ids" to p)).use{r->
+                                @Suppress("UNCHECKED_CAST")
+                                val sim=r.get("similarity").orElseThrow{IllegalStateException("Нет выхода TIFA")}.value as Array<FloatArray>
+                                val conf=floats(r,"confidence",ids.size)
+                                require(sim.size==frames&&sim.all{it.size==ids.size})
+                                val spans=Stage13LocalAp.decode(sim,tokens.groups,check)
+                                val b=spans.indices.filter{tokens.real[it]&&spans[it][1]>spans[it][0]}
+                                if(b.isNotEmpty()){
+                                    val s=w.startMs+spans[b.first()][0]*10L
+                                    val e=w.startMs+spans[b.last()][1]*10L
+                                    if(s>=0&&e>s&&e<=duration&&e<=w.endMs){start[i]=s;end[i]=e}
+                                }
+                                AppLog.i("LyricsAlignment","STAGE13_LINE · mode=$mode · index=$i · startMs=${start[i]} · endMs=${end[i]} · phones=${text.ids.size} · emitted=${b.size} · agreement=${conf.average()} · anchor=${anchors.onsetsMs[i]>=0}")
+                            }
+                        }
+                    }
+                }finally{progress(i+1)}
+            }
+        }
+        // Uncertain local windows may overlap. Do not silently clamp or choose one occurrence.
+        val conflict=BooleanArray(start.size)
+        for(i in start.indices)if(start[i]>=0)for(j in i+1 until start.size)if(start[j]>=0&&end[i]>start[j]){
+            conflict[i]=true;conflict[j]=true
+        }
+        for(i in start.indices)if(conflict[i]){start[i]=-1;end[i]=-1}
+        return Rows(start,end)
+    }
+    private fun separate(context:Context,root:File,mix:Stage13Dsp.Pcm,check:()->Unit,progress:(Int)->Unit):Stage13Dsp.Pcm{
+        val source=Stage13Dsp.Resample(mix,44100)
+        val count=source.size();val vocal=Stage13Dsp.Pcm(44100,1)
+        memory(context)
+        session(File(root,"uvr.onnx")).use{uvr->
+            var pos=0
+            while(pos<count){
+                check();memory(context)
+                val data=Stage13Dsp.uvrInput(source,pos,check)
+                floatTensor(data,1,4,2048,256).use{input->
+                    uvr.run(mapOf("input" to input)).use{result->
+                        val planes=floats(result,"output",data.size)
+                        Stage13Dsp.appendVocal(planes,vocal,minOf(Stage13Dsp.CORE,count-pos),check)
+                    }
+                }
+                pos+=minOf(Stage13Dsp.CORE,count-pos);progress((pos*100L/count).toInt())
+            }
+        }
+        check(vocal.size()==count){"UVR изменил длительность"}
+        return vocal
+    }
+    suspend fun align(context:Context,uri:Uri,lines:List<String>,allowed:()->Boolean,progress:(String,Int?)->Unit):CtcLyricsAligner.Result?{
+        val coroutine=currentCoroutineContext()
+        fun check(){coroutine.ensureActive();check(allowed()&&ExperimentalLyricsAccess.allowed(context)){"Доступ отозван"}}
+        check();require(lines.size in 1..500);memory(context)
+        val trace=Trace()
+        progress("Проверка пакета UVR + TIFA",0)
+        return Stage13Models(context).withVerified{root->
+            check();trace.phase("MODELS_VERIFIED")
+            val anchors=GigaAmInference.align(context,uri,lines,allowed,{phase,percent->
+                progress(phase,percent?.let{it*25/100})
+            },research=true)
+            if(anchors==null||anchors.onsetsMs.none{it>=0}){
+                AppLog.i("LyricsAlignment","STAGE13_REJECT · reason=NO_ACOUSTIC_ANCHOR")
+                return@withVerified null
+            }
+            trace.phase("GIGAAM_DONE"," · anchors=${anchors.onsetsMs.count{it>=0}} · lines=${lines.size}")
+            progress("Подготовка фонем",25);val encoded=encode(root,lines,::check)
+            trace.phase("G2P_DONE"," · supported=${encoded.count{it!=null}}")
+            progress("Декодирование стерео",26);val mix=LyricsAudioDecoder.decodeNative(context,uri,::check)
+            val duration=mix.durationMs()
+            // The final CTC frame can round beyond the decoder duration. Never use an invalid anchor.
+            for(i in anchors.onsetsMs.indices)if(anchors.onsetsMs[i]>=duration||anchors.endsMs[i]>duration){
+                anchors.onsetsMs[i]=-1;anchors.endsMs[i]=-1
+            }
+            if(anchors.onsetsMs.none{it>=0})return@withVerified null
+            trace.phase("STEREO_READY"," · durationMs=$duration · rate=${mix.rate}")
+            progress("TIFA · исходное аудио",27)
+            val a=refine(context,root,mix,encoded,anchors,duration,"MIX",::check){n->
+                progress("TIFA · исходное аудио",27+n*23/lines.size)
+            }
+            trace.phase("MIX_DONE"," · matched=${a.count()}")
+            progress("UVR · отделение вокала",50)
+            val vocals=separate(context,root,mix,::check){p->progress("UVR · отделение вокала",50+p*25/100)}
+            mix.clear();trace.phase("UVR_DONE"," · samples=${vocals.size()}")
+            progress("TIFA · вокал",75)
+            val b=refine(context,root,vocals,encoded,anchors,duration,"VOCAL",::check){n->
+                progress("TIFA · вокал",75+n*23/lines.size)
+            }
+            vocals.clear();check()
+            trace.phase("DONE"," · mix=${a.count()} · vocal=${b.count()} · total=${lines.size} · confirmed=0")
+            progress("Проверка синхронизации",99)
+            // Frozen vocal comparator; no confidence calibration or tuning on the test phone.
+            // No fallback that silently presents the old GigaAM result as the new chain.
+            if(b.count()==0)null else CtcLyricsAligner.Result(b.start,b.end,anchors.globalCer,BooleanArray(lines.size))
+        }
+    }
+}

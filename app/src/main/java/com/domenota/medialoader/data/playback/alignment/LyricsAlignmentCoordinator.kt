@@ -178,7 +178,7 @@ internal object LyricsAlignmentCoordinator {
                 }
                 progress("Подготовка синхронизации",null)
                 val lines=original.plain.lines().filter{it.isNotBlank()}
-                val aligned=GigaAmInference.align(app,Uri.parse(requireNotNull(access.ref.item.savedUri)),lines,::allowed,::progress)
+                val aligned=Stage13Inference.align(app,Uri.parse(requireNotNull(access.ref.item.savedUri)),lines,::allowed,::progress)
                 checkRunning();check(current())
                 if(aligned==null) {
                     status=TaskStatus.PARTIAL;outcomes=TaskOutcomes(skipped=1)
@@ -203,7 +203,7 @@ internal object LyricsAlignmentCoordinator {
             status=if(cancelled||!ExperimentalLyricsAccess.allowed(app))TaskStatus.CANCELLED else TaskStatus.PAUSED
             outcomes=TaskOutcomes();resultMessage=if(status==TaskStatus.CANCELLED)"Синхронизация отменена" else "Синхронизация прервана"
         }catch(oom:OutOfMemoryError){failure=TaskFailure.DECODE;resultMessage="Недостаточно памяти для синхронизации"}
-        catch(error:AlignmentMemoryUnavailable){failure=TaskFailure.DECODE;resultMessage="Недостаточно свободной памяти для GigaAM"}
+        catch(error:AlignmentMemoryUnavailable){failure=TaskFailure.DECODE;resultMessage="Недостаточно свободной памяти для синхронизации"}
         catch(error:PcmTimeline.Failure){failure=TaskFailure.DECODE;resultMessage=error.message?:"Ошибка временной шкалы аудио"}
         catch(error:Exception){
             val classified=TaskFailureClassifier.from(error)
@@ -211,9 +211,14 @@ internal object LyricsAlignmentCoordinator {
             resultMessage=when {
                 failure==TaskFailure.PERMISSION->"Доступ к композиции отозван"
                 phase=="Декодирование аудио"->"Не удалось декодировать аудио"
+                phase=="Проверка пакета UVR + TIFA"->"Импортируйте проверенный пакет UVR + TIFA в AI-моделях"
                 phase=="Проверка модели"->"Не удалось проверить модель GigaAM"
                 phase=="Подготовка нейросети"->"Не удалось подготовить нейросеть"
                 phase=="Анализ аудио"->"Не удалось проанализировать аудио"
+                phase=="Подготовка фонем"->"Не удалось подготовить фонемы"
+                phase=="Декодирование стерео"->"Не удалось декодировать стерео"
+                phase.startsWith("UVR")->"Не удалось отделить вокал"
+                phase.startsWith("TIFA")->"Не удалось уточнить интервалы TIFA"
                 phase=="Проверка синхронизации"->"Не удалось проверить синхронизацию"
                 phase=="Сохранение синхронизации"->"Не удалось сохранить результат"
                 else->"Не удалось подготовить синхронизацию"
