@@ -74,7 +74,7 @@ internal object LyricsAlignmentCoordinator {
     private fun checkpoint()=AtomicFile(File(app.noBackupFilesDir,"lyrics-alignment-job-v1.json"))
     private fun digest(s:String)=MessageDigest.getInstance("SHA-256").digest(s.toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it.toInt() and 255)}
     fun messageFor(value:State,current:TrackLyrics?):String? = value.message.takeIf {
-        value.completedTextHash==null || (current!=null && current.timed.isNotEmpty() && digest(current.plain)==value.completedTextHash)
+        value.completedTextHash==null || (current!=null && (current.timed.isNotEmpty() || current.timingRows?.any{LyricTiming.hasInterval(it)}==true) && digest(current.plain)==value.completedTextHash)
     }
     private fun report(r:Request)=TaskReporter.create(TaskOwner.LYRICS,TaskKind.LYRICS,r.token.value)
     private fun details(r:Request,recovered:Boolean=false,outcome:TaskOutcomes?=null,failure:TaskFailure?=null)=
@@ -122,7 +122,7 @@ internal object LyricsAlignmentCoordinator {
         activate(r,null)
     }
     @Synchronized fun start(context:Context,access:AudioBookmarkAdmission,version:String,original:TrackLyrics) {
-        check(ExperimentalLyricsAccess.allowed(context)){"Экспериментальный режим выключен"}
+        check(ExperimentalLyricsAccess.allowed(context)){"Синхронизация недоступна"}
         initialize(context)
         check(!mutable.value.running){"Уже выполняется синхронизация другого трека"}
         check(original.timed.isEmpty()&&original.plain.isNotBlank())
@@ -135,7 +135,7 @@ internal object LyricsAlignmentCoordinator {
         save(r);pending=r;activate(r,access)
     }
     private fun activate(r:Request,access:AudioBookmarkAdmission?) {
-        check(ExperimentalLyricsAccess.allowed(app)){"Экспериментальный режим выключен"}
+        check(ExperimentalLyricsAccess.allowed(app)){"Синхронизация недоступна"}
         val reporter=report(r)
         supplied=access;cancelled=false;notificationTaskId=reporter.taskId
         val execution=TaskCorrelation.create().value
@@ -235,11 +235,10 @@ internal object LyricsAlignmentCoordinator {
                             if(aligned.trusted[i])LyricTimingStatus.AI else LyricTimingStatus.DRAFT)
                     }
                     check(store.saveAiIntervals(access,r.version,original,rows,::current)){"Текст изменился или результат не сохранён"}
-                    val confirmed=rows.count{it.confirmed}
-                    status=if(confirmed==rows.size)TaskStatus.COMPLETE else TaskStatus.PARTIAL
+                    val usable=rows.count{LyricTiming.hasInterval(it)}
+                    status=if(usable==rows.size)TaskStatus.COMPLETE else TaskStatus.PARTIAL
                     outcomes=TaskOutcomes(generated=1)
-                    resultMessage=if(confirmed==rows.size)"Текст синхронизирован" else
-                        "Подготовлены фрагменты: ${rows.count{it.startMs!=null}}/${rows.size}. Проверьте интервалы вручную"
+                    resultMessage="Синхронизировано: $usable/${rows.size}" + if(usable<rows.size)". Без интервала: ${rows.size-usable}" else ""
                 }
             }
         }catch(cancel:CancellationException){
@@ -259,7 +258,7 @@ internal object LyricsAlignmentCoordinator {
             resultMessage=when {
                 failure==TaskFailure.PERMISSION->"Доступ к композиции отозван"
                 phase=="Декодирование аудио"->"Не удалось декодировать аудио"
-                phase=="Проверка пакета UVR + TIFA"->"Импортируйте проверенный пакет UVR + TIFA в AI-моделях"
+                phase=="Проверка пакета UVR + TIFA"->"Установите пакет UVR + TIFA в AI-моделях"
                 phase=="Проверка модели"->"Не удалось проверить модель GigaAM"
                 phase=="Подготовка нейросети"->"Не удалось подготовить нейросеть"
                 phase=="Анализ аудио"->"Не удалось проанализировать аудио"
