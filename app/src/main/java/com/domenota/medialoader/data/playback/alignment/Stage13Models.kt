@@ -14,7 +14,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-/** Private opt-in research bundle. Every extracted byte is pinned; no network or arbitrary ZIP paths. */
+/** Verified local lyrics bundle. Every extracted byte is pinned; no arbitrary ZIP paths. */
 internal class Stage13Models(context:Context) {
     private val app=context.applicationContext
     private val root=File(app.filesDir,"ai-models/lyrics-stage13-v1")
@@ -34,7 +34,7 @@ internal class Stage13Models(context:Context) {
             "tifa_mel.f32" to (328000L to "179cf1b0d7f2f0d1b04d63184140f2bcc9f0698b4bacf52883fd539fb9044915")
         )
     }
-    private fun permitted(){check(ExperimentalLyricsAccess.allowed(app)){"Экспериментальный режим выключен"}}
+    private fun permitted(){check(ExperimentalLyricsAccess.allowed(app)){"Синхронизация недоступна"}}
     private fun hex(d:MessageDigest)=d.digest().joinToString(""){"%02x".format(it.toInt() and 255)}
     fun installed()=pins.all{(name,p)->File(root,name).let{it.isFile&&it.length()==p.first}}
     private suspend fun valid():Boolean {
@@ -50,7 +50,7 @@ internal class Stage13Models(context:Context) {
         return true
     }
     suspend fun <T> withVerified(block:suspend(File)->T):T=withContext(Dispatchers.IO){
-        lock.withLock{permitted();check(valid()){"Импортируйте пакет UVR + TIFA в AI-моделях"};permitted();block(root)}
+        lock.withLock{permitted();check(valid()){"Установите пакет UVR + TIFA в AI-моделях"};permitted();block(root)}
     }
     suspend fun verifyInstalled()=withContext(Dispatchers.IO){lock.withLock{permitted();valid()}}
     suspend fun install(uri:Uri,progress:(Int)->Unit)=withContext(Dispatchers.IO){
