@@ -12,7 +12,9 @@ internal class RecentsSnapshotGate(
     private var enabled=false
     private var generation=0L
     private var pending:Long?=null
-    fun refresh(){
+    private var ready=false
+    fun refresh(settled:Boolean=ready){
+        ready=settled
         if(!safe()){
             generation++;pending=null
             if(enabled){setEnabled(false);enabled=false}
@@ -22,13 +24,18 @@ internal class RecentsSnapshotGate(
             generation++;pending=null
             return
         }
+        if(!ready){
+            generation++;pending=null
+            if(enabled){setEnabled(false);enabled=false}
+            return
+        }
         if(enabled||pending!=null)return
         val request=++generation
         pending=request
         if(!afterFrame {
             if(pending==request){
                 pending=null
-                if(generation==request&&safe()&&foreground()){
+                if(generation==request&&safe()&&foreground()&&ready){
                     setEnabled(true);enabled=true
                 }
             }

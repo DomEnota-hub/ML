@@ -16,7 +16,7 @@ import com.domenota.medialoader.data.privatevault.privateDiagnosticSession
 @Composable
 internal fun PrivateDiagnosticsLifecycle(activity:Activity?,owner:LifecycleOwner,
     privateScope:Boolean,access:PrivateAccessManager,
-    navController:androidx.navigation.NavHostController, publicRecentsCandidate:Boolean) {
+    navController:androidx.navigation.NavHostController, publicRecentsCandidate:Boolean, publicRecentsSettled:Boolean) {
     val session=privateDiagnosticSession
     val state by session.state.collectAsState()
     val unlocked by access.state.collectAsState()
@@ -25,7 +25,7 @@ internal fun PrivateDiagnosticsLifecycle(activity:Activity?,owner:LifecycleOwner
     }}
     SideEffect{
         protection?.update(privateScope,unlocked.unlocked,state)
-        protection?.setPublicRecentsCandidate(publicRecentsCandidate)
+        protection?.setPublicRecentsCandidate(publicRecentsCandidate,publicRecentsSettled)
     }
     DisposableEffect(navController,protection){
         val listener=androidx.navigation.NavController.OnDestinationChangedListener { _,_,_->

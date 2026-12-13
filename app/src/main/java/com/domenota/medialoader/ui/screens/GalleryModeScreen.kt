@@ -150,6 +150,10 @@ internal fun GalleryModeScreen(
     }
     var selectedJumpDate by remember { mutableStateOf<LocalDate?>(null) }
     val detailOpen = selectionTitle.isNotEmpty()
+    // Only the actual explicitly scoped hidden album is sensitive, not every
+    // ordinary album simply because another hidden folder exists.
+    if (detailOpen && selection.startsWith("folder:") && selection.removePrefix("folder:") in hiddenFolderIds)
+        ProtectRecentsSurface()
     LaunchedEffect(detailOpen) { onDetailChange(detailOpen) }
     DisposableEffect(Unit) { onDispose { onDetailChange(false) } }
     val tab = tabOverride ?: localTab

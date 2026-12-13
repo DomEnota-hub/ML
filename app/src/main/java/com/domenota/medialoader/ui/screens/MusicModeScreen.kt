@@ -216,6 +216,7 @@ internal fun MusicModeScreen(
         folderPrefs.edit().putStringSet("hidden_tracks", hiddenTrackKeys).apply()
     }
     var folderOpen by rememberSaveable { mutableStateOf<String?>(null) }
+    if (hiddenTracksOpen || (folderOpen?.let { it in excludedFolders } == true)) ProtectRecentsSurface()
     // Session-local ordering only; changing the library access guard discards old identities.
     val localSourceOrders=remember(browseAccess){mutableStateMapOf<String,List<String>>()}
     val sourceOrders=retainedSourceOrders?:localSourceOrders

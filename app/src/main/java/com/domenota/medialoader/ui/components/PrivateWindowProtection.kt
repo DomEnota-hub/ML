@@ -42,6 +42,7 @@ internal class PrivateWindowProtection(private val activity:Activity,
     private val protectedSurfaces=mutableSetOf<Any>()
     private val recents=RecentsSnapshotGate(::recentsSafe,{resumed&&focused},::afterRenderedFrame) { enabled ->
         if(Build.VERSION.SDK_INT>=33)activity.setRecentsScreenshotEnabled(enabled)
+        AppLog.d("Privacy","RECENTS_CAPTURE enabled=$enabled")
     }
     init {
         owners[activity]=this
@@ -49,13 +50,13 @@ internal class PrivateWindowProtection(private val activity:Activity,
     }
     // Route changes revoke synchronously. A later safe composition may enable
     // only after a public frame has actually been submitted to the renderer.
-    fun invalidateRecents(){publicRecentsCandidate=false;recents.refresh()}
-    fun setPublicRecentsCandidate(value:Boolean){publicRecentsCandidate=value;recents.refresh()}
+    fun invalidateRecents(){publicRecentsCandidate=false;recents.refresh(false)}
+    fun setPublicRecentsCandidate(value:Boolean,settled:Boolean=value){publicRecentsCandidate=value;recents.refresh(settled)}
     fun protectRecents(token:Any){protectedSurfaces.add(token);recents.refresh()}
     fun releaseRecents(token:Any){protectedSurfaces.remove(token);recents.refresh()}
     private fun recentsSafe():Boolean = Build.VERSION.SDK_INT>=33&&publicRecentsCandidate&&!privateScope&&dialogs.isEmpty()&&
         protectedSurfaces.isEmpty()&&!inheritedSecure&&!activity.window.isSecure()&&
-        !(liveDiagnostic?.invoke()?:diagnostic).active&&!closed
+        !(liveAuthorized?.invoke()?:unlocked)&&!closed
     private fun afterRenderedFrame(callback:()->Unit):Boolean {
         if(Build.VERSION.SDK_INT<33)return false
         val decor=activity.window.decorView

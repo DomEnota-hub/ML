@@ -894,12 +894,14 @@ fun MediaLoaderApp(
         FAVORITES_ROUTE,MUSIC_SEARCH_ROUTE,"collections","equalizer",AppDestination.Settings.route,"drawer-settings","task-center") ||
         (currentRoute == MEDIA_VIEWER_ROUTE && backStackEntry?.savedStateHandle?.get<Boolean>("private_viewer") == false &&
             backStackEntry?.savedStateHandle?.get<String>("folder_visibility_scope") == null)
+    // Destination safety and transition settlement are independent. Recents itself
+    // may suspend navigation lifecycles; do not revoke an admitted public frame
+    // solely because the visible-entry list temporarily becomes unsettled.
     val recentsCandidate = ordinaryRecentsRoute && !privateRoute && !privateMoveBusy && !privateState.unlocked &&
-        !(visibilityFolders.isNotEmpty() && (galleryDetailOpen || musicDetailOpen)) &&
-        backStackEntry != null && navController.currentBackStackEntry?.id == backStackEntry?.id &&
-        visibleRecentsEntries.size == 1 && visibleRecentsEntries.single().id == backStackEntry?.id
+        backStackEntry != null && navController.currentBackStackEntry?.id == backStackEntry?.id
+    val recentsSettled = visibleRecentsEntries.size == 1 && visibleRecentsEntries.single().id == backStackEntry?.id
     com.domenota.medialoader.ui.components.PrivateDiagnosticsLifecycle(privateActivity,lifecycleOwner,
-        privateRoute,viewModel.privateAccess,navController,recentsCandidate)
+        privateRoute,viewModel.privateAccess,navController,recentsCandidate,recentsSettled)
     LaunchedEffect(currentRoute) {
         if (currentRoute in setOf(PRIVATE_ROUTE,VAULT_ROUTE)) privateNavigation = true
         else if (privateNavigation && currentRoute !in setOf(MEDIA_VIEWER_ROUTE, VIDEO_EDITOR_ROUTE, AUDIO_EDITOR_ROUTE, PHOTO_EDITOR_ROUTE)) {
