@@ -3,6 +3,9 @@ package com.domenota.medialoader.data.playback.alignment
 import android.app.ActivityManager
 import android.content.Context
 import android.net.Uri
+import android.os.Debug
+import android.os.SystemClock
+import com.domenota.medialoader.core.logging.AppLog
 import android.util.Base64
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
@@ -19,17 +22,37 @@ internal class AlignmentMemoryUnavailable : IllegalStateException("Недост�
 
 /** No network, native objects are scoped to a single explicit operation. */
 internal object GigaAmInference {
+    // Phase-boundary samples only; no media identifiers, lyrics, paths or PCM in the journal.
+    // PSS and heap values are process-wide observations, not model-only or peak measurements.
+    private class Probe(private val context:Context) {
+        private val started=SystemClock.elapsedRealtime()
+        private var previous=started
+        fun mark(stage:String,frames:Int?=null,lines:Int?=null) {
+            val now=SystemClock.elapsedRealtime()
+            val runtime=Runtime.getRuntime()
+            val memory=ActivityManager.MemoryInfo().also{context.getSystemService(ActivityManager::class.java).getMemoryInfo(it)}
+            AppLog.i("LyricsAlignment","ALIGNMENT_PROBE · engine=GIGAAM_QA4 · stage=$stage · elapsedMs=${now-started} · phaseMs=${now-previous}"+
+                " · javaHeapKiB=${(runtime.totalMemory()-runtime.freeMemory())/1024} · nativeHeapKiB=${Debug.getNativeHeapAllocatedSize()/1024}"+
+                " · processPssKiB=${Debug.getPss()} · availableMiB=${memory.availMem/(1024*1024)} · lowMemory=${memory.lowMemory}"+
+                (frames?.let{" · frames=$it"}?:"")+(lines?.let{" · lines=$it"}?:""))
+            previous=SystemClock.elapsedRealtime()
+        }
+    }
     suspend fun align(context:Context,uri:Uri,lines:List<String>,allowed:()->Boolean,
         progress:(String,Int?)->Unit):CtcLyricsAligner.Result? {
         val coroutine=currentCoroutineContext()
         fun check(){coroutine.ensureActive();check(allowed()){ "Трек изменился или доступ отозван" }}
         check()
+        val probe=Probe(context)
+        probe.mark("START",lines=lines.size)
         val memory=ActivityManager.MemoryInfo().also{context.getSystemService(ActivityManager::class.java).getMemoryInfo(it)}
         if(memory.lowMemory || memory.availMem<900L*1024*1024)throw AlignmentMemoryUnavailable()
         progress("Проверка модели",null)
         return GigaAmModelStore(context).withModel { model->
-            check();progress("Декодирование аудио",null)
+            check();probe.mark("MODEL_VERIFIED");progress("Декодирование аудио",null)
             val pcm=LyricsAudioDecoder.decode(context,uri,::check)
+            probe.mark("PCM_READY")
+            AppLog.i("LyricsAlignment","ALIGNMENT_AUDIO · samples=${pcm.size} · durationMs=${pcm.size*1000L/16000}")
             val raw=context.assets.open("ai/gigaam_v3_filters.b64").bufferedReader().use{Base64.decode(it.readText(),Base64.DEFAULT)}
             require(raw.size==42496 && MessageDigest.getInstance("SHA-256").digest(raw).joinToString(""){"%02x".format(it.toInt() and 255)}==
                 "83752fd2d47a6e0c50a2c32c27ff50c365da0f786004884cb4247d9e22d571bc"){"Фильтры GigaAM повреждены"}
@@ -43,7 +66,7 @@ internal object GigaAmInference {
                 options.setIntraOpNumThreads(2);options.setInterOpNumThreads(1)
                 options.setCPUArenaAllocator(false);options.setMemoryPatternOptimization(false)
                 environment.createSession(model.path,options).use { session->
-                    progress("Анализ аудио",0)
+                    probe.mark("SESSION_READY");progress("Анализ аудио",0)
                     var start=0
                     while(start<pcm.size) {
                         check();val end=minOf(start+320000,pcm.size)
@@ -69,10 +92,16 @@ internal object GigaAmInference {
                     }
                 }
             }
-            check();progress("Проверка синхронизации",null)
-            CtcLyricsAligner.alignPartial(emissions.toTypedArray(),lines.toTypedArray(),::check){detail->
-                com.domenota.medialoader.core.logging.AppLog.i("LyricsAlignment","ALIGNMENT_QUALITY · $detail")
+            check();probe.mark("EMISSIONS_READY",frames=emissions.size);progress("Проверка синхронизации",null)
+            val result=CtcLyricsAligner.alignPartial(emissions.toTypedArray(),lines.toTypedArray(),::check){detail->
+                AppLog.i("LyricsAlignment","ALIGNMENT_QUALITY · $detail")
             }
+            check()
+            probe.mark("ALIGNMENT_DONE",frames=emissions.size,lines=lines.size)
+            val matched=result?.onsetsMs?.count{it>=0}?:0
+            val trusted=result?.trusted?.count{it}?:0
+            AppLog.i("LyricsAlignment","ALIGNMENT_RESULT · engine=GIGAAM_QA4 · total=${lines.size} · matched=$matched · trusted=$trusted · draft=${matched-trusted} · missing=${lines.size-matched} · cer=${result?.globalCer?.takeIf{it.isFinite()}?:"unknown"}")
+            result
         }
     }
 }
