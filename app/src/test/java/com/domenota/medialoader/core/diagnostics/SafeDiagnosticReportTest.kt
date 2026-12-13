@@ -134,6 +134,10 @@ class SafeDiagnosticReportTest {
                 DiagnosticFinding.notChecked(source, "No network")))
         val text = report(local)
         assertTrue(text.contains("Только локальная диагностика"))
+        assertTrue(text.contains("Охват: выборочная или неполная локальная диагностика"))
+        val complete = report(local.copy(findings = local.findings + DiagnosticFinding.notChecked(auth, "Not checked")))
+        assertTrue(complete.contains("Только локальная диагностика"))
+        assertFalse(complete.contains("Охват: выборочная или неполная локальная диагностика"))
         assertTrue(text.contains("Проверка не выполнялась в последнем завершённом запуске").not() ||
             text.contains("Не проверено"))
         assertFalse(text.contains("HTTP 403"))
