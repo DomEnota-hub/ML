@@ -67,7 +67,7 @@ internal fun LyricsSourceSummary(data:TrackLyrics,experimentalAlignment:Boolean)
 
 @Composable
 internal fun LyricsAlignmentCard(state:LyricsAlignmentCoordinator.State,forTrack:Boolean,notice:String?,message:String?,enabled:Boolean,
-    onStart:()->Unit,onCancel:()->Unit) {
+    onStart:()->Unit,onCancel:()->Unit,onPreview:(()->Unit)?=null,prepared:String?=null) {
     val colors=MaterialTheme.colorScheme
     val active=forTrack && state.running
     val failed=!active && (notice!=null || forTrack && state.terminalStatus==TaskStatus.FAILED)
@@ -100,10 +100,19 @@ internal fun LyricsAlignmentCard(state:LyricsAlignmentCoordinator.State,forTrack
                     }
                 }else if(state.running) {
                     Text("Обрабатывается другая композиция",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
-                }else if(forTrack && message!=null) {
-                    Text(message,style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+                }else if(prepared!=null || forTrack && message!=null) {
+                    Text(prepared?:message.orEmpty(),style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
                 }
-                Button(onClick=onStart,enabled=enabled&&!state.running,modifier=Modifier.fillMaxWidth(),
+                if(onPreview!=null){
+                    Button(onClick=onPreview,enabled=!state.running,modifier=Modifier.fillMaxWidth().testTag("lyrics-open-preview"),
+                        colors=ButtonDefaults.buttonColors(containerColor=musicPlaybackAccent,contentColor=colors.onPrimary)) {
+                        Icon(Icons.Rounded.Lyrics,null,modifier=Modifier.size(18.dp));Spacer(Modifier.width(8.dp))
+                        Text("Просмотреть результат")
+                    }
+                    TextButton(onClick=onStart,enabled=enabled&&!state.running,modifier=Modifier.fillMaxWidth()) {
+                        Text("Синхронизировать заново")
+                    }
+                }else Button(onClick=onStart,enabled=enabled&&!state.running,modifier=Modifier.fillMaxWidth(),
                     colors=ButtonDefaults.buttonColors(containerColor=musicPlaybackAccent,contentColor=colors.onPrimary)) {
                     Icon(Icons.Rounded.GraphicEq,null,modifier=Modifier.size(18.dp));Spacer(Modifier.width(8.dp))
                     Text(if(failed)"Повторить" else "Синхронизировать")
