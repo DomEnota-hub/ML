@@ -21,6 +21,18 @@ class MusicBrowseProjectionTest {
         assertEquals(listOf("id20","id2"),selected.queue);assertEquals(2L,selected.playlistMinutes)
         assertEquals(1,selected.playlistMissing);assertEquals(2,selected.ordinals["id2"])
     }
+    @Test fun playlistSearchFiltersOnlyExistingMembersInTheirDisplayOrder() {
+        val first = row(1).copy(recognizedTitle = "Таблетка", recognizedArtist = "МУККА")
+        val second = row(2).copy(sourceAudioTitle = "Золушка", sourceAudioArtist = "ЛСП")
+        val other = row(3).copy(sourceAudioArtist = "ЛСП")
+        val available = listOf(first, second, other).associateBy { it.id }
+        val ordered = listOf(second.id, first.id)
+        assertSame(ordered, filterPlaylistTrackIds(ordered, available, " "))
+        assertEquals(listOf(second.id), filterPlaylistTrackIds(ordered, available, " лсп "))
+        assertEquals(listOf(first.id), filterPlaylistTrackIds(ordered, available, "таблет"))
+        assertTrue(filterPlaylistTrackIds(ordered, available, "missing").isEmpty())
+        assertEquals(listOf(second.id, first.id), ordered)
+    }
     @Test fun favoriteProjectionUsesBothSourcesAndNeverIncludesPrivateRows(){
         val a=row(1);val b=row(2);val secret=row(3).copy(isPrivate=true)
         val catalog=MusicBrowseCatalog.build(listOf(a),listOf(a,b,secret),emptyMap())

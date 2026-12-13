@@ -160,6 +160,8 @@ internal fun MusicModeScreen(
     val recentStateHolder = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     var listeningPeriod by rememberSaveable { mutableStateOf(ListeningPeriod.MONTH) }
     var search by rememberSaveable { mutableStateOf("") }
+    var playlistSearchOpen by rememberSaveable(selectedId) { mutableStateOf(false) }
+    var playlistSearch by rememberSaveable(selectedId) { mutableStateOf("") }
     var sort by rememberSaveable { mutableStateOf(MusicLibrarySort.TITLE) }
     var sortMenu by remember { mutableStateOf(false) }
     var duplicatesOpen by remember { mutableStateOf(false) }
@@ -536,20 +538,31 @@ internal fun MusicModeScreen(
         searchFocus.clearFocus()
         onCloseSearch?.invoke()
     }
+    fun closePlaylistSearch() {
+        playlistSearchOpen = false
+        playlistSearch = ""
+        searchFocus.clearFocus()
+    }
+    BackHandler(playlist != null && playlistSearchOpen && addingPlaylist == null &&
+        folderOpen == null && !resumeOpen && smartPage == null && !frequentOpen && !recentOpen &&
+        selectedTrackIds.isEmpty() && !hiddenTracksOpen) { closePlaylistSearch() }
     val toAdd = playlists.firstOrNull { it.id == addingPlaylist }
     if (toAdd != null) {
         PlaylistTracksScreen(toAdd, fallbackSource, { fallbackSource = it }, tracks, browse.value.allRows, emptyMap(),
             { addingPlaylist = null }, onPreview ?: onOpen, { onAddTracks(toAdd.id, it) })
         return
     }
-    val browseFilter = browseAccess?.let { MusicBrowseFilter(it,tab,playlist?.id,search,sort,favoritesOnly,currentHidden,currentExcluded) }
+    // The global music query must never leak into a playlist. The local query
+    // filters presentation only, not membership, ordinals or playback order.
+    val browseSearch = if (playlist == null) search else ""
+    val browseFilter = browseAccess?.let { MusicBrowseFilter(it,tab,playlist?.id,browseSearch,sort,favoritesOnly,currentHidden,currentExcluded) }
     val needsRows=tab==0 || playlist!=null
     val browseRows=if(largeBrowse) addressedLibraryProjection(MusicBrowseRows.EMPTY,browseFilter,browse.value,playlist,
         favoriteIds,deviceMusicFolders,publishWhen=needsRows&&browse.usable,serial=true,
         revalidateRetained={ previous -> previous.retainAllowed(sort) { row -> browse.value.available[row.id]?.savedUri == row.savedUri && row.id in browse.value.available } }) {
-        withContext(Dispatchers.Default) { MusicBrowseRows.build(browse.value,playlist,tab,search,sort,favoritesOnly,favoriteIds,currentHidden,currentExcluded,deviceMusicFolders) }
+        withContext(Dispatchers.Default) { MusicBrowseRows.build(browse.value,playlist,tab,browseSearch,sort,favoritesOnly,favoriteIds,currentHidden,currentExcluded,deviceMusicFolders) }
     } else BackgroundLibraryValue(remember(browse.value,playlist,browseFilter,favoriteIds,deviceMusicFolders){
-        if(browseFilter==null||!needsRows)MusicBrowseRows.EMPTY else MusicBrowseRows.build(browse.value,playlist,tab,search,sort,favoritesOnly,favoriteIds,currentHidden,currentExcluded,deviceMusicFolders)
+        if(browseFilter==null||!needsRows)MusicBrowseRows.EMPTY else MusicBrowseRows.build(browse.value,playlist,tab,browseSearch,sort,favoritesOnly,favoriteIds,currentHidden,currentExcluded,deviceMusicFolders)
     },browseFilter!=null)
     val displayed=browseRows.value.displayed
     val sections=browseRows.value.sections
@@ -576,10 +589,11 @@ internal fun MusicModeScreen(
     val playlistPlayIds=remember(playlistOriginalIds,playlistShuffleOrder){
         MusicFolderRules.visibleOrder(playlistOriginalIds,playlistShuffleOrder)
     }
-    val displayedIds=remember(browseRows.value.displayedIds,playlistShuffleOrder,playlist?.id,available){
+    val displayedIds=remember(browseRows.value.displayedIds,playlistShuffleOrder,playlist?.id,available,playlistSearch){
         val ids = if (playlist == null) browseRows.value.displayedIds
             else browseRows.value.displayedIds.filter { it in available }
-        MusicFolderRules.visibleOrder(ids,playlistShuffleOrder)
+        val ordered = MusicFolderRules.visibleOrder(ids,playlistShuffleOrder)
+        if (playlist == null) ordered else filterPlaylistTrackIds(ordered, available, playlistSearch)
     }
     // Missing membership is independent of the shuffled/playable list and search.
     val missingIds = remember(playlist?.trackIds, available, browse.ready, browseRows.ready, playlistAvailabilityReady) {
@@ -803,11 +817,26 @@ internal fun MusicModeScreen(
                     if (playlist == null) header() else Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                         IconButton({ selectedId = null }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Все плейлисты") }
                         Text(playlist.name, Modifier.weight(1f), fontSize = 24.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        IconButton({ if (playlistSearchOpen) closePlaylistSearch() else playlistSearchOpen = true }) {
+                            Icon(if (playlistSearchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
+                                if (playlistSearchOpen) "Закрыть поиск в плейлисте" else "Поиск в плейлисте")
+                        }
                         PlaylistActions(playlist, { renameTarget = playlist }, { deleteTarget = playlist },
                             onInspectUnavailable = if (hasDismissedMissing) ({
                                 inspectDismissed = true
                                 missingExpanded = true
                             }) else null)
+                    }
+                    if (playlist != null && playlistSearchOpen) {
+                        OutlinedTextField(playlistSearch, { playlistSearch = it },
+                            Modifier.fillMaxWidth().padding(horizontal = 17.dp).padding(bottom = 12.dp)
+                                .testTag("playlist-search"), singleLine = true,
+                            placeholder = { Text("Название или исполнитель") },
+                            leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                            trailingIcon = if (playlistSearch.isNotEmpty()) ({
+                                IconButton({ playlistSearch = "" }) { Icon(Icons.Rounded.Close, "Очистить поиск в плейлисте") }
+                            }) else null,
+                            shape = RoundedCornerShape(12.dp))
                     }
                     if (searchVisible != false && playlist == null) OutlinedTextField(search, { search = it },
                         Modifier.fillMaxWidth().padding(horizontal = 17.dp).padding(bottom = 12.dp), singleLine = true,
@@ -984,6 +1013,10 @@ internal fun MusicModeScreen(
                         shape = RoundedCornerShape(15.dp),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface)) {
                         Icon(Icons.Rounded.Add, "Добавить треки"); Spacer(Modifier.width(8.dp)); Text("Добавить треки")
+                    }
+                    if (playlistSearchOpen && playlistSearch.isNotBlank() && browseRows.ready && displayedIds.isEmpty()) {
+                        Text("Ничего не найдено", Modifier.padding(horizontal = 19.dp, vertical = 12.dp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     }
                 }
@@ -1195,6 +1228,12 @@ private fun musicRecentRows(items:List<DownloadEntity>,hidden:Set<String>,exclud
 }.distinctBy{it.id}
 
 private fun availableAudio(item: DownloadEntity) = item.state == DownloadState.COMPLETED && !item.hidden && !item.isPrivate && item.mediaType == MediaType.AUDIO
+internal fun filterPlaylistTrackIds(ids: List<String>, available: Map<String, DownloadEntity>, query: String): List<String> {
+    val search = query.trim()
+    return if (search.isEmpty()) ids else ids.filter { id ->
+        available[id]?.let { matchesMusicSearch(it, search) } == true
+    }
+}
 private fun matchesMusicSearch(track: DownloadEntity, search: String) = listOfNotNull(track.originalName, track.recognizedArtist,
     track.recognizedTitle, track.sourceAudioArtist, track.sourceAudioTitle).any { it.contains(search, true) }
 
