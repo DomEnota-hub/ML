@@ -206,7 +206,7 @@ public final class CtcLyricsAligner {
         String n=normalize(spoken);
         if(n!=null&&!n.isEmpty()){normalized[i]=n;supported.add(spoken);indices.add(i);}
       }
-      if(normalized[i]==null)report.accept("NORMALIZATION_UNSUPPORTED index="+i);
+      if(normalized[i]==null)report.accept("NORMALIZATION_UNSUPPORTED index="+i+" reason="+LyricsPhoneticText.rejection(lines[i]));
     }
     report.accept("NORMALIZATION supported="+supported.size()+" total="+lines.length);
     if(supported.isEmpty())return null;
