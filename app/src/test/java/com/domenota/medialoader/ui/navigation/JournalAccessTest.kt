@@ -71,15 +71,16 @@ class JournalAccessTest{
         val gate=com.domenota.medialoader.data.playback.alignment.ExperimentalLyricsAccess
         prefs.edit().clear().commit()
         try {
-            assertFalse(gate.allowed(prefs))
-            gate.setEnabled(context,true);assertFalse(gate.allowed(prefs))
-            JournalAccess.setAllowed(prefs,true);assertFalse(gate.allowed(prefs))
+            assertTrue(gate.allowed(prefs))
+            assertFalse(JournalAccess.allowed(prefs))
+            JournalAccess.setAllowed(prefs,true)
+            assertTrue(gate.allowed(prefs))
             prefs.edit().putInt(gate.KEY,com.domenota.medialoader.BuildConfig.VERSION_CODE-1).apply()
-            assertFalse(gate.allowed(prefs))
-            gate.setEnabled(context,true);assertTrue(gate.allowed(prefs))
-            JournalAccess.setAllowed(prefs,false);assertFalse(gate.allowed(prefs));assertFalse(prefs.contains(gate.KEY))
-            JournalAccess.setAllowed(prefs,true);assertFalse(gate.allowed(prefs))
-        }finally{gate.setEnabled(context,false);prefs.edit().clear().commit()}
+            assertTrue(gate.allowed(prefs))
+            JournalAccess.setAllowed(prefs,false)
+            assertTrue(gate.allowed(prefs));assertFalse(prefs.contains(gate.KEY))
+            assertFalse(JournalAccess.allowed(prefs))
+        }finally{prefs.edit().clear().commit()}
     }
 
 }
