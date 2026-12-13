@@ -385,7 +385,10 @@ internal object Stage13Inference {
                 for(variant in 1..2){
                     val wantedAlt=BooleanArray(lines.size){i->eligible[i]&&pronunciations[i].size>variant&&
                         a[i]?.strong()!=true}
-                    if(!wantedAlt.any{it})continue
+                    if(!wantedAlt.any{it}){
+                        AppLog.i("LyricsAlignment","STAGE13_ALTERNATIVE : pass=$variant : requested=0 : accepted=0")
+                        continue
+                    }
                     val alt=pronunciations.map{it.getOrNull(variant)}
                     val candidates=refine(context,pass,mix,alt,anchors,duration,"MIX",windows,wantedAlt,::check){}
                     var accepted=0
@@ -401,7 +404,7 @@ internal object Stage13Inference {
                             first.sources.indices.all{first.sources[it]==Stage13Fusion.NONE||trial.sources[it]!=Stage13Fusion.NONE}){first=trial;accepted++}
                         else a[i]=prior
                     }
-                    AppLog.i("LyricsAlignment","STAGE13_ALTERNATIVE : pass=$variant : accepted=$accepted")
+                    AppLog.i("LyricsAlignment","STAGE13_ALTERNATIVE : pass=$variant : requested=${wantedAlt.count{it}} : accepted=$accepted")
                 }
                 // Repair genuine conflicts by acoustic re-inference of the pair on narrower
                 // search proposals. Never save a proposed boundary or sacrifice a covered row.
@@ -417,6 +420,7 @@ internal object Stage13Inference {
                         val wantedPair=BooleanArray(lines.size){proposed[it]!=null}
                         val retryRows=refine(context,pass,mix,encoded,anchors,duration,"MIX",proposed,wantedPair,::check){}
                         val x=retryRows[i];val y=retryRows[j]
+                        AppLog.i("LyricsAlignment","STAGE13_CONFLICT_PAIR : missing=$i : neighbour=$j : acoustic=${x!=null&&y!=null}")
                         if(x==null||y==null||!Stage13GapSearch.admissible(x,phoneCounts[i])||
                             !Stage13GapSearch.admissible(y,phoneCounts[j]))continue
                         val oldX=a[i];val oldY=a[j]
