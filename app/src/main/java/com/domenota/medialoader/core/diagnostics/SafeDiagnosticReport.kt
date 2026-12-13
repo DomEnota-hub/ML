@@ -41,7 +41,7 @@ object SafeDiagnosticReport {
         val summary = DiagnosticAssessment.application(
             activeSpecs, visibleFindings, input.generatedAtMillis)
         val mode = when (input.lastCompletedRun?.mode) {
-            DiagnosticMode.LOCAL -> if(input.lastCompletedRun?.findings?.size==activeSpecs.size)"Только локальная диагностика" else "Выборочная локальная диагностика"
+            DiagnosticMode.LOCAL -> "Только локальная диагностика"
             DiagnosticMode.WITH_NETWORK -> "Локальная и анонимная сетевая диагностика"
             DiagnosticMode.FULL -> "Полная функциональная диагностика"
             null -> if (input.latestRunReadable) "Проверка ещё не выполнялась"
@@ -54,6 +54,9 @@ object SafeDiagnosticReport {
         result.appendLine("- Приложение: MediaLoader $safeVersion (${input.versionCode.coerceAtLeast(0)})")
         result.appendLine("- Android SDK: ${input.androidSdk.takeIf { it in 1..200 } ?: 0}")
         result.appendLine("- Режим последней проверки: $mode")
+        if (input.lastCompletedRun?.mode == DiagnosticMode.LOCAL && activeSpecs.any { it.code !in byCode }) {
+            result.appendLine("- Охват: выборочная или неполная локальная диагностика")
+        }
         result.appendLine("- Последняя завершённая проверка: " +
             (input.lastCompletedRun?.finishedAtMillis?.let(::whenUtc)
                 ?: if (input.latestRunReadable) "нет" else "данные недоступны"))
