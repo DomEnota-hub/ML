@@ -126,6 +126,7 @@ fun DiagnosticsScreen(
     var askNetwork by remember { mutableStateOf(false) }
     var askFull by remember { mutableStateOf(false) }
     var showFullSettings by remember { mutableStateOf(false) }
+    if(showFullSettings)com.domenota.medialoader.ui.components.ProtectRecentsSurface()
     var askClearFaults by remember { mutableStateOf(false) }
     var controlLinks by remember(controls) { mutableStateOf(controls.links) }
     var controlArtist by remember(controls) { mutableStateOf(controls.artist) }
@@ -292,7 +293,7 @@ fun DiagnosticsScreen(
                             StatusIcon(status)
                             Spacer(Modifier.size(10.dp))
                             Column {
-                                Text(if (running) "Выполняется проверка"
+                                Text(if (running) activeComponent?.let{FaultExplanations.componentTitle(it)}?:"Выполняется проверка"
                                     else DiagnosticLabels.overall(status),
                                     style = MaterialTheme.typography.titleMedium)
                                 Text(
@@ -329,14 +330,14 @@ fun DiagnosticsScreen(
                                 Text("Остановить проверку")
                             }
                         } else {
-                            Button(onClick = { askNetwork = true },
+                            Button(onClick = { start(DiagnosticMode.LOCAL,false) },
                                 modifier = Modifier.fillMaxWidth()) {
                                 Icon(Icons.Rounded.Refresh, contentDescription = null)
                                 Spacer(Modifier.size(8.dp))
                                 Text("Быстрая проверка")
                             }
                             OutlinedButton(
-                                onClick = { start(DiagnosticMode.LOCAL, false) },
+                                onClick = { askNetwork = true },
                                 modifier = Modifier.fillMaxWidth(),
                             ) { Text("Проверка с сетью") }
                             OutlinedButton(onClick = { showFullSettings = !showFullSettings },
@@ -373,7 +374,7 @@ fun DiagnosticsScreen(
                     }
                 }
             }
-            items(groups) { component ->
+            items(groups, key={it.name}) { component ->
                 val own = visibleSpecs.filter { it.component == component }
                 if (own.isNotEmpty()) {
                     val state = DiagnosticAssessment.component(component, visibleSpecs, findings, now,
