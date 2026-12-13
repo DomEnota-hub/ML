@@ -693,7 +693,7 @@ internal fun TrackLyricsSheet(
                                 Column {
                                     Text(signature.title+": "+signature.artist,color=MaterialTheme.colorScheme.onSurface)
                                     Text(if(version.timed.isEmpty())"Обычный текст" else "С синхронизацией",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text(signature.album.orEmpty()+": "(signature.durationMs/1000)+" с",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(signature.album.orEmpty()+": "+(signature.durationMs/1000)+" с",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                         }
