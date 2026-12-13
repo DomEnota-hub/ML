@@ -10,6 +10,15 @@ internal data class LyricTimingRow(val text:String,val startMs:Long?=null,val en
 
 /** The row index identifies an occurrence, even when the words repeat. */
 internal object LyricTiming {
+    fun hasInterval(row:LyricTimingRow):Boolean =
+        row.startMs!=null && (row.status==LyricTimingStatus.SOURCE ||
+            row.endMs!=null && row.endMs>row.startMs)
+    fun missingIndices(rows:List<LyricTimingRow>):List<Int> =
+        rows.indices.filter{!hasInterval(rows[it])}
+    fun repairPosition(rows:List<LyricTimingRow>,index:Int):Long =
+        rows.getOrNull(index)?.startMs ?: rows.take(index.coerceAtLeast(0))
+            .lastOrNull{hasInterval(it)}?.let{it.endMs?:it.startMs} ?: 0L
+
     fun seed(base:TrackLyrics):List<LyricTimingRow> = base.timingRows ?: if(base.timed.isNotEmpty())
         base.timed.filter{it.text.isNotBlank()}.map{LyricTimingRow(it.text,it.atMs,it.endMs,status=LyricTimingStatus.SOURCE)}
         else base.plain.lines().filter{it.isNotBlank()}.map{LyricTimingRow(it)}
