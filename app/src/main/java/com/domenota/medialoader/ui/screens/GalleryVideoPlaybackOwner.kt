@@ -55,6 +55,9 @@ internal class GalleryVideoPlaybackOwner(
     val duration = VideoDurationContinuity()
     var active = true
         private set
+    var firstFrameRendered by mutableStateOf(false)
+        private set
+    fun markFirstFrame() { firstFrameRendered = true }
     fun savePosition() {
         if (!active) return
         val durationMs = duration.accept(player.duration)
@@ -107,6 +110,7 @@ internal fun rememberGalleryVideoPlaybackOwner(identity: GalleryViewerState.Sele
             created.player.playWhenReady, created.player.playbackState == Player.STATE_READY || created.player.playbackState == Player.STATE_BUFFERING,
             created.player.playerError != null))
         val listener = object : Player.Listener {
+            override fun onRenderedFirstFrame() { created.markFirstFrame() }
             override fun onEvents(player: Player, events: Player.Events) { created.duration.accept(player.duration); publish() }
             override fun onPlaybackStateChanged(state: Int) {
                 val duration = created.duration.accept(created.player.duration)

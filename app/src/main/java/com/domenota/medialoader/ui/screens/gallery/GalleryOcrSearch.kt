@@ -237,8 +237,8 @@ internal fun rememberGalleryOcr(
         suspend fun awaitResources(): Boolean {
             while (active()) {
                 currentCoroutineContext().ensureActive()
-                if(liveInventoryBusy) {
-                    publish(GalleryOcrPhase.WAITING_CATALOG)
+                if(liveInventoryBusy||liveScrolling||liveViewer) {
+                    publish(if(liveInventoryBusy)GalleryOcrPhase.WAITING_CATALOG else GalleryOcrPhase.WAITING_RESOURCE)
                     delay(250L)
                     continue
                 }
@@ -261,8 +261,8 @@ internal fun rememberGalleryOcr(
             if (!controller.enabled && !store.exists()) { publish(GalleryOcrPhase.PAUSED); return@LaunchedEffect }
             // Do not start a full database reconciliation while the foreground
             // gallery is still preparing its catalog; keep the durable checkpoints.
-            while(controller.enabled&&liveInventoryBusy&&active()) {
-                publish(GalleryOcrPhase.WAITING_CATALOG)
+            while(controller.enabled&&(liveInventoryBusy||liveScrolling||liveViewer)&&active()) {
+                publish(if(liveInventoryBusy)GalleryOcrPhase.WAITING_CATALOG else GalleryOcrPhase.WAITING_RESOURCE)
                 delay(250L)
             }
             if(!active())return@LaunchedEffect

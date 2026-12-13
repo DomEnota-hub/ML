@@ -89,6 +89,9 @@ internal class GalleryStartupCatalog(context:Context) {
                         // positions are written, and disappeared IDs are removed.
                         val incoming=rows.withIndex().associateBy{it.value.id}
                         val unchanged=HashSet<String>()
+                        val identical=HashSet<String>()
+                        var uniformShift:Int?=null
+                        var mixedShifts=false
                         val removed=ArrayList<String>()
                         db.rawQuery("SELECT pos,id,uri,name,kind,bytes,created,folder,bucket,favorite,version,physical FROM media WHERE source=?",arrayOf(name)).use { cursor ->
                             while(cursor.moveToNext()){
@@ -96,10 +99,26 @@ internal class GalleryStartupCatalog(context:Context) {
                                 val old=requireNotNull(cursor.media(1))
                                 val next=incoming[old.id]
                                 if(next==null)removed.add(old.id)
-                                else if(next.index==cursor.getInt(0)&&next.value==old)unchanged.add(old.id)
+                                else if(next.value==old) {
+                                    val shift=next.index-cursor.getInt(0)
+                                    identical.add(old.id)
+                                    if(shift==0)unchanged.add(old.id)
+                                    if(uniformShift==null)uniformShift=shift
+                                    else if(uniformShift!=shift)mixedShifts=true
+                                }
                             }
                         }
                         removed.forEach{db.delete("media","source=? AND id=?",arrayOf(name,it))}
+                        // An insertion at the head shifts every unchanged row by
+                        // the same offset. Update the index positions once, not
+                        // the metadata and pixel identity of thousands of rows.
+                        val shift=uniformShift
+                        if(!mixedShifts&&shift!=null&&shift!=0&&identical.isNotEmpty()){
+                            db.execSQL("UPDATE media SET pos=pos+? WHERE source=?",arrayOf(shift,name))
+                            unchanged.addAll(identical)
+                        }
+                        com.domenota.medialoader.core.logging.AppLog.verboseSampled("Library","gallery-startup-sql-delta",
+                            "Gallery startup SQL delta · reused=${unchanged.size} · removed=${removed.size} · writes=${rows.size-unchanged.size} · uniformShift=${if(mixedShifts)null else shift}")
                         for((pos,row) in rows.withIndex()) {
                             if(row.id in unchanged)continue
                             currentCoroutineContext().ensureActive()

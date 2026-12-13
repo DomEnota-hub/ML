@@ -239,9 +239,18 @@ internal fun GalleryMediaViewer(
                 .map(GalleryViewerState.Selection::of)
         }
     }
-    LaunchedEffect(neighborPosters, posterCache) {
-        if (neighborPosters.isNotEmpty()) kotlinx.coroutines.delay(250L)
-        for (neighbor in neighborPosters) prefetchVideoViewerPoster(context, neighbor.id, Uri.parse(requireNotNull(neighbor.uri)), posterCache)
+    val playerFrameReady = playbackEngine?.firstFrameRendered == true
+    LaunchedEffect(neighborPosters, posterCache, playbackEngine, playerFrameReady) {
+        // Decoder startup and seek get priority. Speculative posters are only
+        // useful while paused, after the selected video has already painted.
+        val engine=playbackEngine ?: return@LaunchedEffect
+        if(!playerFrameReady||neighborPosters.isEmpty())return@LaunchedEffect
+        kotlinx.coroutines.delay(900L)
+        for (neighbor in neighborPosters) {
+            if(!engine.active||engine.player.playWhenReady||
+                engine.player.playbackState!=androidx.media3.common.Player.STATE_READY)break
+            prefetchVideoViewerPoster(context, neighbor.id, Uri.parse(requireNotNull(neighbor.uri)), posterCache)
+        }
     }
     val view = LocalView.current
     val activity = remember(context) { context.findActivity() }
@@ -354,7 +363,8 @@ internal fun GalleryMediaViewer(
                 // The selected video owns its poster and surface outside the lazy pager.
                 val poster = if (row.mediaType == MediaType.VIDEO && !(isSelected && playbackEngine != null)) rememberVideoViewerPoster(row.id, uri,
                     observeResume = !isSelected, cache = posterCache, asyncResume = true,
-                    positionOverride = playbackEngine?.takeIf { it.identity == identity }?.initialPosition) else null
+                    positionOverride = playbackEngine?.takeIf { it.identity == identity }?.initialPosition,
+                    allowDecode = isSelected && engineIdentity == null) else null
                 if (row.mediaType == MediaType.PHOTO) key(identity) {
                     ZoomablePhoto(row, uri, page + 1, queue.size,
                         onZoomedChanged = { if (selection == identity) zoomed = it }, modifier = Modifier.fillMaxSize(),
@@ -375,7 +385,8 @@ internal fun GalleryMediaViewer(
             val selectedIndex = queue.indexOfFirst(identity::matches)
             StableGalleryVideoSlot(identity, activeVideo) {
                 val poster = rememberVideoViewerPoster(row.id, uri, observeResume = false,
-                    cache = posterCache, asyncResume = true, positionOverride = activeVideo.initialPosition)
+                    cache = posterCache, asyncResume = true, positionOverride = activeVideo.initialPosition,
+                    allowDecode = !activeVideo.firstFrameRendered)
                 val previousVideo = if(queuePending) null else VideoPlayerUiPolicy.adjacentVideoIndex(videoTypes, selectedIndex, -1)
                 val nextVideo = if(queuePending) null else VideoPlayerUiPolicy.adjacentVideoIndex(videoTypes, selectedIndex, 1)
                 val fromSkipButton = episodeNavigation?.first == identity

@@ -85,7 +85,8 @@ internal suspend fun prefetchVideoViewerPoster(context: Context, itemId: String,
 
 @Composable
 internal fun rememberVideoViewerPoster(itemId: String, uri: Uri, observeResume: Boolean = true,
-    cache: VideoViewerPosterCache? = null, asyncResume: Boolean = false, positionOverride: Long? = null): VideoViewerPosterState {
+    cache: VideoViewerPosterCache? = null, asyncResume: Boolean = false, positionOverride: Long? = null,
+    allowDecode: Boolean = true): VideoViewerPosterState {
     val context = LocalContext.current
     val prefs = remember(context) { context.getSharedPreferences("video_playback_positions", Context.MODE_PRIVATE) }
     val ownCache = if (cache != null) cache else {
@@ -112,8 +113,11 @@ internal fun rememberVideoViewerPoster(itemId: String, uri: Uri, observeResume: 
     }
     val request = remember(uri, positionMs) { positionMs?.let { VideoTrimBoundaryPreview.Request(uri.toString(), it) } }
     var bitmap by remember(request, ownCache) { mutableStateOf(request?.let(ownCache::get)) }
-    LaunchedEffect(context, request, ownCache) {
-        if (request != null && bitmap == null) bitmap = loadViewerPoster(context, ownCache, request)
+    LaunchedEffect(context, request, ownCache, allowDecode) {
+        if(request!=null&&bitmap==null){
+            bitmap=ownCache.get(request)
+            if(bitmap==null&&allowDecode)bitmap=loadViewerPoster(context,ownCache,request)
+        }
     }
     return VideoViewerPosterState(positionMs ?: 0L, bitmap)
 }

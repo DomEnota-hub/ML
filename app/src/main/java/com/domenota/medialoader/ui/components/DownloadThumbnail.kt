@@ -202,6 +202,9 @@ fun DownloadThumbnail(
             quickFinished=true
         }
     }
+    val firstDraw = remember(savedUri,kind,revision,galleryVersion,galleryEpoch) {
+        android.os.SystemClock.elapsedRealtime() to java.util.concurrent.atomic.AtomicBoolean(false)
+    }
     var localReady by remember(savedUri, kind, revision, sourceFirst, previewUrl, requestedSide, galleryVersion, galleryEpoch) { mutableStateOf(savedUri == null) }
 
     LaunchedEffect(savedUri, kind, revision, sourceFirst, previewUrl, requestedSide, gallerySquare, galleryVersion, galleryPriority, galleryEpoch, quickFinished) {
@@ -217,7 +220,10 @@ fun DownloadThumbnail(
             if (detailed != null) { if(current())local = detailed }
             else {
                 // Yield the detailed decoder to cheap visible previews first.
-                kotlinx.coroutines.delay(180L)
+                if(quickBitmap!=null||local!=null) {
+                    androidx.compose.runtime.withFrameNanos { }
+                    kotlinx.coroutines.delay(90L)
+                }
                 val refined = if (gallerySquare) prepareFrameThumbnail(context, savedUri, kind, requestedSide, galleryVersion, true)
                     else prepareDownloadThumbnail(context, savedUri, kind, previewUrl, requestedSide, galleryVersion,
                         publishFallback = { if (local == null && quickBitmap == null && current()) local = it })
@@ -276,6 +282,9 @@ fun DownloadThumbnail(
                     if(!current())return@drawWithContent
                     drawContent()
                     if (galleryVersion != null) {
+                        if (firstDraw.second.compareAndSet(false,true))
+                            AppLog.verboseSampled("Thumbnail","gallery-cell-first-draw",
+                                "Gallery cell first draw · tier=${if(detail)"DETAIL" else "QUICK"} · ms=${android.os.SystemClock.elapsedRealtime()-firstDraw.first}")
                         val trace=com.domenota.medialoader.core.logging.GalleryStartupTrace
                         trace.report(com.domenota.medialoader.core.logging.GalleryStartupTrace.Stage.THUMBNAIL_DRAW, once = true)
                         trace.report(if(detail)com.domenota.medialoader.core.logging.GalleryStartupTrace.Stage.DETAIL_DRAW

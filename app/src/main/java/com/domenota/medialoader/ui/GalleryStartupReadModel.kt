@@ -328,6 +328,10 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
     // Keep an admitted preview through the catalogue -> prepared-grid handoff.
     // The screen stops displaying it as soon as the canonical grid can draw.
     var lastCommitted by remember(cache,source,basis){mutableStateOf<Pair<GalleryStartupProof,GalleryBrowseInventory>?>(null)}
+    // Warming is optional. Do not re-verify/decode the same 48 successful
+    // frames on every ordinary insertion. A privacy epoch clears this set.
+    val warmEpoch=com.domenota.medialoader.data.library.GalleryThumbnailDiskFence.generation("gallery-v1:warm")
+    val warmed=remember(cache,source,epoch,generation,warmEpoch){linkedSetOf<String>()}
     // A provider revision retries a missed early read, but does not discard an
     // admitted frame or repeat the snapshot query on a routine refresh.
     LaunchedEffect(basis,source,foreground,complete,allowRead) {
@@ -387,7 +391,7 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
         }
         // Restore the 267 first-paint quiet period. Don't start speculative
         // maintenance while the viewer or another mode is active.
-        delay(400L)
+        delay(900L)
         val expectedRevision=pictures.revision
         fun valid()=latestBasis==expected&&latestSource==source&&latestInventory===inventory&&latestComplete&&
             latestAppComplete&&latestForeground&&!latestScanning&&latestRevision==expectedRevision&&
@@ -423,9 +427,14 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
                     for(row in batch) {
                         if(!valid())break
                         val version=row.version?:continue
+                        if(version in warmed){ready++;continue}
                         if(!model.galleryStartupVerifyPublicMedia(expected,row)||!valid())continue
                         attempted++
-                        if(prepareGalleryQuickThumbnail(context,row.uri,row.row().toUi().kind,version)!=null)ready++
+                        if(prepareGalleryQuickThumbnail(context,row.uri,row.row().toUi().kind,version)!=null&&valid()){
+                            ready++
+                            warmed.add(version)
+                            while(warmed.size>192)warmed.remove(warmed.first())
+                        }
                     }
                     delay(100L)
                 }
