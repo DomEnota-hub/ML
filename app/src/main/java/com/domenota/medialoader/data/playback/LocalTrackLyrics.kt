@@ -81,7 +81,12 @@ internal class LocalTrackLyrics(private val context:Context) {
                 }
                 val lyrics=read(access,allowed)
                 if(!admitted(access,allowed)||key(uri)!=version||!readable(uri))return@withPermit null
-                val value=when{lyrics==null->LyricsPresence.NONE;lyrics.timed.isNotEmpty()||readManualTiming(access,lyrics,allowed)?.any{it.confirmed}==true->LyricsPresence.TIMED;else->LyricsPresence.PLAIN}
+                val value=if(lyrics==null)LyricsPresence.NONE else {
+                    val manual=readManualTiming(access,lyrics,allowed)
+                    val aligned=if(lyrics.timed.isEmpty())readWithExperimentalAlignment(access,allowed) else null
+                    val effective=LyricTiming.playback(lyrics,manual,aligned,86400000,true)
+                    if(effective.hasTiming)LyricsPresence.TIMED else LyricsPresence.PLAIN
+                }
                 synchronized(presenceLock) {
                     if(revision==presenceRevision.value)presenceCache[address]=value
                 }
@@ -253,7 +258,7 @@ internal class LocalTrackLyrics(private val context:Context) {
             !LyricTiming.valid(rows,86400000)||rows.none{it.startMs!=null}||
             rows.any{it.status !in setOf(LyricTimingStatus.UNSET,LyricTimingStatus.AI,LyricTimingStatus.DRAFT)})return false
         if(!admitted(access,allowed)||versionKey(access,allowed)!=version)return false
-        return synchronized(DuplicatePrivacyGuard.lock){
+        val saved=synchronized(DuplicatePrivacyGuard.lock){
             if(!admitted(access,allowed)||versionKey(access,allowed)!=version||read(access,allowed)!=base)return@synchronized false
             val previous=readRecord(file(version))
             if(previous==null && (file(version).exists()||File(file(version).path+".bak").exists()))return@synchronized false
@@ -272,6 +277,8 @@ internal class LocalTrackLyrics(private val context:Context) {
             catch(t:Throwable){atomic.failWrite(out);throw t}
             true
         }
+        if(saved)invalidatePresence(version)
+        return saved
     }
     private fun readAlignment(version:String,access:AudioBookmarkAdmission,base:TrackLyrics):TrackLyrics?=runCatching {
         readAiRows(version,access,base)?.let{return@runCatching LyricTiming.display(base,it)}
