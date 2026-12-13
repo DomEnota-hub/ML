@@ -30,7 +30,6 @@ public final class LyricsPhoneticText {
     private static String token(String t){
         if(t.equals("2д")||t.equals("2d"))return "два дэ";
         if(t.equals("3д")||t.equals("3d"))return "три дэ";
-        if(t.matches("[а-яё]+[0-9]{1,4}"))return null;
         if(t.matches("[0-9]{1,4}")){
             if(t.length()>1&&t.charAt(0)=='0'){
                 StringBuilder b=new StringBuilder();
@@ -41,11 +40,23 @@ public final class LyricsPhoneticText {
         }
         // Keep Cyrillic slang exactly as entered. Explicit accents are presentation, not phonemes.
         String clean=t.replace("\u0301","").replace("\u0300","");
-        return clean.matches("[а-яё]+")?clean:null;
+        if(clean.matches("[а-яё]+"))return clean;
+        // Correct only accidental visually identical Latin glyphs inside Cyrillic words.
+        // A wholly Latin word or any other foreign letter remains unsupported.
+        if(!Pattern.compile("[а-яё]").matcher(clean).find())return null;
+        String latin="aceopxykmbht",cyr="асеорхукмвнт";
+        StringBuilder mixed=new StringBuilder();
+        for(int i=0;i<clean.length();i++){
+            char ch=clean.charAt(i);int k=latin.indexOf(ch);
+            mixed.append(k<0?ch:cyr.charAt(k));
+        }
+        String fixed=mixed.toString();
+        return fixed.matches("[а-яё]+")?fixed:null;
     }
     public static String normalize(String line){
         if(line==null||line.length()>4096)return null;
         String text=Normalizer.normalize(line,Normalizer.Form.NFKC).toLowerCase(Locale.ROOT).replace("\u200b","").replace("\u00ad","").replace("\ufeff","");
+        text=text.replaceAll("(?<![\\p{L}\\p{N}])([23])\\s*[-–—]?\\s*[dд](?![\\p{L}\\p{N}])","$1д");
         // Reject decimals, ratios and complex numeric spellings rather than changing their meaning.
         if(Pattern.compile("[0-9][.,:/-][0-9]").matcher(text).find())return null;
         Matcher m=TOKENS.matcher(text);
