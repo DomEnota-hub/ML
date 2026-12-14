@@ -89,6 +89,7 @@ internal object LyricsPanelAnchors {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun LyricsExpandablePanel(onDismissRequest:()->Unit,onBackRequest:()->Unit,fullScreen:Boolean=false,content:@Composable ()->Unit) {
     val hostView=LocalView.current
@@ -109,7 +110,7 @@ internal fun LyricsExpandablePanel(onDismissRequest:()->Unit,onBackRequest:()->U
             // OEM navigation-bar inset dispatch. Read again before drawing, not
             // just once per configuration. Do not replace any framework listener.
             fun readNativeInsets():androidx.core.graphics.Insets {
-                val types=WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+                val types=WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.tappableElement()
                 val host=ViewCompat.getRootWindowInsets(hostView)?.getInsetsIgnoringVisibility(types)
                 val dialog=ViewCompat.getRootWindowInsets(dialogView)?.getInsetsIgnoringVisibility(types)
                 val metrics=if(Build.VERSION.SDK_INT>=30) {
@@ -148,7 +149,8 @@ internal fun LyricsExpandablePanel(onDismissRequest:()->Unit,onBackRequest:()->U
             }
             val nativeInsets=WindowInsets(left=nativeGeometry.left,top=nativeGeometry.top,
                 right=nativeGeometry.right,bottom=nativeGeometry.bottom)
-            val safeInsets=WindowInsets.safeDrawing.union(nativeInsets)
+            val safeInsets=WindowInsets.safeDrawing.union(WindowInsets.navigationBarsIgnoringVisibility)
+                .union(WindowInsets.tappableElement).union(nativeInsets)
             BoxWithConstraints(Modifier.fillMaxSize().padding(safeInsets.asPaddingValues())){
                 val density=LocalDensity.current
                 val full=with(density){maxHeight.toPx()}.coerceAtLeast(1f)
