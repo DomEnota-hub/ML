@@ -12117,5 +12117,13 @@
   "com.domenota.medialoader.data.playback.alignment.Stage13FusionTest#vocalBudgetPreservesMandatoryGapsAndOnlyAdmitsWholeWindows": {
     "skipped": false,
     "failed": false
+  },
+  "com.domenota.medialoader.data.playback.alignment.Stage13FusionTest#precisionRefinementPrioritizesDisagreementEvenAtFullCoverage": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.data.playback.alignment.Stage13FusionTest#preciseFusionPrefersCorroboratedBoundaryWithoutChangingCoverage": {
+    "skipped": false,
+    "failed": false
   }
 }
