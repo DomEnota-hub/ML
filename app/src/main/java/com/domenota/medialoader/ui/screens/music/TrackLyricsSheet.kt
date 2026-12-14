@@ -1,7 +1,6 @@
 package com.domenota.medialoader.ui.screens.music
 
 import androidx.compose.animation.core.animate
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.animation.core.tween
@@ -63,6 +62,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withContext
@@ -494,7 +494,36 @@ internal fun TrackLyricsSheet(
     val settingsListState=rememberLazyListState()
     LaunchedEffect(settingsOpen,manualOpen){if(settingsOpen && manualOpen)settingsListState.scrollToItem(0)}
     val previewDrafts=playback?.includeDrafts==true
-    val active=data?.active(positionMs,correction,includeDrafts=previewDrafts) ?: -1
+    // The full player samples its progress every 400 ms. Lyrics need a finer clock,
+    // but only the selected row must invalidate Compose when that clock advances.
+    var active by remember(key,data,correction,previewDrafts){
+        mutableIntStateOf(data?.active(positionMs,correction,includeDrafts=previewDrafts) ?: -1)
+    }
+    LaunchedEffect(player,key,data,correction,previewDrafts,ready,settingsOpen,timingOpen,editing,addingText){
+        val displayed=data
+        if(!ready||displayed==null){active=-1;return@LaunchedEffect}
+        if(settingsOpen||timingOpen||editing||addingText)return@LaunchedEffect
+        fun updateActive(){
+            active=if(alive.get()&&key===latestKey&&currentMedia()!=null)
+                displayed.active(player.currentPosition.coerceAtLeast(0L),correction,includeDrafts=previewDrafts)
+            else -1
+        }
+        val listener=object:Player.Listener{
+            override fun onEvents(player:Player,events:Player.Events){
+                if(events.contains(Player.EVENT_POSITION_DISCONTINUITY)||
+                    events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)||
+                    events.contains(Player.EVENT_IS_PLAYING_CHANGED)||
+                    events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED))updateActive()
+            }
+        }
+        player.addListener(listener)
+        try{
+            while(alive.get()&&key===latestKey){
+                updateActive()
+                delay(if(player.isPlaying)50L else 200L)
+            }
+        }finally{player.removeListener(listener)}
+    }
     var browsing by remember(key){mutableStateOf(false)}
     LaunchedEffect(listState,key){
         listState.interactionSource.interactions.collect{event->
@@ -759,8 +788,7 @@ internal fun TrackLyricsSheet(
                         LazyColumn(state=listState,modifier=Modifier.fillMaxWidth().weight(1f).clipToBounds().testTag("lyrics-timed-list"),
                             contentPadding=PaddingValues(top=4.dp,bottom=24.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
                             itemsIndexed(data.timingRows?.map{it.text}?:data.timed.map{it.text}){index,line->
-                                val tint by animateColorAsState(if(index==active)musicPlaybackAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    animationSpec=tween(160),label="lyricsHighlight")
+                                val tint=if(index==active)musicPlaybackAccent else MaterialTheme.colorScheme.onSurfaceVariant
                                 Text(line,
                                     modifier=Modifier.fillMaxWidth().clickable(enabled=seekAvailable && data.seek(index,correction,durationMs,includeDrafts=previewDrafts)!=null){seek(index)}.padding(vertical=9.dp),
                                     style=MaterialTheme.typography.titleMedium,
