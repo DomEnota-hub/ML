@@ -437,11 +437,11 @@ internal object Stage13Inference {
                 a to first
                 }
                 trace.phase("MIX_DONE"," · candidates=${a.count{it!=null}} · matched=${first.matched()} · mix=${first.count(Stage13Fusion.MIX)} · giga=${first.count(Stage13Fusion.GIGA)} · adjusted=${first.adjusted}")
-                val requested=if(independent)BooleanArray(lines.size) else Stage13Fusion.prioritizeVocal(base,a,first,eligible)
+                val requested=if(independent)BooleanArray(lines.size) else Stage13Fusion.precisionVocal(base,a,first,eligible)
                 val samples=Stage13Dsp.Resample(mix,44100).size()
                 val vocalWindows=Stage13Fusion.vocalWindows(windows,requested,base,a,first)
                 val originalCores=Stage13Fusion.vocalCores(vocalWindows,requested,samples)
-                val wanted=Stage13Fusion.budgetVocal(vocalWindows,requested,a,first,samples)
+                val wanted=Stage13Fusion.precisionBudgetVocal(vocalWindows,requested,base,a,first,samples)
                 val cores=Stage13Fusion.vocalCores(vocalWindows,wanted,samples)
                 AppLog.i("LyricsAlignment","STAGE13_UVR_PLAN · rows=${wanted.count{it}} · requestedRows=${requested.count{it}} · cores=${cores.count{it}} · requestedCores=${originalCores.count{it}} · totalCores=${cores.size} · narrowed=${windows.indices.count{windows[it]!==vocalWindows[it]}}")
                 var b=empty
@@ -464,7 +464,34 @@ internal object Stage13Inference {
                     }
                 }else trace.phase("UVR_SKIPPED"," · reason=MIX_SUFFICIENT")
                 check()
-                val merged=Stage13Fusion.fuse(base,a,b,duration,::check)
+                val precise=Stage13Fusion.fusePrecise(base,a,b,duration,::check)
+                // Never lose a row already admitted by the initial ordered path.
+                val merged=if(first.sources.indices.all{first.sources[it]==Stage13Fusion.NONE||
+                        precise.sources[it]!=Stage13Fusion.NONE})precise else first
+                for(i in merged.sources.indices){
+                    if(merged.sources[i]==Stage13Fusion.NONE)continue
+                    val m=a[i];val v=b[i];val g=base[i]
+                    val selected=when(merged.sources[i]){
+                        Stage13Fusion.MIX->m
+                        Stage13Fusion.VOCAL->v
+                        Stage13Fusion.GIGA->g
+                        else->null
+                    }
+                    val source=when(merged.sources[i]){
+                        Stage13Fusion.MIX->"MIX"
+                        Stage13Fusion.VOCAL->"VOCAL"
+                        Stage13Fusion.GIGA->"GIGA"
+                        else->"NONE"
+                    }
+                    // Report selected times, model-specific disagreement and trimming, never lyrics.
+                    fun delta(candidate:Stage13Fusion.Candidate?,onset:Boolean):Long? =
+                        candidate?.let{if(onset)it.start-merged.starts[i] else it.end-merged.ends[i]}
+                    AppLog.i("LyricsAlignment","STAGE13_SELECTED · index=$i · source=$source · startMs=${merged.starts[i]} · endMs=${merged.ends[i]}"+
+                        " · gigaStartDeltaMs=${delta(g,true)} · gigaEndDeltaMs=${delta(g,false)}"+
+                        " · mixStartDeltaMs=${delta(m,true)} · mixEndDeltaMs=${delta(m,false)}"+
+                        " · vocalStartDeltaMs=${delta(v,true)} · vocalEndDeltaMs=${delta(v,false)}"+
+                        " · coverage=${selected?.coverage} · agreement=${selected?.agreement}")
+                }
                 if(independent&&merged.matched()*100L<lines.size*70L){
                     AppLog.i("LyricsAlignment","STAGE13_REJECT : reason=INDEPENDENT_COVERAGE : matched=${merged.matched()}")
                     return@withVerified null
