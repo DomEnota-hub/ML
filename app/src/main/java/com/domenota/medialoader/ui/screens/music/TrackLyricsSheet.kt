@@ -104,7 +104,11 @@ internal fun LyricsExpandablePanel(onDismissRequest:()->Unit,onBackRequest:()->U
             // safeDrawing (including IME), by maximum, never by summing padding.
             val dialogView=LocalView.current
             val configuration=LocalConfiguration.current
-            val nativeInsets=remember(configuration,hostView,dialogView) {
+            val density=LocalDensity.current
+            // The first composition can precede both dialog attachment and the
+            // OEM navigation-bar inset dispatch. Read again before drawing, not
+            // just once per configuration. Do not replace any framework listener.
+            fun readNativeInsets():androidx.core.graphics.Insets {
                 val types=WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
                 val host=ViewCompat.getRootWindowInsets(hostView)?.getInsetsIgnoringVisibility(types)
                 val dialog=ViewCompat.getRootWindowInsets(dialogView)?.getInsetsIgnoringVisibility(types)
@@ -113,9 +117,37 @@ internal fun LyricsExpandablePanel(onDismissRequest:()->Unit,onBackRequest:()->U
                         ?.let{WindowInsetsCompat.toWindowInsetsCompat(it).getInsetsIgnoringVisibility(types)}
                 }else null
                 val all=listOfNotNull(host,dialog,metrics)
-                WindowInsets(left=all.maxOfOrNull{it.left}?:0,top=all.maxOfOrNull{it.top}?:0,
-                    right=all.maxOfOrNull{it.right}?:0,bottom=all.maxOfOrNull{it.bottom}?:0)
+                val reportedBottom=all.maxOfOrNull{it.bottom}?:0
+                // Some OEM edge-to-edge dialogs report zero despite three-button
+                // navigation. Reserve the platform navigation dimension in portrait
+                // only when all native sources are zero; union rather than add.
+                val bottom=if(reportedBottom==0 &&
+                    configuration.orientation==android.content.res.Configuration.ORIENTATION_PORTRAIT){
+                    val res=hostView.resources
+                    val id=res.getIdentifier("navigation_bar_height","dimen","android")
+                    if(id!=0)res.getDimensionPixelSize(id) else with(density){48.dp.roundToPx()}
+                }else reportedBottom
+                return androidx.core.graphics.Insets.of(all.maxOfOrNull{it.left}?:0,
+                    all.maxOfOrNull{it.top}?:0,all.maxOfOrNull{it.right}?:0,bottom)
             }
+            var nativeGeometry by remember(configuration,hostView,dialogView,density){
+                mutableStateOf(readNativeInsets())
+            }
+            DisposableEffect(configuration,hostView,dialogView,density){
+                val observer=dialogView.viewTreeObserver
+                val listener=android.view.ViewTreeObserver.OnPreDrawListener {
+                    val updated=readNativeInsets()
+                    if(updated!=nativeGeometry)nativeGeometry=updated
+                    true
+                }
+                observer.addOnPreDrawListener(listener)
+                onDispose {
+                    if(observer.isAlive)observer.removeOnPreDrawListener(listener)
+                    else if(dialogView.viewTreeObserver.isAlive)dialogView.viewTreeObserver.removeOnPreDrawListener(listener)
+                }
+            }
+            val nativeInsets=WindowInsets(left=nativeGeometry.left,top=nativeGeometry.top,
+                right=nativeGeometry.right,bottom=nativeGeometry.bottom)
             val safeInsets=WindowInsets.safeDrawing.union(nativeInsets)
             BoxWithConstraints(Modifier.fillMaxSize().padding(safeInsets.asPaddingValues())){
                 val density=LocalDensity.current
