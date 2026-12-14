@@ -107,7 +107,7 @@ internal fun LyricsExpandablePanel(onDismissRequest:()->Unit,onBackRequest:()->U
             val configuration=LocalConfiguration.current
             val density=LocalDensity.current
             // The first composition can precede both dialog attachment and the
-            // OEM navigation-bar inset dispatch. Read again before drawing, not
+            // OEM navigation-bar inset dispatch. Read again after layout, not
             // just once per configuration. Do not replace any framework listener.
             fun readNativeInsets():androidx.core.graphics.Insets {
                 val types=WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.tappableElement()
@@ -135,16 +135,23 @@ internal fun LyricsExpandablePanel(onDismissRequest:()->Unit,onBackRequest:()->U
                 mutableStateOf(readNativeInsets())
             }
             DisposableEffect(configuration,hostView,dialogView,density){
-                val observer=dialogView.viewTreeObserver
-                val listener=android.view.ViewTreeObserver.OnPreDrawListener {
+                fun refresh(){
                     val updated=readNativeInsets()
                     if(updated!=nativeGeometry)nativeGeometry=updated
-                    true
                 }
-                observer.addOnPreDrawListener(listener)
+                val observer=dialogView.viewTreeObserver
+                val listener=android.view.ViewTreeObserver.OnGlobalLayoutListener { refresh() }
+                val attachment=object:android.view.View.OnAttachStateChangeListener{
+                    override fun onViewAttachedToWindow(view:android.view.View){refresh()}
+                    override fun onViewDetachedFromWindow(view:android.view.View)=Unit
+                }
+                observer.addOnGlobalLayoutListener(listener)
+                dialogView.addOnAttachStateChangeListener(attachment)
+                refresh()
                 onDispose {
-                    if(observer.isAlive)observer.removeOnPreDrawListener(listener)
-                    else if(dialogView.viewTreeObserver.isAlive)dialogView.viewTreeObserver.removeOnPreDrawListener(listener)
+                    dialogView.removeOnAttachStateChangeListener(attachment)
+                    if(observer.isAlive)observer.removeOnGlobalLayoutListener(listener)
+                    else if(dialogView.viewTreeObserver.isAlive)dialogView.viewTreeObserver.removeOnGlobalLayoutListener(listener)
                 }
             }
             val nativeInsets=WindowInsets(left=nativeGeometry.left,top=nativeGeometry.top,
