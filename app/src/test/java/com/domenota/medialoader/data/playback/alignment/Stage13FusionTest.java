@@ -125,4 +125,39 @@ public class Stage13FusionTest {
         sources[11]=NONE;
         assertArrayEquals(wanted,budgetVocal(windows,wanted,mix,new Result(start,end,sources,0),Stage13Dsp.CORE*n));
     }
+
+    @Test public void precisionRefinementPrioritizesDisagreementEvenAtFullCoverage(){
+        int n=25;
+        Candidate[] anchors=new Candidate[n],mix=new Candidate[n];
+        Stage13LocalAp.Window[] windows=new Stage13LocalAp.Window[n];
+        boolean[] eligible=new boolean[n];java.util.Arrays.fill(eligible,true);
+        for(int i=0;i<n;i++){
+            long start=(long)i*Stage13Dsp.CORE*1000/44100+1000;
+            anchors[i]=c(start,start+1000,GIGA);
+            mix[i]=c(start,start+1000,MIX);
+            windows[i]=new Stage13LocalAp.Window(start-500,start+2000);
+        }
+        long s=anchors[12].start;
+        mix[12]=c(s+500,s+1500,MIX);
+        Result first=fuse(anchors,mix,empty(n),146000,()->{});
+        assertEquals(n,first.matched());
+        boolean[] wanted=precisionVocal(anchors,mix,first,eligible);
+        assertTrue(wanted[12]);assertFalse(wanted[0]);
+        boolean[] selected=precisionBudgetVocal(windows,wanted,anchors,mix,first,Stage13Dsp.CORE*n);
+        assertTrue(selected[12]);
+        assertFalse(selected[0]);
+    }
+
+    @Test public void preciseFusionPrefersCorroboratedBoundaryWithoutChangingCoverage(){
+        Candidate[] anchors={c(1000,2000,GIGA)};
+        Candidate[] mix={c(1030,2030,MIX)};
+        Candidate[] vocal={c(1500,2500,VOCAL)};
+        Result r=fusePrecise(anchors,mix,vocal,4000,()->{});
+        assertEquals(1,r.matched());assertEquals(MIX,r.sources[0]);
+        assertEquals(1030,r.starts[0]);assertEquals(2030,r.ends[0]);
+        // Agreement cannot make duplicate occurrences or invalid edges admissible.
+        Candidate[] twice={c(1000,2000,MIX),c(1000,2000,MIX)};
+        assertEquals(1,fusePrecise(empty(2),twice,empty(2),4000,()->{}).matched());
+        assertEquals(0,fusePrecise(empty(1),new Candidate[]{new Candidate(1000,2000,MIX,1,.95,false)},empty(1),4000,()->{}).matched());
+    }
 }
