@@ -62,6 +62,31 @@ public final class Stage13Fusion {
      * Each edge only trims within the original intervals; even two edges cannot collapse a row.
      */
     public static Result fuse(Candidate[] anchors,Candidate[] mix,Candidate[] vocal,long duration,Runnable check){
+        return fuseInternal(anchors,mix,vocal,duration,check,false);
+    }
+
+    /** Prefer corroborated acoustic boundaries among equally complete ordered paths.
+     * Agreement between models is evidence, not a calibrated probability of correctness. */
+    static Result fusePrecise(Candidate[] anchors,Candidate[] mix,Candidate[] vocal,long duration,Runnable check){
+        return fuseInternal(anchors,mix,vocal,duration,check,true);
+    }
+    private static long boundaryDistance(Candidate a,Candidate b){
+        return Math.max(Math.abs(a.start-b.start),Math.abs(a.end-b.end));
+    }
+    private static double precisionScore(Candidate c,Candidate anchor,Candidate m,Candidate v,long duration){
+        double score=c.score(anchor);
+        for(Candidate other:new Candidate[]{anchor,m,v}){
+            if(other==null||other==c||other.source==c.source||!other.valid(duration))continue;
+            if(other.source!=GIGA&&!other.strong())continue;
+            long delta=boundaryDistance(c,other);
+            if(delta<=200)score+=other.source==GIGA?.12:.22;
+            else if(delta<=400)score+=other.source==GIGA?.06:.11;
+        }
+        // If two strong acoustic passes agree, prefer their evidence to an isolated
+        // alternative. Never synthesize an average onset or end.
+        return score;
+    }
+    private static Result fuseInternal(Candidate[] anchors,Candidate[] mix,Candidate[] vocal,long duration,Runnable check,boolean precise){
         int n=anchors.length;
         if(n<1||n>500||mix.length!=n||vocal.length!=n||duration<=0||duration>600000)
             throw new IllegalArgumentException("Fusion bounds");
@@ -73,7 +98,7 @@ public final class Stage13Fusion {
             if(anchor!=null&&(!anchor.valid(duration)||anchor.source!=GIGA))anchor=null;
             for(Candidate c:new Candidate[]{mix[i],vocal[i],anchor}){
                 if(c==null||!c.valid(duration))continue;
-                Node node=new Node(c,i,c.score(anchor));
+                Node node=new Node(c,i,precise?precisionScore(c,anchor,mix[i],vocal[i],duration):c.score(anchor));
                 for(int j=0;j<nodes.size();j++){
                     if((j&127)==0)check.run();
                     Node prev=nodes.get(j);
@@ -184,6 +209,40 @@ public final class Stage13Fusion {
      * Admit entire windows, not partial windows with silent gaps. */
     static boolean[] budgetVocal(Stage13LocalAp.Window[] windows,boolean[] wanted,Candidate[] mix,
             Result result,int samples){
+        return budgetVocalInternal(windows,wanted,null,mix,result,samples);
+    }
+
+    /** Retain the fast pass, then prioritize suspect boundaries, not only missing rows. */
+    static boolean[] precisionVocal(Candidate[] anchors,Candidate[] mix,Result result,boolean[] eligible){
+        boolean[] wanted=prioritizeVocal(anchors,mix,result,eligible);
+        if(result.matched()*100L<result.sources.length*95L)return wanted;
+        for(int i=0;i<wanted.length;i++){
+            if(!eligible[i])continue;
+            Candidate a=anchors[i],m=mix[i];
+            if(result.sources[i]==GIGA||m==null||!m.strong()||a==null||
+                boundaryDistance(a,m)>=300||
+                Math.abs(result.starts[i]-m.start)>=150||Math.abs(result.ends[i]-m.end)>=150)
+                wanted[i]=true;
+        }
+        return wanted;
+    }
+    private static double precisionRisk(Candidate a,Candidate m,Result result,int i){
+        if(result.sources[i]==NONE)return 100;
+        double risk=result.sources[i]==GIGA?3:0;
+        if(m==null)return risk+6;
+        risk+=(1-m.coverage)*4+(1-m.agreement)*2;
+        if(!m.strong())risk+=1;
+        if(a==null)risk+=1.5;
+        else risk+=Math.min(4,boundaryDistance(a,m)/300.0);
+        risk+=Math.min(2,Math.max(Math.abs(result.starts[i]-m.start),Math.abs(result.ends[i]-m.end))/300.0);
+        return risk;
+    }
+    static boolean[] precisionBudgetVocal(Stage13LocalAp.Window[] windows,boolean[] wanted,Candidate[] anchors,
+            Candidate[] mix,Result result,int samples){
+        return budgetVocalInternal(windows,wanted,anchors,mix,result,samples);
+    }
+    private static boolean[] budgetVocalInternal(Stage13LocalAp.Window[] windows,boolean[] wanted,Candidate[] anchors,
+            Candidate[] mix,Result result,int samples){
         if(result.matched()*100L<result.sources.length*95L)return wanted.clone();
         int n=wanted.length;
         boolean[] chosen=new boolean[n];
@@ -197,11 +256,15 @@ public final class Stage13Fusion {
         }
         boolean[] mandatory=vocalCores(windows,chosen,samples);
         int required=0;for(boolean c:mandatory)if(c)required++;
-        int limit=Math.min(mandatory.length,required+Math.max(1,mandatory.length/3));
+        int limit=Math.min(mandatory.length,required+Math.max(1,mandatory.length/(anchors==null?3:2)));
         ArrayList<Integer> optional=new ArrayList<>();
         for(int i=0;i<n;i++)if(wanted[i]&&!chosen[i]&&windows[i]!=null)optional.add(i);
         // Prefer absent/weak original evidence rather than already strong selected candidates.
         optional.sort((i,j)->{
+            if(anchors!=null){
+                int order=Double.compare(precisionRisk(anchors[j],mix[j],result,j),precisionRisk(anchors[i],mix[i],result,i));
+                return order!=0?order:Integer.compare(i,j);
+            }
             Candidate a=mix[i],b=mix[j];
             double x=a==null?-1:a.coverage+a.agreement,y=b==null?-1:b.coverage+b.agreement;
             int order=Double.compare(x,y);return order!=0?order:Integer.compare(i,j);
