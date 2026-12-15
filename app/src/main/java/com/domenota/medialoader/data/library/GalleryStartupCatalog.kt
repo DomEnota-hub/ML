@@ -153,8 +153,8 @@ internal class GalleryStartupCatalog(context:Context) {
                         db.insertWithOnConflict("generations",null,ContentValues().apply{
                             put("source",name);put("fence",fence);put("total",rows.size)
                         },SQLiteDatabase.CONFLICT_REPLACE).also { check(it!=-1L) }
-                        currentCoroutineContext().ensureActive()
                         if(!valid())return@withWriteLock false
+                        currentCoroutineContext().ensureActive()
                         db.setTransactionSuccessful()
                     } finally { db.endTransaction() }
                     true
@@ -163,7 +163,11 @@ internal class GalleryStartupCatalog(context:Context) {
             catch(_:android.database.sqlite.SQLiteDatabaseCorruptException){
                 SQLiteDatabase.deleteDatabase(file);false
             }
-            catch(_:Exception){false}
+            catch(e:Exception){
+                com.domenota.medialoader.core.logging.AppLog.verboseSampled("Library","gallery-sql-write-error",
+                    "Gallery startup SQL write · source=$source · result=${e.javaClass.simpleName}")
+                false
+            }
         }
     }
 
