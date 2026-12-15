@@ -185,7 +185,8 @@ internal fun rememberGalleryReadModel(
         libraryModel, libraryPrivateKeys, visibilityGuard, historySnapshot, catalogFolders,
         archive, galleryAccessEpoch, phoneGallery, galleryBrowse.value,
         galleryCatalogComplete, visualAppComplete, galleryPublicRefs,
-        allowRead = !galleryReadyReported || !galleryBrowse.usable)
+        allowRead = !galleryReadyReported || !galleryBrowse.usable,
+        persistAllowed = appMode == AppMode.GALLERY)
     val providerStartup = rememberVisualProviderPreview(
         gallerySource == LibrarySource.PHONE && galleryForeground && savedStartup == null &&
             (!galleryReadyReported || !galleryBrowse.usable),
