@@ -283,7 +283,7 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
     privacy:Set<String>?,visibility:FolderVisibilityLibraryGuard?,history:CollectionHistorySnapshot?,
     folders:List<CatalogFolderEntity>,archive:List<SimpleArchiveRecord>?,epoch:Long,pictures:PhoneLibraryState,
     inventory:GalleryBrowseInventory,complete:Boolean,appComplete:Boolean,refs:List<LibraryMediaRef>,
-    allowRead:Boolean=true):GalleryStartupDisplay? {
+    allowRead:Boolean=true,persistAllowed:Boolean=foreground):GalleryStartupDisplay? {
     val context=LocalContext.current.applicationContext
     val cache=remember(context){GalleryStartupCatalog(context)}
     val generation by DuplicatePrivacyGuard.changes.collectAsStateWithLifecycle()
@@ -320,6 +320,7 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
     val latestSource by rememberUpdatedState(source)
     val latestRevision by rememberUpdatedState(pictures.revision)
     val latestForeground by rememberUpdatedState(foreground)
+    val latestPersistAllowed by rememberUpdatedState(persistAllowed)
     val latestScanning by rememberUpdatedState(scanning)
     val latestAppComplete by rememberUpdatedState(appComplete)
     // Provider refreshes must not cancel an already-admitted public preview.
@@ -328,6 +329,7 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
     // Keep an admitted preview through the catalogue -> prepared-grid handoff.
     // The screen stops displaying it as soon as the canonical grid can draw.
     var lastCommitted by remember(cache,source,basis){mutableStateOf<Pair<GalleryStartupProof,GalleryBrowseInventory>?>(null)}
+    var repairNeeded by remember(cache,source,basis){mutableStateOf(false)}
     // Warming is optional. Do not re-verify/decode the same 48 successful
     // frames on every ordinary insertion. A privacy epoch clears this set.
     val warmEpoch=com.domenota.medialoader.data.library.GalleryThumbnailDiskFence.generation("gallery-v1:warm")
@@ -359,6 +361,7 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
             val (proof,excluded)=prepared
             val snapshot=cache.read(source,proof.fence,excluded,::valid)
             if(snapshot==null) {
+                if(valid())repairNeeded=true
                 com.domenota.medialoader.core.logging.AppLog.i("Library",
                     "Gallery startup cache miss · source=$source · reason=NO_EXACT_SNAPSHOT_OR_REVOKED · ms=${android.os.SystemClock.elapsedRealtime()-started}")
                 return@collect
@@ -370,6 +373,7 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
                     "Gallery startup cache miss · source=$source · reason=PROOF_CHANGED")
                 return@collect
             }
+            repairNeeded=false
             admittedProof=proof
             display=GalleryStartupDisplay(snapshot,::valid,verify={ media->
                 valid()&&model.galleryStartupVerifyPublicMedia(expected,media)&&valid()
@@ -382,19 +386,19 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
                 "Gallery startup cache ready · source=$source · albums=${snapshot.albums.size} · media=${snapshot.total} · ms=${android.os.SystemClock.elapsedRealtime()-started}")
         }
     }
-    LaunchedEffect(basis,source,pictures.revision,inventory,complete,appComplete,scanning,foreground) {
+    LaunchedEffect(basis,source,pictures.revision,inventory,complete,appComplete,scanning,persistAllowed) {
         val expected=basis?:return@LaunchedEffect
-        if(!foreground||!complete||!appComplete||scanning) {
+        if(!persistAllowed||!complete||!appComplete||scanning) {
             if(foreground)com.domenota.medialoader.core.logging.AppLog.verboseSampled("Library","gallery-startup-writer-wait",
                 "Gallery startup writer deferred · complete=$complete · appComplete=$appComplete · scanning=$scanning")
             return@LaunchedEffect
         }
-        // Restore the 267 first-paint quiet period. Don't start speculative
-        // maintenance while the viewer or another mode is active.
-        delay(900L)
+        // A missing durable snapshot is more urgent than optional cache maintenance.
+        // A route change inside Gallery must not restart this already-verified writer.
+        delay(if(repairNeeded)200L else 900L)
         val expectedRevision=pictures.revision
         fun valid()=latestBasis==expected&&latestSource==source&&latestInventory===inventory&&latestComplete&&
-            latestAppComplete&&latestForeground&&!latestScanning&&latestRevision==expectedRevision&&
+            latestAppComplete&&latestPersistAllowed&&!latestScanning&&latestRevision==expectedRevision&&
             model.galleryStartupStillAllowed(expected)
         if(!valid())return@LaunchedEffect
         val previous=lastCommitted
@@ -403,70 +407,78 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
                 "Gallery startup cache write skipped · source=$source · reason=UNCHANGED_COMMITTED")
             return@LaunchedEffect
         }
-        val payload=withContext(Dispatchers.Default) {
-            galleryStartupPublicPayload(inventory,refs,expected,pictures)
-        }
-        // Thumbnail preparation is a sibling of the snapshot writer. A failed
-        // proof/transaction must not suppress otherwise verified public frames.
-        coroutineScope {
-            launch {
-                delay(700L)
-                val settings=withContext(Dispatchers.IO) {
-                    com.domenota.medialoader.ui.screens.gallery.GalleryAlbumSettingsStore(context).load(source.name)
-                }
-                val candidates=withContext(Dispatchers.Default) {
-                    startupThumbnailCandidates(payload.rows,payload.albums,settings)
-                }
-                val warmStarted=android.os.SystemClock.elapsedRealtime()
-                var attempted=0
-                var ready=0
-                // Work in bounded batches instead of abandoning every
-                // remaining cover when a two-second timer expires.
-                for(batch in candidates.chunked(8)) {
-                    if(!valid())break
-                    for(row in batch) {
-                        if(!valid())break
-                        val version=row.version?:continue
-                        if(version in warmed){ready++;continue}
-                        if(!model.galleryStartupVerifyPublicMedia(expected,row)||!valid())continue
-                        attempted++
-                        if(prepareGalleryQuickThumbnail(context,row.uri,row.row().toUi().kind,version)!=null&&valid()){
-                            ready++
-                            warmed.add(version)
-                            while(warmed.size>192)warmed.remove(warmed.first())
-                        }
-                    }
-                    delay(100L)
-                }
-                val completed=valid()
-                if(valid())com.domenota.medialoader.core.logging.AppLog.i("Library",
-                    "Gallery startup thumbnails · source=$source · candidates=${candidates.size} · attempted=$attempted · ready=$ready · completed=$completed · ms=${android.os.SystemClock.elapsedRealtime()-warmStarted}")
+        var stage="PAYLOAD"
+        try {
+            com.domenota.medialoader.core.logging.AppLog.i("Library",
+                "Gallery startup writer begin · source=$source · repair=$repairNeeded")
+            val payload=withContext(Dispatchers.Default) {
+                galleryStartupPublicPayload(inventory,refs,expected,pictures)
             }
-            if(!payload.complete) {
+            if(payload.complete) {
+                // Commit the bounded public catalogue before competing with cover prefetch.
+                for(attempt in 1..3) {
+                    if(!valid())break
+                    stage="PROOF"
+                    val proof=model.galleryStartupProof(expected,true)
+                    if(proof!=null&&valid()&&model.galleryStartupProofCurrent(expected,proof,writing=true)) {
+                        stage="TRANSACTION"
+                        val writeStarted=android.os.SystemClock.elapsedRealtime()
+                        val written=cache.write(source,proof.fence,payload.rows,payload.albums,::valid)
+                        if(written&&valid()){
+                            lastCommitted=proof to inventory
+                            repairNeeded=false
+                        }
+                        com.domenota.medialoader.core.logging.AppLog.i("Library",
+                            "Gallery startup cache write · source=$source · committed=$written · albums=${payload.albums.size} · media=${payload.rows.size} · ms=${android.os.SystemClock.elapsedRealtime()-writeStarted} · attempt=$attempt")
+                        if(written)break
+                    }
+                    if(attempt<3&&valid()) {
+                        com.domenota.medialoader.core.logging.AppLog.verboseSampled("Library","gallery-startup-write-retry",
+                            "Gallery startup cache retry · source=$source · attempt=${attempt+1}")
+                        delay(attempt*350L)
+                    }
+                }
+            }else{
                 com.domenota.medialoader.core.logging.AppLog.i("Library",
                     "Gallery startup cache write skipped · source=$source · reason=INCOMPLETE_PUBLIC_PAYLOAD · rows=${payload.rows.size} · expectedRows=${inventory.media.size} · albums=${payload.albums.size}")
-                return@coroutineScope
             }
-            // A MediaStore generation can settle after the canonical screen
-            // becomes ready. Retry only while the identical public inventory
-            // and every existing guard remain current; never certify stale rows.
-            for(attempt in 1..3) {
-                if(!valid())break
-                val proof=model.galleryStartupProof(expected,true)
-                if(proof!=null&&valid()&&model.galleryStartupProofCurrent(expected,proof,writing=true)) {
-                    val writeStarted=android.os.SystemClock.elapsedRealtime()
-                    val written=cache.write(source,proof.fence,payload.rows,payload.albums,::valid)
-                    if(written&&valid())lastCommitted=proof to inventory
-                    com.domenota.medialoader.core.logging.AppLog.i("Library",
-                        "Gallery startup cache write · source=$source · committed=$written · albums=${payload.albums.size} · media=${payload.rows.size} · ms=${android.os.SystemClock.elapsedRealtime()-writeStarted} · attempt=$attempt")
-                    if(written)break
-                }
-                if(attempt<3&&valid()) {
-                    com.domenota.medialoader.core.logging.AppLog.verboseSampled("Library","gallery-startup-write-retry",
-                        "Gallery startup cache retry · source=$source · attempt=${attempt+1}")
-                    delay(attempt*350L)
-                }
+            // Optional pixel warmup is never needed by the durable transaction.
+            // Stop warming when the user leaves Home; the viewer owns its work.
+            stage="WARMUP"
+            delay(700L)
+            fun warmValid()=latestForeground&&valid()
+            if(!warmValid())return@LaunchedEffect
+            val settings=withContext(Dispatchers.IO) {
+                com.domenota.medialoader.ui.screens.gallery.GalleryAlbumSettingsStore(context).load(source.name)
             }
+            val candidates=withContext(Dispatchers.Default) {
+                startupThumbnailCandidates(payload.rows,payload.albums,settings)
+            }
+            val warmStarted=android.os.SystemClock.elapsedRealtime()
+            var attempted=0
+            var ready=0
+            for(batch in candidates.chunked(8)) {
+                if(!warmValid())break
+                for(row in batch) {
+                    if(!warmValid())break
+                    val version=row.version?:continue
+                    if(version in warmed){ready++;continue}
+                    if(!model.galleryStartupVerifyPublicMedia(expected,row)||!warmValid())continue
+                    attempted++
+                    if(prepareGalleryQuickThumbnail(context,row.uri,row.row().toUi().kind,version)!=null&&warmValid()){
+                        ready++
+                        warmed.add(version)
+                        while(warmed.size>192)warmed.remove(warmed.first())
+                    }
+                }
+                delay(100L)
+            }
+            if(valid())com.domenota.medialoader.core.logging.AppLog.i("Library",
+                "Gallery startup thumbnails · source=$source · candidates=${candidates.size} · attempted=$attempted · ready=$ready · completed=${warmValid()} · ms=${android.os.SystemClock.elapsedRealtime()-warmStarted}")
+        }catch(e:kotlinx.coroutines.CancellationException){
+            com.domenota.medialoader.core.logging.AppLog.verboseSampled("Library","gallery-startup-writer-cancel:$stage",
+                "Gallery startup writer cancelled · source=$source · stage=$stage")
+            throw e
         }
     }
     return display?.takeIf{foreground&&it.valid()}
