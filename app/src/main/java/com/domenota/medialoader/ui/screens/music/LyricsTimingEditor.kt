@@ -59,7 +59,10 @@ internal fun LyricsTimingEditor(player:Player,positionMs:Long,durationMs:Long,in
     val currentBusy by rememberUpdatedState(busy)
     val currentClose by rememberUpdatedState(onClose)
     var rows by remember{mutableStateOf(initial)}
-    var selected by remember{mutableIntStateOf(LyricTiming.missingIndices(initial).firstOrNull()?:0)}
+    // Repair missing intervals first; once coverage is complete, review the
+    // earliest unconfirmed interval instead of reopening a confirmed row.
+    var selected by remember{mutableIntStateOf(LyricTiming.missingIndices(initial).firstOrNull()
+        ?:initial.indexOfFirst{!it.confirmed}.takeIf{it>=0}?:0)}
     var missingOnly by remember{mutableStateOf(LyricTiming.missingIndices(initial).isNotEmpty() && initial.any{LyricTiming.hasInterval(it)})}
     var edgeStart by remember{mutableStateOf(true)}
     var realtime by remember{mutableStateOf(false)}
