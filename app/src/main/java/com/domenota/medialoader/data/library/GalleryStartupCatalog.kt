@@ -153,6 +153,7 @@ internal class GalleryStartupCatalog(context:Context) {
                         db.insertWithOnConflict("generations",null,ContentValues().apply{
                             put("source",name);put("fence",fence);put("total",rows.size)
                         },SQLiteDatabase.CONFLICT_REPLACE).also { check(it!=-1L) }
+                        currentCoroutineContext().ensureActive()
                         if(!valid())return@withWriteLock false
                         db.setTransactionSuccessful()
                     } finally { db.endTransaction() }
@@ -211,7 +212,10 @@ internal class GalleryStartupCatalog(context:Context) {
                 openExistingForQuery(file).use { db ->
                     val name=source.name
                     val total=db.rawQuery("SELECT total FROM generations WHERE source=? AND fence=?",arrayOf(name,fence)).use {
-                        if(it.moveToFirst())it.getInt(0) else return@withReadLock miss("FENCE_OR_SOURCE_MISMATCH")
+                        if(it.moveToFirst())it.getInt(0) else {
+                            val exists=db.rawQuery("SELECT 1 FROM generations WHERE source=?",arrayOf(name)).use { row->row.moveToFirst() }
+                            return@withReadLock miss(if(exists)"FENCE_MISMATCH" else "SOURCE_NOT_COMMITTED")
+                        }
                     }
                     require(total in 0..MAX_ROWS)
                     val actual=db.rawQuery("SELECT COUNT(*) FROM media WHERE source=?",arrayOf(name)).use{it.moveToFirst();it.getInt(0)}
