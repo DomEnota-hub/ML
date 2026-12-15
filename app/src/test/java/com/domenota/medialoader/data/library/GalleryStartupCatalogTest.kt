@@ -137,4 +137,28 @@ class GalleryStartupCatalogTest {
         assertNotEquals(first,galleryThumbnailVersion(valid.row().copy(sizeBytes=99),"fingerprint",valid.physical))
         assertNull(galleryThumbnailVersion(valid.row(),null,null))
     }
+
+    @Test fun cancelledRepairKeepsPreviousFenceAndSuccessfulRetryPreservesExclusions()=runBlocking {
+        val cache=GalleryStartupCatalog(context)
+        val old=listOf(row(1))
+        assertTrue(cache.write(LibrarySource.PHONE,"old",old,emptyList()){true})
+        val excluded=row(2).copy(folder="excluded")
+        val current=listOf(row(3),excluded)
+        var calls=0
+        try {
+            cache.write(LibrarySource.PHONE,"new",current,emptyList()){
+                if(++calls==2)throw kotlinx.coroutines.CancellationException("test commit cancellation")
+                true
+            }
+            fail("Expected cancelled repair")
+        }catch(_:kotlinx.coroutines.CancellationException){}
+        assertEquals(old,cache.read(LibrarySource.PHONE,"old"){true}?.first)
+        assertNull(cache.read(LibrarySource.PHONE,"new"){true})
+        assertTrue(cache.write(LibrarySource.PHONE,"new",current,emptyList()){true})
+        assertNull(cache.read(LibrarySource.PHONE,"old"){true})
+        val restored=GalleryStartupCatalog(context).read(LibrarySource.PHONE,"new",setOf("folder:excluded")){true}
+        assertEquals(listOf(current.first()),restored?.first)
+        assertEquals(1,restored?.total)
+        assertEquals(listOf(excluded),cache.readPage(LibrarySource.PHONE,"new","folder:excluded",0){true})
+    }
 }
