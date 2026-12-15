@@ -129,7 +129,7 @@ class MusicPlayerControlsTest {
         compose.onNodeWithText("Не удалось синхронизировать").assertIsDisplayed()
         compose.onNodeWithText("Исходный текст сохранён").assertIsDisplayed()
         compose.onNodeWithText("Повторить").performClick()
-        compose.onNodeWithText("Анализ аудио · 42%").assertIsDisplayed()
+        compose.onNodeWithText("Анализ аудио: 42%").assertIsDisplayed()
         compose.onNodeWithTag("lyrics-alignment-progress").assert(SemanticsMatcher.expectValue(
             SemanticsProperties.ProgressBarRangeInfo,ProgressBarRangeInfo(.42f,0f..1f)))
         compose.onNodeWithText("Отменить").performClick()
