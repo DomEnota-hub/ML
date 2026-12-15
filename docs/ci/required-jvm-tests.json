@@ -12125,5 +12125,9 @@
   "com.domenota.medialoader.data.playback.alignment.Stage13FusionTest#preciseFusionPrefersCorroboratedBoundaryWithoutChangingCoverage": {
     "skipped": false,
     "failed": false
+  },
+  "com.domenota.medialoader.data.library.GalleryStartupCatalogTest#cancelledRepairKeepsPreviousFenceAndSuccessfulRetryPreservesExclusions": {
+    "skipped": false,
+    "failed": false
   }
 }
