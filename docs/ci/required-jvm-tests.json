@@ -12137,5 +12137,13 @@
   "com.domenota.medialoader.ui.screens.DownloadsGalleryOnlyFoldersTest#downloaderHistoryExcludesDeviceOriginsWithoutRemovingDownloadedEdits": {
     "skipped": false,
     "failed": false
+  },
+  "com.domenota.medialoader.data.library.GalleryOcrIndexTest#unsupportedFormatReceiptStopsAutomaticRetryButNotExplicitRetry": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.core.logging.StructuredLogExplanationTest#processUpdateAndOtherSystemExitAreNotLabelledAsCrashes": {
+    "skipped": false,
+    "failed": false
   }
 }
