@@ -20,7 +20,44 @@ internal object CurrentLogExplanation {
     )
     fun group(tag: String): String? = groups[tag]
     private val rules: Map<String, List<Pair<String, String>>> = mapOf(
+        "App" to listOf(
+            "Library launch settings" to "Зафиксирован результат подготовки настроек медиатеки при запуске.",
+        ),
+        "Privacy" to listOf(
+            "RECENTS_CAPTURE" to "Зафиксировано изменение разрешения на снимок приложения для списка недавних задач.",
+            "RECENTS_POLICY" to "Зафиксировано решение политики отображения превью в списке недавних задач.",
+        ),
+        "Thumbnail" to listOf(
+            "Gallery thumbnail handoff" to "Зафиксирован результат передачи миниатюры из предварительного каталога в основной.",
+            "Gallery cell first draw" to "Зафиксирована первая отрисовка ячейки галереи.",
+            "Gallery preview viewport" to "Измерена готовность видимых миниатюр предварительного каталога.",
+            "Gallery preview detail" to "Зафиксирован результат подготовки детализированного предварительного изображения.",
+        ),
         "LyricsAlignment" to listOf(
+            "ALIGNMENT_RETRY_COVERAGE" to "Сопоставлено покрытие предыдущей, новой и сохранённой синхронизации.",
+            "ALIGNMENT_EXCEPTION" to "На этапе синхронизации зарегистрировано исключение.",
+            "PCM_SHARED" to "Подготовлены общие декодированные аудиоданные для алгоритмов синхронизации.",
+            "STAGE13" to "Зафиксирован этап и показатели локального выравнивания текста.",
+            "STAGE13_G2P_ERROR" to "Зарегистрирована ошибка преобразования текста в фонемы.",
+            "STAGE13_G2P" to "Зафиксирован этап подготовки фонемного представления текста.",
+            "STAGE13_UNSUPPORTED" to "Обнаружена строка, для которой не удалось подготовить фонемы.",
+            "STAGE13_MODEL" to "Зафиксирован этап работы модели акустического выравнивания или отделения вокала.",
+            "STAGE13_LINE" to "Зафиксирован результат акустического анализа строки.",
+            "STAGE13_LINE_ERROR" to "При акустическом анализе строки зарегистрирована ошибка.",
+            "STAGE13_REJECT" to "Результат выравнивания отклонён по условиям достоверности.",
+            "STAGE13_SEARCH" to "Зафиксирован режим поиска акустических интервалов.",
+            "STAGE13_WINDOW_PLAN" to "Подготовлен план временных окон акустического поиска.",
+            "STAGE13_GAP_FILTER" to "Зафиксированы отклонённые кандидаты при поиске пропущенных интервалов.",
+            "STAGE13_ALTERNATIVE" to "Зафиксирован результат проверки альтернативного произношения.",
+            "STAGE13_CONFLICT_PAIR" to "Зафиксирован повторный анализ пары конфликтующих строк.",
+            "STAGE13_CONFLICT" to "Подведены итоги обработки конфликтов временных интервалов.",
+            "STAGE13_UVR_PLAN" to "Подготовлен план блоков отделения вокала.",
+            "STAGE13_OPTIONAL_VOCAL_FAILED" to "Дополнительная проверка по отделённому вокалу не выполнена.",
+            "STAGE13_SELECTED" to "Зафиксирован выбор источника и границ интервала строки.",
+            "STAGE13_MISSING" to "Зафиксирована причина отсутствия интервала строки.",
+            "ALIGNMENT_PROBE" to "Зафиксирован этап проверки модели распознавания речи.",
+            "ALIGNMENT_AUDIO" to "Зафиксированы параметры аудиоданных для распознавания.",
+            "ALIGNMENT_RESULT" to "Зафиксирован результат распознавания и выравнивания текста.",
             "PCM_SOURCE" to "Получены формат и начальная временная метка аудиопотока.",
             "PCM_START" to "Начало PCM сопоставлено с нулём воспроизведения; применена измеренная компенсация.",
             "PCM_TIMELINE_REJECT" to "Временная шкала аудио не прошла проверку. Синхронизация не сохранена.",
@@ -35,6 +72,8 @@ internal object CurrentLogExplanation {
             "Unable to start listening statistics" to "Не удалось начать запись статистики прослушивания."
         ),
         "TaskCenter" to listOf(
+            "Download feed publication failed" to "Не удалось опубликовать обновлённое состояние задач загрузки.",
+            "DOWNLOAD_FEED_DUPLICATES" to "Обнаружены повторяющиеся записи в потоке задач загрузки.",
             "History unavailable" to "История задач недоступна; прежние данные сохранены.",
             "History write failed" to "Не удалось записать историю задач.",
             "HISTORY_CLEAR" to "Изменение истории задач применено в памяти."
@@ -178,6 +217,28 @@ internal object CurrentLogExplanation {
             "MP3 remux failed" to "Не удалось выполнить преобразование контейнера MP3."
         ),
         "Library" to listOf(
+            "Gallery handoff prime" to "Подготовлены кандидаты для передачи миниатюр основному каталогу.",
+            "Gallery provider seed" to "Зафиксирован результат подготовки начальных данных каталога телефона.",
+            "Gallery scan strategy" to "Зафиксирован выбор стратегии сканирования галереи.",
+            "Gallery provider cache write" to "Зафиксирован результат записи кеша каталога телефона.",
+            "Gallery startup proof" to "Зафиксирован результат проверки актуальности быстрого каталога галереи.",
+            "Gallery audio startup yield" to "Измерена уступка ресурсов при подготовке галереи.",
+            "Gallery visual index deferred" to "Построение визуального индекса отложено до готовности необходимых данных.",
+            "Gallery provider preview" to "Зафиксирован результат подготовки предварительного каталога из MediaStore.",
+            "Gallery startup writer begin" to "Начата подготовка записи быстрого каталога галереи.",
+            "Gallery startup writer deferred" to "Запись быстрого каталога отложена до готовности условий.",
+            "Gallery startup cache retry" to "Запланирована повторная попытка сохранения быстрого каталога.",
+            "Gallery startup writer cancelled" to "Фоновая запись быстрого каталога отменена.",
+            "Gallery initial grid prepared" to "Подготовлена начальная сетка галереи.",
+            "Gallery early models" to "Измерена ранняя подготовка моделей данных галереи.",
+            "Gallery provider SQL read" to "Зафиксирован результат чтения SQL-каталога телефона.",
+            "Gallery provider generation changed" to "Обнаружено изменение поколения каталога телефона.",
+            "Gallery delta fallback" to "Инкрементальное обновление каталога заменено резервным способом.",
+            "Gallery startup SQL delta" to "Зафиксированы показатели повторного использования строк при обновлении SQL-каталога.",
+            "Gallery startup SQL write" to "Зафиксирован результат записи SQL-каталога галереи.",
+            "Gallery startup SQL read" to "Зафиксирован результат чтения SQL-каталога галереи.",
+            "Gallery SQL warm open" to "Зафиксирован результат предварительного открытия базы галереи.",
+            "Gallery SQL timing" to "Измерено время ожидания и выполнения операции с SQL-каталогом.",
             "Collection projection cache write deferred" to "Сохранение кеша представления коллекций отложено.",
             "Collection metadata persistence deferred" to "Сохранение метаданных коллекций отложено.",
             "Playlist alias persistence deferred" to "Сохранение связей плейлистов отложено.",
@@ -346,6 +407,8 @@ internal object CurrentLogExplanation {
             "MP3 error page" to "Вместо аудиоданных получена страница ошибки."
         ),
         "Muzmo" to listOf(
+            "Search deadline" to "Истёк срок ожидания результатов музыкального поиска.",
+            "Info deadline" to "Истёк срок ожидания сведений о композиции.",
             "Info page DOM probe returned unreadable JSON" to "Не удалось разобрать данные страницы композиции.",
             "Download blocked before connection" to "Загрузка остановлена до сетевого подключения.",
             "Main-frame network error" to "Не удалось получить основную страницу музыкального браузера.",
