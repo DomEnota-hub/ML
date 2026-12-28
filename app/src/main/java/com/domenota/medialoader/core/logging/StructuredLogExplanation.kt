@@ -208,8 +208,8 @@ internal object StructuredLogExplanation {
                 "OCR_FILE_FAILURE" -> join("Не удалось обработать фотографию",
                     OcrFileDiagnostic.display(f["file"])?.let { "Файл: $it" },
                     f.label("stage", mapOf("READ" to "Ошибка чтения", "DECODE" to "Ошибка декодирования",
-                        "RECOGNIZE" to "Ошибка распознавания")),
-                    f.number("attempt")?.takeIf { it in 1L..2L }?.let { "Попытка: $it из 2" },
+                        "RECOGNIZE" to "Ошибка распознавания", "UNSUPPORTED" to "Формат не поддерживается")),
+                    f.number("attempt")?.takeIf { it in 1L..2L && f["stage"] != "UNSUPPORTED" }?.let { "Попытка: $it из 2" },
                     if (f.number("attempt") == 2L) "Автоматические попытки исчерпаны" else null)
                 else -> null
             }
@@ -319,6 +319,7 @@ internal object StructuredLogExplanation {
                 else -> null
             }
             "VideoPlayer" -> when (key) {
+                "GALLERY_CHROME_AUTO_HIDE" -> "Панели видеоплеера автоматически скрыты."
                 "PLAYER_CREATED" -> "Создан экземпляр видеоплеера."
                 "PLAYER_VIEW_CREATED" -> "Создано представление видеоплеера."
                 "PLAYER_VIEW_RELEASED" -> "Освобождено представление видеоплеера."
