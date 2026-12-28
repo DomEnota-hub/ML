@@ -1081,8 +1081,10 @@ fun MediaLoaderApp(
         prepareInitialGrid = galleryTab==0&&!galleryDetailOpen&&!gallerySearchVisible)
     // Folder metadata is shared between Gallery and Downloads, but external
     // phone media must not appear as missing download-history rows.
-    val galleryOnlyFolderIds = remember(libraryCatalogAssignments, catalogAssignments) {
-        val historyIds = catalogAssignments.mapTo(mutableSetOf()) { it.downloadId }
+    val galleryOnlyFolderIds = remember(libraryCatalogAssignments, catalogAssignments, downloads) {
+        val historyIds = downloads.asSequence()
+            .filter(com.domenota.medialoader.ui.model.DownloadHistoryOrigin::admits)
+            .mapTo(mutableSetOf()) { it.id }
         libraryCatalogAssignments.asSequence()
             .filter { it.downloadId !in historyIds }
             .mapNotNull { it.folderId }
