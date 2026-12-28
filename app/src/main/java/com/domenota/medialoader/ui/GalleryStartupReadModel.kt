@@ -252,11 +252,12 @@ internal fun startupThumbnailCandidates(rows: List<StartupMedia>, albums: List<S
 internal data class GalleryStartupPayload(val rows:List<StartupMedia>,val albums:List<StartupAlbum>,val complete:Boolean)
 
 internal fun galleryStartupPublicPayload(inventory:GalleryBrowseInventory,refs:List<LibraryMediaRef>,
-    basis:GalleryStartupBasis,pictures:PhoneLibraryState):GalleryStartupPayload {
+    basis:GalleryStartupBasis,pictures:PhoneLibraryState,check:()->Unit={}):GalleryStartupPayload {
     val byId=refs.associateBy{it.item.id}
     val archivedByUri=basis.archive.groupBy{it.savedUri}
     val excluded=basis.visibility.policy.excludedFolders
     val rows=inventory.media.mapNotNull { row ->
+        check()
         val uri=row.savedUri?:return@mapNotNull null
         val folder=inventory.catalog[row.id]?.folderId
         if(row.isPrivate||row.hidden||folder in excluded||
@@ -412,7 +413,10 @@ internal fun rememberGalleryStartupDisplay(source:LibrarySource,foreground:Boole
             com.domenota.medialoader.core.logging.AppLog.i("Library",
                 "Gallery startup writer begin · source=$source · repair=$repairNeeded")
             val payload=withContext(Dispatchers.Default) {
-                galleryStartupPublicPayload(inventory,refs,expected,pictures)
+                val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
+                galleryStartupPublicPayload(inventory,refs,expected,pictures) {
+                    if(job?.isActive==false)throw kotlinx.coroutines.CancellationException("gallery payload superseded")
+                }
             }
             if(payload.complete) {
                 // Commit the bounded public catalogue before competing with cover prefetch.
