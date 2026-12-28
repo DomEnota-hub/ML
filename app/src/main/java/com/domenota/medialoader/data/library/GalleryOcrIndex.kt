@@ -41,6 +41,8 @@ internal class GalleryOcrPreparedInputs(val photos: List<LibraryMediaRef>,
 internal object GalleryOcrPolicy {
     const val MAX_TEXT = 16384
     const val BATCH = 8
+    // Limit uncommitted recognition work if access or catalogue changes.
+    const val CHECKPOINT_BATCH = 4
     fun hash(value: String): String {
         val bytes = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
         return buildString(64) {
