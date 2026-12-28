@@ -125,7 +125,7 @@ internal data class GalleryOcrCandidate(
 }
 
 internal enum class OcrFailureReason { VALIDATION, SOURCE_CHANGED, READ, CHECKPOINT }
-internal enum class OcrReadStage { READ, DECODE, RECOGNIZE }
+internal enum class OcrReadStage { READ, DECODE, RECOGNIZE, UNSUPPORTED }
 internal class GalleryOcrReadException(val stage: OcrReadStage, cause: Exception) : Exception(cause)
 
 /** Retry budget scoped to the live access fence and exact source version.
@@ -313,7 +313,7 @@ internal class GalleryOcrIndex(context: Context, name: String = FILE) {
                             arrayOf(candidate.key,candidate.version)).use { cursor ->
                             if(cursor.moveToFirst())cursor.getInt(0).coerceIn(0,2) else 0
                         }
-                        val attempts=(previous+1).coerceAtMost(2)
+                        val attempts=if(stage==OcrReadStage.UNSUPPORTED)2 else (previous+1).coerceAtMost(2)
                         db.execSQL("INSERT OR REPLACE INTO image_ocr_read_failure(k,v,attempts,aliases) VALUES(?,?,?,?)",
                             arrayOf(candidate.key,candidate.version,attempts,candidate.identityRecord()))
                         requireCurrent(epoch,active)
@@ -413,8 +413,14 @@ internal object GalleryOcrReader {
     private const val EDGE = 2048
     fun charging(context: Context): Boolean = context.getSystemService(BatteryManager::class.java)?.isCharging == true
     suspend fun read(context: Context, candidate: GalleryOcrCandidate): String = withContext(Dispatchers.IO) {
+        val uri = Uri.parse(requireNotNull(candidate.ref.item.savedUri))
+        // SVG is not a raster input for the existing decoder. Only an explicit
+        // provider MIME type is conclusive; unknown MIME keeps the normal path.
+        val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull()
+        if (mime.equals("image/svg+xml", ignoreCase=true))
+            throw GalleryOcrReadException(OcrReadStage.UNSUPPORTED,IllegalArgumentException("Unsupported vector image"))
         val bitmap = try {
-            decode(context, Uri.parse(requireNotNull(candidate.ref.item.savedUri)))
+            decode(context, uri)
         } catch (e: CancellationException) { throw e }
         catch (e: SecurityException) { throw e }
         catch (e: Exception) {
