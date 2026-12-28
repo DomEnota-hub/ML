@@ -24,6 +24,19 @@ object ProcessExitDiagnostics {
                     ApplicationExitInfo.REASON_ANR -> "ANR"
                     ApplicationExitInfo.REASON_LOW_MEMORY -> "LOW_MEMORY"
                     ApplicationExitInfo.REASON_USER_REQUESTED -> "USER_REQUESTED"
+                    // Numeric values are stable ApplicationExitInfo reason codes.
+                    1 -> "EXIT_SELF"
+                    2 -> "SIGNALED"
+                    6 -> "INITIALIZATION_FAILURE"
+                    7 -> "PERMISSION_CHANGE"
+                    8 -> "EXCESSIVE_RESOURCE_USAGE"
+                    10 -> "USER_STOPPED"
+                    11 -> "DEPENDENCY_DIED"
+                    12 -> "OTHER"
+                    13 -> "FREEZER"
+                    14 -> "PACKAGE_STATE_CHANGE"
+                    15 -> "PACKAGE_UPDATED"
+                    16 -> "PACKAGE_UPDATED"
                     else -> "reason_${info.reason}"
                 }
                 AppLog.w("ProcessExit",
