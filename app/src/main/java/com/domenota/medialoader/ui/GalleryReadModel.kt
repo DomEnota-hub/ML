@@ -163,10 +163,11 @@ internal fun rememberGalleryReadModel(
             finally { BackgroundMediaWork.setBusy(owner,false) }
         }
     }
-    val galleryStart = remember(gallerySource,galleryAccessEpoch) { android.os.SystemClock.elapsedRealtime() }
-    var galleryReadyReported by remember(gallerySource,galleryAccessEpoch) { mutableStateOf(false) }
-    LaunchedEffect(galleryCatalogComplete,gallerySource,galleryAccessEpoch) {
-        if(galleryCatalogComplete&&!galleryReadyReported) {
+    val galleryModeActive = appMode==AppMode.GALLERY
+    val galleryStart = remember(gallerySource,galleryAccessEpoch,galleryModeActive) { android.os.SystemClock.elapsedRealtime() }
+    var galleryReadyReported by remember(gallerySource,galleryAccessEpoch,galleryModeActive) { mutableStateOf(false) }
+    LaunchedEffect(galleryCatalogComplete,gallerySource,galleryAccessEpoch,galleryModeActive) {
+        if(galleryModeActive&&galleryCatalogComplete&&!galleryReadyReported) {
             galleryReadyReported=true
             com.domenota.medialoader.core.logging.GalleryStartupTrace.report(
                 com.domenota.medialoader.core.logging.GalleryStartupTrace.Stage.CATALOG,
