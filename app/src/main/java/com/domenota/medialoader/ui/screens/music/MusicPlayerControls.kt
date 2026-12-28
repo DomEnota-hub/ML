@@ -130,7 +130,7 @@ internal fun MusicPlayerControls(
             }
             IconButton(onClick = { onEqualizer?.invoke() }, enabled = onEqualizer != null) { Icon(Icons.Rounded.Equalizer, "Эквалайзер") }
             IconButton(onQueue, enabled = player != null) { Icon(Icons.Rounded.QueueMusic, "Очередь") }
-            if(onPlaylist!=null) IconButton(onPlaylist) { Icon(Icons.Rounded.PlaylistAdd, "Добавить в плейлист", tint=musicPlaybackAccent) }
+            if(onPlaylist!=null) IconButton(onPlaylist) { Icon(Icons.Rounded.PlaylistAdd, "Добавить в плейлист") }
             if(onRecognize!=null)IconButton(onRecognize){TrackRecognitionIcon()}
             MusicSpeedAction(currentSpeed = speed, enabled = player != null,
                 onSpeedChange = { player?.setPlaybackSpeed(it) })
