@@ -7,6 +7,9 @@ import android.os.Build
 
 /** Android process exit history survives a native crash that kills the VM before AppLog can flush. */
 object ProcessExitDiagnostics {
+    // The newer reason constants are compile-time integers, safe to compare
+    // with an older Android process record after the API 30 history gate.
+    @android.annotation.SuppressLint("InlinedApi")
     fun recordPreviousExits(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
         runCatching {
