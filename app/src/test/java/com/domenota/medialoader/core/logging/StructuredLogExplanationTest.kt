@@ -184,4 +184,17 @@ class StructuredLogExplanationTest {
         val attempt = entry("HitMoz", "MP3 HTTP attempt 2/3", "DEBUG")
         assertTrue(LogDisplay.readable(attempt).contains("2 из 3"))
     }
+
+    @Test fun processUpdateAndOtherSystemExitAreNotLabelledAsCrashes() {
+        for (code in listOf("PACKAGE_UPDATED","reason_16")) {
+            val result=LogDisplay.readable(entry("ProcessExit","Previous process exit · type=$code · pssKiB=10","WARN"))
+            assertTrue(result.contains("Приложение обновлено"))
+            assertFalse(result.contains("Аварийное завершение"))
+        }
+        assertTrue(LogDisplay.readable(entry("ProcessExit","Previous process exit · type=reason_13","WARN")).contains("Другая системная причина"))
+        assertTrue(LogDisplay.readable(entry("VideoPlayer","GALLERY_CHROME_AUTO_HIDE session=opaque")).contains("автоматически скрыты"))
+        val unsupported=LogDisplay.readable(entry("OCR","OCR_FILE_FAILURE · stage=UNSUPPORTED · attempt=2 · file=vector.svg","WARN"))
+        assertTrue(unsupported.contains("Формат не поддерживается"))
+        assertFalse(unsupported.contains("Попытка: 2 из 2"))
+    }
 }
