@@ -12129,5 +12129,13 @@
   "com.domenota.medialoader.data.library.GalleryStartupCatalogTest#cancelledRepairKeepsPreviousFenceAndSuccessfulRetryPreservesExclusions": {
     "skipped": false,
     "failed": false
+  },
+  "com.domenota.medialoader.ui.screens.VideoPlayerUiPolicyTest#galleryChromeTimerDoesNotHideControlsDuringInteractionOrError": {
+    "skipped": false,
+    "failed": false
+  },
+  "com.domenota.medialoader.ui.screens.DownloadsGalleryOnlyFoldersTest#downloaderHistoryExcludesDeviceOriginsWithoutRemovingDownloadedEdits": {
+    "skipped": false,
+    "failed": false
   }
 }
