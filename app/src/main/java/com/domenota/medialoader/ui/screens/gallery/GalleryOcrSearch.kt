@@ -199,6 +199,14 @@ internal fun rememberGalleryOcr(
             controller.progress = controller.progress.copy(phase=GalleryOcrPhase.WAITING_CATALOG,historyEligible=false)
             return@LaunchedEffect
         }
+        // Coalesce short MediaStore/catalogue bursts before opening a new
+        // recognition session. Revocation still cancels immediately; never
+        // keep processing on an unverified catalogue.
+        if (controller.enabled) {
+            controller.progress = controller.progress.copy(phase=GalleryOcrPhase.WAITING_CATALOG,historyEligible=false)
+            delay(1_500L)
+            if (!active()) return@LaunchedEffect
+        }
         // A terminal result for exactly the same photo input needs no SQL
         // reconciliation, hashing or another recognition retry pass.
         if (controller.enabled) {
@@ -279,7 +287,7 @@ internal fun rememberGalleryOcr(
             failed += current.candidates.filter { it.key !in ready && !retryBudget.canTry(it) }.map { it.key }
             controller.revision++
             if (!controller.enabled) { publish(GalleryOcrPhase.PAUSED); return@LaunchedEffect }
-            for (batch in current.candidates.filterNot { it.key in ready || it.key in failed }.chunked(GalleryOcrPolicy.BATCH)) {
+            for (batch in current.candidates.filterNot { it.key in ready || it.key in failed }.chunked(GalleryOcrPolicy.CHECKPOINT_BATCH)) {
                 currentCoroutineContext().ensureActive()
                 if (!active()) return@LaunchedEffect
                 if (!awaitResources()) return@LaunchedEffect
