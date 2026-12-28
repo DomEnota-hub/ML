@@ -32,6 +32,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -106,6 +107,8 @@ internal fun GalleryMediaViewer(
     val liveQueue by rememberUpdatedState(queue)
     val navigationReady by rememberUpdatedState(synchronizedQueue)
     var chrome by rememberSaveable { mutableStateOf(true) }
+    var videoTouchActive by remember(selection) { mutableStateOf(false) }
+    var videoInteraction by remember(selection) { mutableLongStateOf(0L) }
     var zoomed by remember { mutableStateOf(false) }
     val selectedRow = remember(queue, selection) { selection?.resolve(queue) }
     val current = selectedRow ?: item
@@ -346,7 +349,24 @@ internal fun GalleryMediaViewer(
     BackHandler(fullscreen) { fullscreen = false }
     // Photo and video share one edge-to-edge viewport. Chrome is drawn on top,
     // never as Scaffold bars that reduce the image size or leave blank bands.
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    Box(Modifier.fillMaxSize().background(Color.Black)
+        .pointerInput(selection, current.mediaType) {
+            if (current.mediaType != MediaType.VIDEO) return@pointerInput
+            // Observe the entire overlay, including sibling header/footer and
+            // the timeline, without consuming taps or changing gesture ownership.
+            try {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                        val pressed = event.changes.any { it.pressed }
+                        if (pressed != videoTouchActive) {
+                            videoTouchActive = pressed
+                            videoInteraction++
+                        }
+                    }
+                }
+            } finally { videoTouchActive = false }
+        }) {
             // Pager may ask its previous key provider for one new index during a size update.
             HorizontalPager(state = pager, key = { page -> layoutIds.getOrNull(page) ?: "pending-gallery-page:$page" }, beyondViewportPageCount = 1,
                 userScrollEnabled = engineIdentity == null &&
@@ -441,6 +461,9 @@ internal fun GalleryMediaViewer(
                     },
                     galleryCommand = playerCommand,
                     gallerySelectionSession = selectionSession,
+                    galleryInteraction = videoInteraction,
+                    galleryInteractionActive = videoTouchActive,
+                    galleryModalOpen = menu || songSearch || info || chooseFolder || noteOpen,
                     onAudioTrackCountChanged = { count -> if (selection == identity) audioTrackCount = count },
                     onPlaybackGestureOwnershipChanged = { owns ->
                         val source = row.id to row.savedUri
