@@ -400,6 +400,9 @@ internal fun LocalVideoPlayer(
     onGalleryRetry: (() -> Unit)? = null,
     onSwipeVideo: ((Int) -> Unit)? = null,
     onSwipePausedMedia: ((Int) -> Unit)? = null,
+    galleryInteraction: Long = 0L,
+    galleryInteractionActive: Boolean = false,
+    galleryModalOpen: Boolean = false,
 ) {
     val videoStarted = remember(itemId, uri) { android.os.SystemClock.elapsedRealtime() }
     val context = LocalContext.current
@@ -765,6 +768,26 @@ internal fun LocalVideoPlayer(
         }
     }
 
+    val galleryChromeBlocked = galleryInteractionActive || galleryModalOpen ||
+        scrubPositionMs != null || adjustmentActive || holdSpeedVisible ||
+        aspectPanelOpen || showTimePicker || showPlayerSettings || showGalleryTracks
+    // Native controls are disabled in Gallery. One cancellation-aware timer
+    // owns both Compose controls and the parent's common chrome.
+    LaunchedEffect(player, galleryPagingEnabled, isPlaying, chromeVisible, controlsLocked,
+        galleryChromeBlocked, galleryInteraction, fullscreen, playbackError) {
+        if (galleryPagingEnabled && VideoPlayerUiPolicy.shouldAutoHideGalleryChrome(
+                isPlaying, chromeVisible, controlsLocked, galleryChromeBlocked, playbackError != null)) {
+            delay(VideoPlayerUiPolicy.NATIVE_CONTROLLER_TIMEOUT_MS.toLong())
+            chromeVisible = false
+            AppLog.d("VideoPlayer", "GALLERY_CHROME_AUTO_HIDE session=$playerSession")
+        }
+    }
+    LaunchedEffect(player, galleryPagingEnabled, isPlaying, controlsLocked, playbackError) {
+        if (galleryPagingEnabled && !controlsLocked && (!isPlaying || playbackError != null)) {
+            chromeVisible = true
+            centerHiddenAfterSeek = false
+        }
+    }
     LaunchedEffect(fullscreen, controlsLocked, playerView, galleryPagingEnabled) {
         if (!galleryPagingEnabled) {
             if (controlsLocked) playerView?.hideController()
@@ -1451,6 +1474,7 @@ internal fun LocalVideoPlayer(
                     // On lock, show a real unlock target immediately; on
                     // unlock, restore the ordinary player controls.
                     unlockVisible = next
+                    if (!next) { chromeVisible = true; centerHiddenAfterSeek = false }
                     onControlsLockedChange(next)
                 },
             )
