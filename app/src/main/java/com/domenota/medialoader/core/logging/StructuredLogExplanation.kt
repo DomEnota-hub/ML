@@ -240,7 +240,18 @@ internal object StructuredLogExplanation {
             "ProcessExit" -> if (event == "Previous process exit") join("Android зарегистрировал завершение предыдущего процесса",
                 f.label("type", mapOf("LOW_MEMORY" to "Нехватка памяти", "ANR" to "Приложение не отвечало",
                     "CRASH" to "Аварийное завершение", "JAVA_CRASH" to "Аварийное завершение", "CRASH_NATIVE" to "Сбой нативного кода", "NATIVE_CRASH" to "Сбой нативного кода",
-                    "USER_REQUESTED" to "Запрошено пользователем")) ?: "Причина не расшифрована",
+                    "USER_REQUESTED" to "Запрошено пользователем",
+                    "PACKAGE_UPDATED" to "Приложение обновлено", "reason_16" to "Приложение обновлено",
+                    "OTHER" to "Другая системная причина", "reason_13" to "Другая системная причина",
+                    "FREEZER" to "Остановка замороженного процесса",
+                    "PACKAGE_STATE_CHANGE" to "Изменено состояние пакета",
+                    "PERMISSION_CHANGE" to "Изменены разрешения",
+                    "EXIT_SELF" to "Процесс завершился самостоятельно",
+                    "USER_STOPPED" to "Пользователь остановлен",
+                    "INITIALIZATION_FAILURE" to "Ошибка инициализации",
+                    "EXCESSIVE_RESOURCE_USAGE" to "Превышено использование ресурсов",
+                    "DEPENDENCY_DIED" to "Завершён зависимый процесс",
+                    "SIGNALED" to "Системный сигнал", "UNKNOWN" to "Неизвестная причина")) ?: "Причина не расшифрована",
                 metric("pssKiB", "Память PSS", " КиБ")) else if (event.startsWith("Exit history read unavailable:")) "Android не предоставил историю завершений процесса." else null
             "Settings" -> when (key) {
                 "THEME" -> join("Изменено оформление приложения", f.label("selected", mapOf("dark" to "Тёмное", "light" to "Светлое", "system" to "Системное")))
