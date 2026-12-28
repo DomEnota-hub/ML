@@ -81,4 +81,14 @@ class VideoPlayerUiPolicyTest {
         org.junit.Assert.assertEquals(0L, VideoDurationContinuity().accept(0L))
     }
 
+
+    @Test fun galleryChromeTimerDoesNotHideControlsDuringInteractionOrError() {
+        val p = VideoPlayerUiPolicy
+        assertTrue(p.shouldAutoHideGalleryChrome(true,true,false,false,false))
+        assertFalse(p.shouldAutoHideGalleryChrome(false,true,false,false,false))
+        assertFalse(p.shouldAutoHideGalleryChrome(true,false,false,false,false))
+        assertFalse(p.shouldAutoHideGalleryChrome(true,true,true,false,false))
+        assertFalse(p.shouldAutoHideGalleryChrome(true,true,false,true,false))
+        assertFalse(p.shouldAutoHideGalleryChrome(true,true,false,false,true))
+    }
 }
