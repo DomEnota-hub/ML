@@ -216,4 +216,16 @@ class GalleryOcrIndexTest {
         assertEquals(250L, GalleryOcrResourcePolicy.interFileDelayMs(false, true))
         assertEquals(0L, GalleryOcrResourcePolicy.interFileDelayMs(false, false))
     }
+
+    @Test fun unsupportedFormatReceiptStopsAutomaticRetryButNotExplicitRetry() = runBlocking {
+        val catalog = catalog(ref("vector"))
+        val candidate = catalog.candidates.single()
+        val store = index()
+        assertEquals(2,store.recordReadFailure(candidate,epoch,OcrReadStage.UNSUPPORTED){true})
+        val budget = OcrRetryBudget()
+        budget.restoreReadFailure(candidate,store.readFailures(catalog,epoch,{true}).getValue(candidate.key))
+        assertFalse(budget.canTry(candidate))
+        assertTrue(store.readFailures(catalog,epoch,{true},reset=true).isEmpty())
+        assertTrue(store.reconcile(catalog,epoch){true}.isEmpty())
+    }
 }
