@@ -165,7 +165,7 @@ internal fun rememberGalleryReadModel(
     }
     val galleryModeActive = appMode==AppMode.GALLERY
     val galleryStart = remember(gallerySource,galleryAccessEpoch,galleryModeActive) { android.os.SystemClock.elapsedRealtime() }
-    var galleryReadyReported by remember(gallerySource,galleryAccessEpoch,galleryModeActive) { mutableStateOf(false) }
+    var galleryReadyReported by remember(gallerySource,galleryAccessEpoch) { mutableStateOf(false) }
     LaunchedEffect(galleryCatalogComplete,gallerySource,galleryAccessEpoch,galleryModeActive) {
         if(galleryModeActive&&galleryCatalogComplete&&!galleryReadyReported) {
             galleryReadyReported=true
