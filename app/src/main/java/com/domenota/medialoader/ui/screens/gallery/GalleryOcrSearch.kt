@@ -199,14 +199,6 @@ internal fun rememberGalleryOcr(
             controller.progress = controller.progress.copy(phase=GalleryOcrPhase.WAITING_CATALOG,historyEligible=false)
             return@LaunchedEffect
         }
-        // Coalesce short MediaStore/catalogue bursts before opening a new
-        // recognition session. Revocation still cancels immediately; never
-        // keep processing on an unverified catalogue.
-        if (controller.enabled) {
-            controller.progress = controller.progress.copy(phase=GalleryOcrPhase.WAITING_CATALOG,historyEligible=false)
-            delay(1_500L)
-            if (!active()) return@LaunchedEffect
-        }
         // A terminal result for exactly the same photo input needs no SQL
         // reconciliation, hashing or another recognition retry pass.
         if (controller.enabled) {
@@ -214,6 +206,14 @@ internal fun rememberGalleryOcr(
                 controller.progress = it
                 return@LaunchedEffect
             }
+        }
+        // Coalesce short MediaStore/catalogue bursts before opening a new
+        // recognition session. Revocation still cancels immediately; never
+        // keep processing on an unverified catalogue.
+        if (controller.enabled) {
+            controller.progress = controller.progress.copy(phase=GalleryOcrPhase.WAITING_CATALOG,historyEligible=false)
+            delay(1_500L)
+            if (!active()) return@LaunchedEffect
         }
         val total = current.candidates.size
         val requestedRetry=controller.retryNonce
