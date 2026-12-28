@@ -122,11 +122,13 @@ internal fun LyricsExpandablePanel(onDismissRequest:()->Unit,onBackRequest:()->U
                 // Some OEM edge-to-edge dialogs report zero despite three-button
                 // navigation. Reserve the platform navigation dimension in portrait
                 // only when all native sources are zero; union rather than add.
-                val bottom=if(reportedBottom==0 &&
-                    configuration.orientation==android.content.res.Configuration.ORIENTATION_PORTRAIT){
+                val bottom=if(configuration.orientation==android.content.res.Configuration.ORIENTATION_PORTRAIT){
                     val res=hostView.resources
                     val id=res.getIdentifier("navigation_bar_height","dimen","android")
-                    if(id!=0)res.getDimensionPixelSize(id) else with(density){48.dp.roundToPx()}
+                    // Native sources can also return an undersized nonzero value.
+                    // The resource follows the device navigation mode. Reserve at
+                    // least that height, not an extra additive inset.
+                    maxOf(reportedBottom,if(id!=0)res.getDimensionPixelSize(id) else with(density){48.dp.roundToPx()})
                 }else reportedBottom
                 return androidx.core.graphics.Insets.of(all.maxOfOrNull{it.left}?:0,
                     all.maxOfOrNull{it.top}?:0,all.maxOfOrNull{it.right}?:0,bottom)
@@ -805,7 +807,8 @@ internal fun TrackLyricsSheet(
                                     fontWeight=if(index==active)FontWeight.SemiBold else FontWeight.Normal)
                             }
                         }
-                        if(browsing && follow && active>=0)TextButton(onClick={browsing=false},modifier=Modifier.align(Alignment.CenterHorizontally)){
+                        if(browsing && follow && active>=0)TextButton(onClick={browsing=false},
+                            modifier=Modifier.align(Alignment.CenterHorizontally).padding(bottom=12.dp).testTag("lyrics-return-current")){
                             Icon(Icons.Rounded.MyLocation,null,modifier=Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp));Text("К текущей строке")
                         }
