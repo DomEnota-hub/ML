@@ -1,6 +1,10 @@
 package com.domenota.medialoader.ui.screens
 
 internal object VideoPlayerUiPolicy {
+    fun shouldAutoHideGalleryChrome(playing:Boolean, visible:Boolean, locked:Boolean,
+        interactionActive:Boolean, failed:Boolean):Boolean =
+        playing && visible && !locked && !interactionActive && !failed
+
     const val CONTROLS_TIMEOUT_MS = 3_000L
     const val NATIVE_CONTROLLER_TIMEOUT_MS = 3_000
 
