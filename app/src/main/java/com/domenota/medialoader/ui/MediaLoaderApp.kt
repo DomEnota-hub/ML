@@ -637,7 +637,12 @@ fun MediaLoaderApp(
         refs to refs.mapValues { it.value.key }
     }
     val libraryRefsByAlias = libraryAliasProjection.value.first
-    val liveLibraryRefsByAlias by rememberUpdatedState(libraryRefsByAlias)
+    // Immutable published map: update by identity rather than comparing every media row on Main.
+    val liveLibraryRefsState = remember {
+        mutableStateOf(libraryRefsByAlias, androidx.compose.runtime.referentialEqualityPolicy())
+    }
+    liveLibraryRefsState.value = libraryRefsByAlias
+    val liveLibraryRefsByAlias by liveLibraryRefsState
     fun currentVisualRef(id: String, expectedUri: String? = null): LibraryMediaRef? =
         libraryModel.visualCatalog.value.takeUnless { com.domenota.medialoader.data.storage.HistoricalRecoverySignals.isRunning.value }
             ?.publicRef(id, libraryModel.privateKeys.value,
@@ -3026,7 +3031,8 @@ fun MediaLoaderApp(
             },
             LibraryRouteContent(AppDestination.Downloads.route) {
                 val downloadItems = remember(downloads, fileStatuses, fileStatusUris, visibilityGuard, folderRefs,nomediaHistoryIds,archivedRecords,simpleArchiveLoaded) {
-                    downloads.filter { row -> simpleArchiveLoaded && !isSimplyArchived(row) }.filter { row ->
+                    downloads.filter { row -> simpleArchiveLoaded && !isSimplyArchived(row) &&
+                        com.domenota.medialoader.ui.model.DownloadHistoryOrigin.admits(row) }.filter { row ->
                         visibilityGuard?.canOpen(row,null,emptyList()) == true ||
                         (row.id in nomediaHistoryIds && !row.hidden && !row.isPrivate &&
                             visibilityGuard?.let { guard ->
