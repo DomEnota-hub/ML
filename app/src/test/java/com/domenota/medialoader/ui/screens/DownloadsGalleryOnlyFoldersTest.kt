@@ -55,4 +55,19 @@ class DownloadsGalleryOnlyFoldersTest {
             setOf("from-gallery"), assigning = true, fullyArchivedFolderIds = setOf("downloads")).map { it.id })
     }
 
+
+    @Test fun downloaderHistoryExcludesDeviceOriginsWithoutRemovingDownloadedEdits() {
+        val row = com.domenota.medialoader.core.database.DownloadEntity(
+            "download","instagram","original.jpg",
+            com.domenota.medialoader.core.model.MediaType.PHOTO,
+            com.domenota.medialoader.core.model.DownloadState.COMPLETED,
+            "content://media/1",1L,1L)
+        val policy = com.domenota.medialoader.ui.model.DownloadHistoryOrigin
+        org.junit.Assert.assertTrue(policy.admits(row))
+        org.junit.Assert.assertTrue(policy.admits(row.copy(id="edit", derivedFromId=row.id)))
+        org.junit.Assert.assertTrue(policy.admits(row.copy(providerId="legacy-provider")))
+        org.junit.Assert.assertFalse(policy.admits(row.copy(id="phone:image:42",providerId="device")))
+        org.junit.Assert.assertFalse(policy.admits(row.copy(id="edited-device",providerId="device",derivedFromId="phone:image:42")))
+        org.junit.Assert.assertFalse(policy.admits(row.copy(id="phone:image:42")))
+    }
 }
